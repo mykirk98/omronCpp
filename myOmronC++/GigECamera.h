@@ -8,11 +8,6 @@
 #include "NodeMapUtil.h"
 #include "ThreadSafeQueue.h"
 #include "config.h"
-#ifdef _WIN32
-#include <windows.h> // for Sleep
-#else
-#include <unistd.h> // for sleep/usleep
-#endif
 
 using namespace StApi;
 

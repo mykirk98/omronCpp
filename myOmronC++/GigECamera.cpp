@@ -1,5 +1,8 @@
 #include "GigECamera.h"
 
+#include <chrono>
+#include <thread>
+
 CGigECamera::CGigECamera(std::string sRootDir, std::shared_ptr<CLogger> pLogger)
     : m_pInterface(nullptr),
       m_sRootDir(sRootDir),
@@ -28,11 +31,7 @@ bool CGigECamera::Initialize(IStInterface* pInterface, uint32_t deviceIndex)
 
         for (size_t i = 0; i < 30; ++i)
         {
-#ifdef _WIN32
-            Sleep(1000); // 1000 ms
-#else
-            usleep(1000 * 1000); // 1000 * 1000 us
-#endif
+            std::this_thread::sleep_for(std::chrono::milliseconds(1000));
             IStDeviceReleasable* pDeviceReleasable(CGigEUtil::CreateIStDeviceByIPAddress(m_pInterface, deviceIPAddress));
             if (pDeviceReleasable != NULL)
             {
@@ -194,11 +193,7 @@ void CGigECamera::OnCallback(IStCallbackParamBase* pCallbackParam)
                     m_pCVMatQueue->Push(mat);
 
                 m_pLogger->Log("[" + m_sUDFName + "] CV::Mat Queue size: " + std::to_string(m_pCVMatQueue->Size()));
-#ifdef _WIN32
-                Sleep(75);
-#else
-                usleep(75 * 1000); // 75 ms
-#endif
+                std::this_thread::sleep_for(std::chrono::milliseconds(75));
             }
             else
             {

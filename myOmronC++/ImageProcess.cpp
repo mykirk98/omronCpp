@@ -1,5 +1,8 @@
 #include "ImageProcess.h"
 
+#include <filesystem>
+#include <string>
+
 std::string CImageProcess::PrintFrameInfo(const CIStStreamBufferPtr& pStreamBuffer, std::string sUserDefinedName)
 {
     try
@@ -23,16 +26,9 @@ GenICam::gcstring CImageProcess::SetSavePath(const std::string& sBaseDir, const 
 {
     try
     {
-        // Change frameID to string
-        std::string sFrameID = std::to_string(frameID);
+        const std::filesystem::path filePath = std::filesystem::path{sBaseDir} / sCameraName / (sSerialNumber + "-" + std::to_string(frameID));
 
-#ifdef _WIN32
-        std::string sFilePath = sBaseDir + sCameraName + "\\" + sSerialNumber + "-" + sFrameID;
-#else
-        std::string sFilePath = sBaseDir + sCameraName + "/" + sSerialNumber + "-" + sFrameID;
-#endif
-
-        return GenICam::gcstring(sFilePath.c_str());
+        return GenICam::gcstring(filePath.string().c_str());
     }
     catch (const GenICam::GenericException& e)
     {
