@@ -6,6 +6,9 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+# clang-tidy reads the compile flags from build/compile_commands.json.
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
 # Sentech SDK (StApi + GenICam). The directory layout follows the SDK's own
 # sample build: <SDK>/Sample/C++/CMakeLists.txt.in
 if(APPLE)
