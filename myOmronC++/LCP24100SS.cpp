@@ -1,174 +1,68 @@
 ﻿#include "LCP24100SS.h"
 
-LCP24100SS::LCP24100SS()
-#ifdef _WIN32
-    : hSerial_(INVALID_HANDLE_VALUE)
-    , open_(false)
-#else
-    : fd_(-1)
-    , open_(false)
-#endif
+#include <cmath>
+#include <cstdio>
+#include <string>
+
+bool CLCP24100SS::Open(const std::string& sPort, unsigned long ulBaud)
 {
+    return m_port.Open(sPort, ulBaud);
 }
 
-LCP24100SS::~LCP24100SS()
+void CLCP24100SS::Close()
 {
-    close();
+    m_port.Close();
 }
 
-bool LCP24100SS::isOpen() const
+bool CLCP24100SS::IsOpen() const
 {
-    return open_;
+    return m_port.IsOpen();
 }
 
-bool LCP24100SS::open(const std::string& port, unsigned long baud)
+std::string CLCP24100SS::MakeFrame(char cChannel, char cMode1, int iData3) const
 {
-    close();
-
-#ifdef _WIN32
-    std::wstring wport(port.begin(), port.end());
-    if (wport.rfind(L"\\\\.\\", 0) != 0)
+    // Channels are '1'~'6'
+    if (cChannel < '1' || cChannel > '6')
+        cChannel = '1';
+    if (iData3 < 0)
     {
-        if (wport.rfind(L"COM", 0) == 0)
-        {
-            wport = L"\\\\.\\" + wport;
-        }
+        iData3 = 0;
     }
-    hSerial_ = CreateFileW(wport.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (hSerial_ == INVALID_HANDLE_VALUE)
+    if (iData3 > 999)
     {
-        return false;
+        iData3 = 999;
     }
 
-	DCB dcb = { 0 };    // Device Control Block
-    dcb.DCBlength = sizeof(DCB);
-    if (!GetCommState(hSerial_, &dcb))
-    {
-        return false;
-    }
-    dcb.BaudRate = baud;
-    dcb.ByteSize = 8;
-    dcb.Parity = NOPARITY;
-    dcb.StopBits = ONESTOPBIT;
-	// No flow control
-    dcb.fOutxCtsFlow = FALSE;
-    dcb.fOutxDsrFlow = FALSE;
-    dcb.fOutX = dcb.fInX = FALSE;
-    dcb.fDtrControl = DTR_CONTROL_DISABLE;
-    dcb.fRtsControl = RTS_CONTROL_DISABLE;
-    
-    if (!SetCommState(hSerial_, &dcb))
-    {
-        return false;
-    }
+    char szData3[4];
+    std::snprintf(szData3, sizeof(szData3), "%03d", iData3);
 
-    COMMTIMEOUTS timeouts = { 0 };
-    timeouts.ReadIntervalTimeout = 50;
-    timeouts.ReadTotalTimeoutConstant = 50;
-    timeouts.ReadTotalTimeoutMultiplier = 10;
-    timeouts.WriteTotalTimeoutConstant = 50;
-    timeouts.WriteTotalTimeoutMultiplier = 10;
-    SetCommTimeouts(hSerial_, &timeouts);
-
-#else
-    fd_ = ::open(port.c_str(), O_RDWR | O_NOCTTY | O_SYNC);
-    if (fd_ < 0)
-    {
-        return false;
-    }
-    if (!setupTermios(baud))
-    {
-        return false;
-    }
-#endif
-
-    open_ = true;
-    
-    return true;
+    std::string sFrame;
+    sFrame.push_back('\x02');   // STX
+    sFrame.push_back(cChannel); // CH
+    sFrame.push_back(cMode1);   // MODE1 (P, T, F)
+    sFrame.append(szData3, 3);  // DATA3 "000"~"999"
+    sFrame.push_back('R');      // Mode2 (always 'R')
+    sFrame.push_back('\x03');   // ETX
+    return sFrame;
 }
 
-void LCP24100SS::close()
+bool CLCP24100SS::SetBrightness(char cChannel, int iData)
 {
-    if (!open_)
-        return;
-
-#ifdef _WIN32
-    CloseHandle(hSerial_);
-    hSerial_ = INVALID_HANDLE_VALUE;
-#else
-    ::close(fd_);
-    fd_ = -1;
-#endif
-    open_ = false;
-}
-
-bool LCP24100SS::writeAll(const void* buffer, unsigned long len)
-{
-    if (!open_)
-        return false;
-
-#ifdef _WIN32
-    DWORD bytes_written = 0;
-    if (!WriteFile(hSerial_, buffer, len, &bytes_written, nullptr))
-        return false;
-    
-    return bytes_written == len;
-#else
-    ssize_t bytes_written = ::write(fd_, buffer, len);
-
-    return (bytes_written == (ssize_t)len);
-#endif
-}
-
-bool LCP24100SS::writeAll(const std::string& bytes)
-{
-    return writeAll(bytes.data(), (unsigned long)bytes.size());
-}
-
-std::string LCP24100SS::makeFrame(char ch, char mode1, int data3) const
-{
-	// 채널은 '1'~'6'
-    if (ch < '1' || ch > '6')
-        ch = '1';
-	if (data3 < 0)
+    if (iData < 0)
     {
-        data3 = 0;
+        iData = 0;
     }
-	if (data3 > 999)
+    if (iData > 240)
     {
-        data3 = 999;
+        iData = 240;
     }
 
-    char d[4];
-    std::snprintf(d, sizeof(d), "%03d", data3);
+    std::string sFrame = MakeFrame(cChannel, 'P', iData);
 
-    std::string s;
-    s.push_back('\x02');    // STX
-	s.push_back(ch);        // CH
-	s.push_back(mode1);     // MODE1 (P, T, F)
-	s.append(d, 3);         // DATA3 "000"~"999"
-	s.push_back('R');       // Mode2 (항상 'R')
-    s.push_back('\x03');    // ETX
-    return s;
+    return m_port.Write(sFrame);
 }
 
-bool LCP24100SS::setBrightness(char channel, int data)
-{
-	if (data < 0)
-    {
-        data = 0;
-    }
-	if (data > 240)
-    {
-        data = 240;
-    }
-
-    std::string frame = makeFrame(channel, 'P', data);
-
-    return writeAll(frame);
-}
-
-bool LCP24100SS::setStrobeTime_ms(char channel, double data)
+bool CLCP24100SS::SetStrobeTimeMs(char cChannel, double data)
 {
     if (data < 0.0)
     {
@@ -179,104 +73,27 @@ bool LCP24100SS::setStrobeTime_ms(char channel, double data)
         data = 9.99;
     }
 
-	int ticks = (int)std::lround(data * 100.0); // 0.01ms 단위 -> 0~999
+    int iTicks = static_cast<int>(std::lround(data * 100.0)); // units of 0.01 ms -> 0~999
 
-    std::string frame = makeFrame(channel, 'T', ticks);
-    return writeAll(frame);
+    std::string sFrame = MakeFrame(cChannel, 'T', iTicks);
+    return m_port.Write(sFrame);
 }
 
-bool LCP24100SS::trigger(char channel)
+bool CLCP24100SS::Trigger(char cChannel)
 {
-    std::string frame = makeFrame(channel, 'F', 0);
-    return writeAll(frame);
+    std::string sFrame = MakeFrame(cChannel, 'F', 0);
+    return m_port.Write(sFrame);
 }
 
-#ifndef _WIN32
-bool LCP24100SS::setupTermios(unsigned long baud)
-{
-    struct termios tty;
-    memset(&tty, 0, sizeof tty);
-    
-    if (tcgetattr(fd_, &tty) != 0)
-    {
-        return false;
-    }
-
-    // 1) 완전 raw 모드로 초기화
-    cfmakeraw(&tty);
-
-    // 2) 속도 설정
-    speed_t spd = B19200;
-    switch (baud)
-    {
-        case 9600:
-            spd = B9600;
-            break;
-        case 19200:
-            spd = B19200;
-            break;
-        // 필요 시 다른 속도도 추가
-        default:
-            spd = B19200;
-            break;
-    }
-
-    cfsetospeed(&tty, spd);
-    cfsetispeed(&tty, spd);
-
-    // 3) 8N1, 로컬/수신 활성화
-    tty.c_cflag &= ~CSIZE;
-    tty.c_cflag |= CS8;              // 8 data bits
-    tty.c_cflag &= ~PARENB;          // no parity
-    tty.c_cflag &= ~CSTOPB;          // 1 stop bit
-    tty.c_cflag |= (CLOCAL | CREAD); // local & enable receiver
-
-    // 4) 하드/소프트 플로우 컨트롤 모두 해제
-    tty.c_cflag &= ~CRTSCTS;                     // HW flow off
-    tty.c_iflag &= ~(IXON | IXOFF | IXANY);      // SW flow off
-
-    // 5) 읽기 타임아웃 (필요시 조정). 여기서는 비차단/짧은 타임아웃
-    tty.c_cc[VMIN]  = 0;  // read 최소 바이트 수
-    tty.c_cc[VTIME] = 5;  // 0.5초
-
-    // 6) 즉시 적용
-    if (tcsetattr(fd_, TCSANOW, &tty) != 0)
-    {
-        return false;
-    }
-
-    // 7) 버퍼 비우기 (열자마자 남은 쓰레기 제거)
-    tcflush(fd_, TCIOFLUSH);
-
-    return true;
-}
-#endif
-
+// Example usage of CLCP24100SS class
 /*
-#include "LCP24100SS.h"
-#include <iostream>
-
-int main() {
-    LCP24100SS ctrl;
-#ifdef _WIN32
-    if (!ctrl.open("COM3", 19200))
+    CLCP24100SS ctrl;
+    if (!ctrl.Open("/dev/ttyUSB0", 19200))
     {
-        std::cerr << "open fail\n";
         return 1;
     }
-#else
-    if (!ctrl.open("/dev/ttyUSB0", 19200))
-    {
-        std::cerr << "open fail\n";
-        return 1;
-    }
-#endif
-
-    ctrl.setBrightness('1', 120);
-    ctrl.setStrobeTime_ms('1', 2.00);
-    ctrl.trigger('1');
-
-    ctrl.close();
-    return 0;
-}
+    ctrl.SetBrightness('1', 120);
+    ctrl.SetStrobeTimeMs('1', 2.00);
+    ctrl.Trigger('1');
+    ctrl.Close();
 */

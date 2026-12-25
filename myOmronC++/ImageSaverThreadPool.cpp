@@ -1,87 +1,78 @@
 #include "ImageSaverThreadPool.h"
 
-ImageSaverThreadPool::ImageSaverThreadPool(size_t threadCount, const std::string& saveRootDir, std::shared_ptr<ThreadSafeQueue<FrameData>> pQueue, std::shared_ptr<ThreadSafeQueue<std::string>> pathQueue, std::shared_ptr<Logger> logger)
-	: m_running(false)
-	, m_strRootDir(saveRootDir)
-	, m_pFrameQueue(pQueue)
-	, m_pPathQueue(pathQueue)
+CImageSaverThreadPool::CImageSaverThreadPool(size_t threadCount, const std::string& sSaveRootDir, std::shared_ptr<CThreadSafeQueue<FrameData>> pQueue, std::shared_ptr<CLogger> pLogger)
+    : m_running(false),
+      m_sRootDir(sSaveRootDir),
+      m_pFrameQueue(pQueue)
 {
-	// Reserve space for the specified number of threads to avoid frequent reallocations
-	m_workers.reserve(threadCount);
-	m_logger = logger;
+    // Reserve space for the specified number of threads to avoid frequent reallocations
+    m_workers.reserve(threadCount);
+    m_pLogger = pLogger;
 }
 
-ImageSaverThreadPool::~ImageSaverThreadPool()
+CImageSaverThreadPool::~CImageSaverThreadPool()
 {
-	// Ensure all threads are stopped before destruction
-	Stop();
+    // Ensure all threads are stopped before destruction
+    Stop();
 }
 
-void ImageSaverThreadPool::Start()
+void CImageSaverThreadPool::Start()
 {
-	m_running = true;
-	
-	for (size_t i = 0; i < m_workers.capacity(); i++)
-	{
-		// Create a new thread and add it to the worker pool
-		m_workers.emplace_back(&ImageSaverThreadPool::WorkerLoop, this);
-		// this : pointer to the current instance of ImageSaverThreadPool
-	}
-}
+    m_running = true;
 
-void ImageSaverThreadPool::Stop()
-{
-	// Wait until the queue is empty before stopping the threads
-	while (!m_pFrameQueue->IsEmpty())
-	{
-		std::this_thread::sleep_for(std::chrono::milliseconds(10));
-	}
-
-	m_running = false;
-	// clear the queue to stop processing frames, This will ensure that all threads exit gracefully
-	m_pFrameQueue->Clear();
-
-	// iterate through the worker threads and join them
-	for (std::vector<std::thread>::iterator worker = m_workers.begin(); worker != m_workers.end(); ++worker)
+    for (size_t i = 0; i < m_workers.capacity(); i++)
     {
-		// Check if the thread is joinable before joining
-		if (worker->joinable())
-		{
-			worker->join();
-		}
+        // Create a new thread and add it to the worker pool
+        m_workers.emplace_back(&CImageSaverThreadPool::WorkerLoop, this);
+        // this : pointer to the current instance of CImageSaverThreadPool
     }
-	// clear the worker threads vector
-	m_workers.clear();
 }
 
-void ImageSaverThreadPool::WorkerLoop()
+void CImageSaverThreadPool::Stop()
 {
-	while (m_running)
-	{
-		FrameData frame;
-		if (m_pFrameQueue && m_pFrameQueue->PopWithTimeout(frame, std::chrono::milliseconds(200)))
-		{
-			try
-			{
-				CIStImageBufferPtr pBuffer(CreateIStImageBuffer());
-				ImageProcess::ConvertPixelFormat(frame.pImage, frame.isMono, pBuffer);
-				GenICam::gcstring savePath = ImageProcess::SetSavePath(m_strRootDir, frame.cameraName, frame.serialNumber, frame.frameID);
-				//ImageProcess::SaveImage<BMP>(pBuffer, savePath);
-				ImageProcess::SaveImage<BMP>(pBuffer, savePath);
+    // Wait until the queue is empty before stopping the threads
+    while (!m_pFrameQueue->IsEmpty())
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
 
-				m_logger->Log("[ThreadPool] Saved: " + std::string(savePath) + "\t after Queue size:" + std::to_string(m_pFrameQueue->Size()));
+    m_running = false;
+    // Clear the queue so that all threads stop and exit gracefully.
+    m_pFrameQueue->Clear();
 
-				// Notify the path queue that a new path has been added
-				//if (m_pathQueue)
-				//{
-				//	std::string fullMessage = frame.cameraName + " :" + savePath.c_str();
-				//	m_pathQueue->Push(fullMessage);
-				//}
-			}
-			catch (const GenICam::GenericException& e)
-			{
-				m_logger->Log("[ThreadPool] Worker error: " + std::string(e.GetDescription()));
-			}
-		}
-	}
+    // iterate through the worker threads and join them
+    for (std::vector<std::thread>::iterator worker = m_workers.begin(); worker != m_workers.end(); ++worker)
+    {
+        // Check if the thread is joinable before joining
+        if (worker->joinable())
+        {
+            worker->join();
+        }
+    }
+    // clear the worker threads vector
+    m_workers.clear();
+}
+
+void CImageSaverThreadPool::WorkerLoop()
+{
+    while (m_running)
+    {
+        FrameData frame;
+        if (m_pFrameQueue && m_pFrameQueue->PopWithTimeout(frame, std::chrono::milliseconds(200)))
+        {
+            try
+            {
+                CIStImageBufferPtr pBuffer(CreateIStImageBuffer());
+                CImageProcess::ConvertPixelFormat(frame.pImage, frame.bMono, pBuffer);
+                GenICam::gcstring savePath = CImageProcess::SetSavePath(m_sRootDir, frame.sCameraName, frame.sSerialNumber, frame.frameID);
+                CImageProcess::SaveImage<BMP>(pBuffer, savePath);
+
+                m_pLogger->Log("[ThreadPool] Saved: " + std::string(savePath) + "\t after Queue size:" + std::to_string(m_pFrameQueue->Size()));
+            }
+            catch (const GenICam::GenericException& e)
+            {
+                m_pLogger->Log("[ThreadPool] Worker error: " + std::string(e.GetDescription()));
+            }
+        }
+    }
 }

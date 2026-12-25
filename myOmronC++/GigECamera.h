@@ -2,58 +2,60 @@
 
 #include <StApi_TL.h>
 
-#include "ThreadSafeQueue.h"
-#include "ImageProcess.h"
 #include "GigEUtil.h"
-#include "NodeMapUtil.h"
-#include "config.h"
+#include "ImageProcess.h"
 #include "Logger.h"
-#ifdef _WIN32
-#include <windows.h>  // for Sleep
-#else
-#include <unistd.h>   // for sleep/usleep
-#endif
+#include "NodeMapUtil.h"
+#include "ThreadSafeQueue.h"
+#include "config.h"
 
 using namespace StApi;
 
-class GigECamera
+class CGigECamera
 {
 public:
-	explicit GigECamera(std::string rootDir, std::shared_ptr<Logger> logger);
-	~GigECamera();
+    explicit CGigECamera(std::string sRootDir, std::shared_ptr<CLogger> pLogger);
+    ~CGigECamera();
 
-	bool Initialize(IStInterface* pInterface, uint32_t iFaceDeviceIdx);
-	void StartAcquisition();
-	void StopAcquisition();
+    CGigECamera(const CGigECamera&) = delete;
+    CGigECamera& operator=(const CGigECamera&) = delete;
+    CGigECamera(CGigECamera&&) = delete;
+    CGigECamera& operator=(CGigECamera&&) = delete;
 
-	void FreeRunCapture();
+    bool Initialize(IStInterface* pInterface, uint32_t deviceIndex);
+    void StartAcquisition();
+    void StopAcquisition();
 
-	void ExecuteTrigger();
+    void FreeRunCapture();
 
-	void SetFrameQueue(std::shared_ptr<ThreadSafeQueue<FrameData>> pFrameQueue);
+    void ExecuteTrigger();
 
-	void SetCVMatQueue(std::shared_ptr<ThreadSafeQueue<cv::Mat>> pCVMatQueue);
+    void SetFrameQueue(std::shared_ptr<CThreadSafeQueue<FrameData>> pFrameQueue);
 
-	const std::string& GetUserDefinedName();
-	const std::string& GetSerialNumber();
+    void SetCVMatQueue(std::shared_ptr<CThreadSafeQueue<cv::Mat>> pCVMatQueue);
+
+    const std::string& GetUserDefinedName();
+    const std::string& GetSerialNumber();
 
 protected:
-
 private:
-	static void OnStCallbackMethod(IStCallbackParamBase* pIStCallbackParamBase, void* pvContext);
-	void OnCallback(IStCallbackParamBase* pCallbackParam);
+    static void OnStCallbackMethod(IStCallbackParamBase* pIStCallbackParamBase, void* pContext);
+    void OnCallback(IStCallbackParamBase* pCallbackParam);
+    void ConnectToDevice();
+    void SetUpSoftwareTrigger();
+    void QueueImage(const CIStStreamBufferPtr& pStreamBuffer);
 
-	IStInterface* m_pInterface; // GigE interface pointer
-	CIStDevicePtr m_pDevice; // Camera device pointer
-	CIStDataStreamPtr m_pDataStream; // Data stream pointer
+    IStInterface* m_pInterface;      // GigE interface pointer
+    CIStDevicePtr m_pDevice;         // Camera device pointer
+    CIStDataStreamPtr m_pDataStream; // Data stream pointer
 
-	GenApi::CCommandPtr pICommandTriggerSoftware;
-	std::shared_ptr<ThreadSafeQueue<FrameData>> m_pFrameQueue;
-	std::shared_ptr<ThreadSafeQueue<cv::Mat>> m_pCVMatQueue;
+    GenApi::CCommandPtr m_pICommandTriggerSoftware;
+    std::shared_ptr<CThreadSafeQueue<FrameData>> m_pFrameQueue;
+    std::shared_ptr<CThreadSafeQueue<cv::Mat>> m_pCVMatQueue;
 
-	std::string m_strRootDir;
-	std::string m_strSerialNumber;
-	std::string m_strUDFName;
+    std::string m_sRootDir;
+    std::string m_sSerialNumber;
+    std::string m_sUDFName;
 
-	std::shared_ptr<Logger> m_logger; // Logger for logging camera events
+    std::shared_ptr<CLogger> m_pLogger; // Logger for logging camera events
 };

@@ -1,73 +1,78 @@
 ﻿#pragma once
 
-#include <memory>
-#include <string>
-#include <unordered_map>
-#include <mutex>
-#include <iostream>
 #include "ILightController.h"
 #include "LightFactory.h"
+#include <iostream>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <unordered_map>
 
-/* @brief 조명 컨트롤러 관리 클래스 */
-class LightManager
+/* @brief Management class for light controllers */
+class CLightManager
 {
 public:
-	/* @brief 컨트롤러 사양 구조체 */
+    /* @brief Controller specification struct */
     struct ControllerSpec
     {
-        std::string id;                // 컨트롤러 식별자
-		std::string  model;             // 모델 이름 (LightFactory에 등록된 이름)
-		std::string  port;              // 시리얼 포트 이름 (예: "COM3", "/dev/ttyUSB0")
-		unsigned long baud = 19200;     // 보레이트 (기본값: 19200)
-		bool lowercaseOption = false;   // 모델 옵션 (예: LCP100DC의 소문자 옵션)
+        std::string sId;               // Controller identifier
+        std::string sModel;            // Model name (the name registered in CLightFactory)
+        std::string sPort;             // Serial port name (e.g. "/dev/ttyUSB0")
+        unsigned long ulBaud = 19200;  // Baud rate (default: 19200)
+        bool bLowercaseOption = false; // Model option (e.g. the lowercase option of LCP100DC)
     };
 
 public:
-	/* @brief 생성자 */
-	explicit LightManager();
-    /* @brief 소멸자 */
-    ~LightManager();
+    /* @brief Constructor */
+    explicit CLightManager();
+    /* @brief Destructor */
+    ~CLightManager();
 
-	/* @brief 컨트롤러 추가 메소드
-	@param spec 컨트롤러 사양 구조체 */
-    bool addController(const ControllerSpec& spec);
-	/* @brief 컨트롤러 제거 메소드
-	@param id 컨트롤러 식별자 */
-    void removeController(const std::string& id);
+    CLightManager(const CLightManager&) = delete;
+    CLightManager& operator=(const CLightManager&) = delete;
+    CLightManager(CLightManager&&) = delete;
+    CLightManager& operator=(CLightManager&&) = delete;
 
-	/* @brief 컨트롤러 열기 메소드
-	@param id 컨트롤러 식별자 */
-    bool open(const std::string& id);
+    /* @brief Add a controller
+    @param spec Controller specification struct */
+    bool AddController(const ControllerSpec& spec);
+    /* @brief Remove a controller
+    @param sId Controller identifier */
+    void RemoveController(const std::string& sId);
 
-	/* @brief 컨트롤러 닫기 메소드
-	@param id 컨트롤러 식별자 */
-    void close(const std::string& id);
-	/* @brief 모든 컨트롤러 열기 메소드 */
-    void openAll();
-	/* @brief 모든 컨트롤러 닫기 메소드 */
-    void closeAll();
+    /* @brief Open a controller
+    @param sId Controller identifier */
+    bool Open(const std::string& sId);
 
-	/* @brief 밝기 설정 메소드
-	@param id 컨트롤러 식별자
-	@param channel 채널 설정
-	@param value 밝기 값 */
-    bool setBrightness(const std::string& id, char channel, int value);
-	/* @brief 트리거 메소드
-	@param id 컨트롤러 식별자
-	@param channel 채널 설정
-	@param ms 대기 시간 (밀리초 단위) */
-    bool trigger(const std::string& id, char channel, double ms);
+    /* @brief Close a controller
+    @param sId Controller identifier */
+    void Close(const std::string& sId);
+    /* @brief Open all controllers */
+    void OpenAll();
+    /* @brief Close all controllers */
+    void CloseAll();
+
+    /* @brief Set the brightness
+    @param sId Controller identifier
+    @param cChannel Channel
+    @param iValue Brightness value */
+    bool SetBrightness(const std::string& sId, char cChannel, int iValue);
+    /* @brief Trigger the light
+    @param sId Controller identifier
+    @param cChannel Channel
+    @param ms Wait time in milliseconds */
+    bool Trigger(const std::string& sId, char cChannel, double ms);
 
 private:
-	/* @brief 컨트롤러 조회 메소드
-	@param id 컨트롤러 식별자 */
-    std::shared_ptr<ILightController> get(const std::string& id);
+    /* @brief Look up a controller
+    @param sId Controller identifier */
+    std::shared_ptr<ILightController> GetController(const std::string& sId);
 
 private:
-	/* @brief 컨트롤러 맵 (식별자 -> 컨트롤러) */
-    std::unordered_map<std::string, std::shared_ptr<ILightController>> controller_map_;
-	/* @brief 컨트롤러 설정 정보 맵 (식별자 -> 사양) */
-    std::unordered_map<std::string, ControllerSpec> controller_spec_map_;
-	/* @brief 동시 접근 보호 뮤텍스 */
-    std::mutex mutex_;
+    /* @brief Controller map (identifier -> controller) */
+    std::unordered_map<std::string, std::shared_ptr<ILightController>> m_controllerMap;
+    /* @brief Controller configuration map (identifier -> specification) */
+    std::unordered_map<std::string, ControllerSpec> m_controllerSpecMap;
+    /* @brief Mutex that guards concurrent access */
+    std::mutex m_mutex;
 };

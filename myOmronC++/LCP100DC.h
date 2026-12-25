@@ -1,85 +1,59 @@
 ﻿#pragma once
+
 #include <string>
-#include <chrono>
-#include <thread>
-#include <cstdio>
-#include <cstring>
-#include <algorithm>
 
-#ifdef _WIN32
-#include <windows.h>
-#else
-#include <fcntl.h>
-#include <termios.h>
-#include <unistd.h>
-#include <errno.h>
-#endif
+#include "SerialPort.h"
 
-/* @brief LCP100DC 조명 컨트롤러 RS-232 제어 클래스 */
-class LCP100DC {
+/* @brief RS-232 control class for the LCP100DC light controller */
+class CLCP100DC
+{
 public:
-	/* @brief LCP100DC 생성자 */
-    explicit LCP100DC(bool useLowercase = false);
-	/* @brief LCP100DC 소멸자 */
-    ~LCP100DC();
+    /* @brief CLCP100DC constructor */
+    explicit CLCP100DC(bool bUseLowercase = false);
 
-	/* @brief 시리얼 포트 열기 메소드
-	@param port 시리얼 포트 이름
-	@param baud 보레이트 (기본값: 19200) */
-    bool open(const std::string& port, unsigned long baud = 19200);
-	/* @brief 시리얼 포트 닫기 메소드 */
-    void close();
-	/* @brief 시리얼 포트 열림 여부 */
-    bool isOpen() const;
-	/* @brief 소문자/대문자 명령 전환 */
-	void setUseLowercase(bool v) { lowercase_ = v; }
-	/* @brief 밝기 설정 메소드
-	@param channel 채널 설정 ('1'~'2', 'Z'/'z':전체)
-	@param data 밝기 값 (0~100) */
-    bool setBrightness(char channel, int data);
+    /* @brief Open the serial port
+    @param sPort Serial port name
+    @param ulBaud Baud rate (default: 19200) */
+    bool Open(const std::string& sPort, unsigned long ulBaud = 19200);
+    /* @brief Close the serial port */
+    void Close();
+    /* @brief Whether the serial port is open */
+    bool IsOpen() const;
+    /* @brief Switch between lowercase and uppercase commands */
+    void SetUseLowercase(bool bUseLowercase)
+    {
+        m_bLowercase = bUseLowercase;
+    }
+    /* @brief Set the brightness
+    @param cChannel Channel ('1'~'2', 'Z'/'z': all)
+    @param iData Brightness value (0~100) */
+    bool SetBrightness(char cChannel, int iData);
 
-	/* @brief turnOn 조명 ON 메소드
-	@param channel 채널 설정 ('1'~'2', 'Z'/'z':전체) */
-    bool turnOn(char channel);
-	/* @brief turnOff 조명 OFF 메소드
-	@param channel 채널 설정 ('1'~'2', 'Z'/'z':전체) */
-    bool turnOff(char channel);
-	/* @brief 조명 ON -> 대기(ms) -> OFF 메소드 */
-    bool trigger_ms(char channel, double ms);
+    /* @brief Turn the light on
+    @param cChannel Channel ('1'~'2', 'Z'/'z': all) */
+    bool TurnOn(char cChannel);
+    /* @brief Turn the light off
+    @param cChannel Channel ('1'~'2', 'Z'/'z': all) */
+    bool TurnOff(char cChannel);
+    /* @brief Turn the light on, wait (ms), then turn it off */
+    bool TriggerMs(char cChannel, double ms);
 
 private:
-#ifdef _WIN32
-    void* hSerial_;  // HANDLE
-#else
-    int   fd_;       // file descriptor
-#endif
-    bool open_;
-	bool lowercase_;
-	
-	/* @brief 시리얼 포트에 모든 데이터를 쓸 때까지 반복해서 쓰는 함수
-	@param buffer 쓸 데이터 버퍼
-	@param len 버퍼 길이 (바이트 단위) */
-    bool writeAll(const void* buffer, unsigned long len);
-	/* @brief 시리얼 포트에 문자열 데이터를 쓸 때까지 반복해서 쓰는 함수
-	@param bytes 쓸 문자열 데이터 */
-    bool writeAll(const std::string& bytes);
-	/* @brief 8바이트 프레임 생성 (STX CH CMD DATA(4) ETX)
-	@param ch 채널 ('1'~'2', 'Z'/'z':전체)
-	@param cmd 명령 문자 ('D'/'d':밝기설정)
-	@param data 데이터 (0~100) */
-    std::string makeFrame8(char ch, char cmd, int data) const;
-	/* @brief 4바이트 프레임 생성 (STX CH CMD ETX)
-	@param ch 채널 ('1'~'2', 'Z'/'z':전체)
-	@param cmd 명령 문자 ('O'/'o':ON, 'F'/'f':OFF) */
-    std::string makeFrame4(char ch, char cmd) const;
-#ifndef _WIN32
-	/* @brief POSIX termios 설정 함수
-	@param baud 보레이트 */
-    bool setupTermios(unsigned long baud);
-#endif
+    CSerialPort m_port;
+    bool m_bLowercase;
 
-	static inline char pickCase(char upper, char lower, bool useLower)
-	{
-		return useLower ? lower : upper;
-	}
+    /* @brief Build an 8-byte frame (STX CH CMD DATA(4) ETX)
+    @param cChannel Channel ('1'~'2', 'Z'/'z': all)
+    @param cCmd Command character ('D'/'d': set brightness)
+    @param iData Data (0~100) */
+    std::string MakeFrame8(char cChannel, char cCmd, int iData) const;
+    /* @brief Build a 4-byte frame (STX CH CMD ETX)
+    @param cChannel Channel ('1'~'2', 'Z'/'z': all)
+    @param cCmd Command character ('O'/'o': ON, 'F'/'f': OFF) */
+    std::string MakeFrame4(char cChannel, char cCmd) const;
+
+    static inline char PickCase(char cUpper, char cLower, bool bUseLower)
+    {
+        return bUseLower ? cLower : cUpper;
+    }
 };

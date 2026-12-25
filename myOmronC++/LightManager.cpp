@@ -1,165 +1,151 @@
 ﻿#include "LightManager.h"
 
-LightManager::LightManager()
+CLightManager::CLightManager()
 {
 }
-LightManager::~LightManager()
+CLightManager::~CLightManager()
 {
-    closeAll();
+    CloseAll();
 }
 
-bool LightManager::addController(const ControllerSpec& spec)
+bool CLightManager::AddController(const ControllerSpec& spec)
 {
-    std::lock_guard<std::mutex> lock(mutex_);
-	// 컨트롤러 ID 중복 검사
-    if (controller_map_.count(spec.id))
+    std::lock_guard<std::mutex> lock(m_mutex);
+    // Check for a duplicate controller ID
+    if (m_controllerMap.count(spec.sId))
     {
-        std::cerr << "[LightManager] Controller already exists: " << spec.id << std::endl;
+        std::cerr << "[LightManager] Controller already exists: " << spec.sId << std::endl;
         return false;
     }
 
-	// 팩토리를 통해 컨트롤러 생성
-	std::shared_ptr<ILightController> controller = LightFactory::instance().create(spec.model, spec.lowercaseOption);
-    if (!controller)
+    // Create the controller through the factory
+    std::shared_ptr<ILightController> pController = CLightFactory::GetInstance().Create(spec.sModel, spec.bLowercaseOption);
+    if (!pController)
     {
-        std::cerr << "[LightManager] Unknown model: " << spec.model << std::endl;
+        std::cerr << "[LightManager] Unknown model: " << spec.sModel << std::endl;
         return false;
     }
-	// 컨트롤러 맵과 설정 정보 맵에 추가
-    controller_map_[spec.id] = controller;
-    controller_spec_map_[spec.id] = spec;
+    // Add it to the controller map and the configuration map
+    m_controllerMap[spec.sId] = pController;
+    m_controllerSpecMap[spec.sId] = spec;
     return true;
 }
 
-void LightManager::removeController(const std::string& id)
+void CLightManager::RemoveController(const std::string& sId)
 {
-    std::lock_guard<std::mutex> lock(mutex_);
-	// 컨트롤러가 열려 있으면 닫고 맵에서 제거
-	std::unordered_map<std::string, std::shared_ptr<ILightController>>::iterator it = controller_map_.find(id);
-    if (it != controller_map_.end())
+    std::lock_guard<std::mutex> lock(m_mutex);
+    // Close the controller if it is open, then remove it from the map
+    std::unordered_map<std::string, std::shared_ptr<ILightController>>::iterator it = m_controllerMap.find(sId);
+    if (it != m_controllerMap.end())
     {
-        it->second->close();
-        controller_map_.erase(it);
+        it->second->Close();
+        m_controllerMap.erase(it);
     }
-	// 설정 정보 맵에서 제거
-    controller_spec_map_.erase(id);
+    // Remove it from the configuration map
+    m_controllerSpecMap.erase(sId);
 }
 
-bool LightManager::open(const std::string& id)
+bool CLightManager::Open(const std::string& sId)
 {
-    std::lock_guard<std::mutex> lock(mutex_);
-	// 컨트롤러가 존재하지 않으면 실패
-    std::unordered_map<std::string, std::shared_ptr<ILightController>>::iterator it = controller_map_.find(id);
-    if (it == controller_map_.end())
+    std::lock_guard<std::mutex> lock(m_mutex);
+    // Fail if the controller does not exist
+    std::unordered_map<std::string, std::shared_ptr<ILightController>>::iterator it = m_controllerMap.find(sId);
+    if (it == m_controllerMap.end())
     {
         return false;
     }
-	// 설정 정보가 존재하지 않으면 실패
-	std::unordered_map<std::string, ControllerSpec>::iterator specIt = controller_spec_map_.find(id);
-    if (specIt == controller_spec_map_.end())
+    // Fail if the configuration does not exist
+    std::unordered_map<std::string, ControllerSpec>::iterator specIt = m_controllerSpecMap.find(sId);
+    if (specIt == m_controllerSpecMap.end())
     {
         return false;
     }
-    // 컨트롤러 시리얼 포트 열기
-    return it->second->open(specIt->second.port, specIt->second.baud);
+    // Open the controller's serial port
+    return it->second->Open(specIt->second.sPort, specIt->second.ulBaud);
 }
 
-void LightManager::close(const std::string& id)
+void CLightManager::Close(const std::string& sId)
 {
-    std::lock_guard<std::mutex> lock(mutex_);
-	// 컨트롤러 시리얼 포트 닫기
-    std::unordered_map<std::string, std::shared_ptr<ILightController>>::iterator it = controller_map_.find(id);
-    if (it != controller_map_.end())
+    std::lock_guard<std::mutex> lock(m_mutex);
+    // Close the controller's serial port
+    std::unordered_map<std::string, std::shared_ptr<ILightController>>::iterator it = m_controllerMap.find(sId);
+    if (it != m_controllerMap.end())
     {
-        it->second->close();
+        it->second->Close();
     }
 }
 
-void LightManager::openAll()
+void CLightManager::OpenAll()
 {
-    std::lock_guard<std::mutex> lock(mutex_);
-	// 모든 컨트롤러 시리얼 포트 열기
-    for (std::unordered_map<std::string, std::shared_ptr<ILightController>>::iterator it = controller_map_.begin(); it != controller_map_.end(); ++it)
+    std::lock_guard<std::mutex> lock(m_mutex);
+    // Open the serial ports of all controllers
+    for (std::unordered_map<std::string, std::shared_ptr<ILightController>>::iterator it = m_controllerMap.begin(); it != m_controllerMap.end(); ++it)
     {
-        const ControllerSpec& spec = controller_spec_map_[it->first];
-        it->second->open(spec.port, spec.baud);
+        const ControllerSpec& spec = m_controllerSpecMap[it->first];
+        it->second->Open(spec.sPort, spec.ulBaud);
     }
 }
 
-void LightManager::closeAll()
+void CLightManager::CloseAll()
 {
-    std::lock_guard<std::mutex> lock(mutex_);
-	// 모든 컨트롤러 시리얼 포트 닫기
-	for (std::unordered_map<std::string, std::shared_ptr<ILightController>>::iterator it = controller_map_.begin(); it != controller_map_.end(); ++it)
+    std::lock_guard<std::mutex> lock(m_mutex);
+    // Close the serial ports of all controllers
+    for (std::unordered_map<std::string, std::shared_ptr<ILightController>>::iterator it = m_controllerMap.begin(); it != m_controllerMap.end(); ++it)
     {
-        it->second->close();
+        it->second->Close();
     }
 }
 
-bool LightManager::setBrightness(const std::string& id, char channel, int value)
+bool CLightManager::SetBrightness(const std::string& sId, char cChannel, int iValue)
 {
-    std::shared_ptr<ILightController> controller = get(id);
-	// 컨트롤러가 존재하지 않으면 실패
-    if (!controller)
-    {
-        return false;
-    }
-	// 밝기 설정
-    return controller->setBrightness(channel, value);
-}
-
-bool LightManager::trigger(const std::string& id, char channel, double ms)
-{
-    std::shared_ptr<ILightController> controller = get(id);
-	// 컨트롤러가 존재하지 않으면 실패
-    if (!controller)
+    std::shared_ptr<ILightController> pController = GetController(sId);
+    // Fail if the controller does not exist
+    if (!pController)
     {
         return false;
     }
-    return controller->trigger_ms(channel, ms);
+    // Set the brightness
+    return pController->SetBrightness(cChannel, iValue);
 }
 
-std::shared_ptr<ILightController> LightManager::get(const std::string& id)
+bool CLightManager::Trigger(const std::string& sId, char cChannel, double ms)
 {
-    std::lock_guard<std::mutex> lock(mutex_);
-	// 컨트롤러가 존재하지 않으면 nullptr 반환
-	std::unordered_map<std::string, std::shared_ptr<ILightController>>::iterator it = controller_map_.find(id);
-    if (it == controller_map_.end())
+    std::shared_ptr<ILightController> pController = GetController(sId);
+    // Fail if the controller does not exist
+    if (!pController)
+    {
+        return false;
+    }
+    return pController->TriggerMs(cChannel, ms);
+}
+
+std::shared_ptr<ILightController> CLightManager::GetController(const std::string& sId)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    // Return nullptr if the controller does not exist
+    std::unordered_map<std::string, std::shared_ptr<ILightController>>::iterator it = m_controllerMap.find(sId);
+    if (it == m_controllerMap.end())
     {
         return nullptr;
     }
-	// 컨트롤러 반환
+    // Return the controller
     return it->second;
 }
 
-/* 
-#include "LightManager.h"
-#include "LCP100DCAdapter.h"
-#include "LCP24100SSAdapter.h"
+// Example usage of CLightManager class
+/*
+    // Register the models (usually done during program initialization)
+    CLightFactory::GetInstance().RegisterModel("LCP100DC",
+        [](bool bLowercase) { return std::make_shared<CLCP100DCAdapter>(bLowercase); });
+    CLightFactory::GetInstance().RegisterModel("LCP24100SS",
+        [](bool) { return std::make_shared<CLCP24100SSAdapter>(); });
 
-int main()
-{
-    LightManager mgr;
-
-    // 모델 등록 (보통 프로그램 초기화 단계에서 수행)
-    LightFactory::instance().registerModel("LCP100DC",
-        [](bool lowercase) { return std::make_shared<LCP100DCAdapter>(lowercase); });
-    LightFactory::instance().registerModel("LCP24100SS",
-        [](bool) { return std::make_shared<LCP24100SSAdapter>(); });
-
-    // 컨트롤러 추가
-    mgr.addController({ "light1", "LCP100DC", "COM5", 19200, true });
-    mgr.addController({ "light2", "LCP24100SS", "COM3", 19200 });
-
-    // 열기
-    mgr.openAll();
-
-    // 제어
-    mgr.setBrightness("light1", '1', 80);
-    mgr.trigger("light2", '1', 5.0);
-    mgr.trigger("light1", '1', 20.0);
-
-    // 닫기
-    mgr.closeAll();
-}
+    CLightManager mgr;
+    mgr.AddController({ "light1", "LCP100DC", "/dev/ttyUSB0", 19200, true });
+    mgr.AddController({ "light2", "LCP24100SS", "/dev/ttyUSB1", 19200 });
+    mgr.OpenAll();
+    mgr.SetBrightness("light1", '1', 80);
+    mgr.Trigger("light2", '1', 5.0);
+    mgr.Trigger("light1", '1', 20.0);
+    mgr.CloseAll();
 */

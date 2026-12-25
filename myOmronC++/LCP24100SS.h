@@ -1,71 +1,39 @@
 ﻿#pragma once
+
 #include <string>
-#include <cstdint>
-#include <cstdio>
-#include <cstring>
-#include <cmath>
-#include <algorithm>
 
-#ifdef _WIN32
-#include <windows.h>
-#else
-#include <fcntl.h>
-#include <termios.h>
-#include <unistd.h>
-#include <errno.h>
-#endif
+#include "SerialPort.h"
 
-/* @brief LCP24100SS 조명 컨트롤러 RS-232 제어 클래스 */
-class LCP24100SS {
+/* @brief RS-232 control class for the LCP24100SS light controller */
+class CLCP24100SS
+{
 public:
-	/* @brief LCP24100SS 생성자 */
-    LCP24100SS();
-	/* @brief LCP24100SS 소멸자 */
-    ~LCP24100SS();
-
-	/* @brief 포트 열기 메소드
-	@param port 시리얼 포트 이름
-	@param baud 보레이트 (기본값: 19200) */
-    bool open(const std::string& port, unsigned long baud = 19200);
-	/* @brief 시리얼 포트 닫기 메소드 */
-    void close();
-	/* @brief 시리얼 포트 열림 여부 */
-    bool isOpen() const;
-	/* @brief 밝기 설정 메소드
-	@param channel 채널 설정 ('1'~'6')
-	@param data 밝기 값 (0~240) */
-	bool setBrightness(char channel, int data);
-	/* @brief 스트로브 타임 설정 메소드
-	@param channel 채널 설정 ('1'~'6')
-	@param data 스트로브 타임 (0.00~9.99ms) */
-	bool setStrobeTime_ms(char channel, double data);
-	/* @brief 트리거 메소드
-	@param channel 채널 설정 ('1'~'6') */
-	bool trigger(char channel);
+    /* @brief Open the port
+    @param sPort Serial port name
+    @param ulBaud Baud rate (default: 19200) */
+    bool Open(const std::string& sPort, unsigned long ulBaud = 19200);
+    /* @brief Close the serial port */
+    void Close();
+    /* @brief Whether the serial port is open */
+    bool IsOpen() const;
+    /* @brief Set the brightness
+    @param cChannel Channel ('1'~'6')
+    @param iData Brightness value (0~240) */
+    bool SetBrightness(char cChannel, int iData);
+    /* @brief Set the strobe time
+    @param cChannel Channel ('1'~'6')
+    @param data Strobe time (0.00~9.99ms) */
+    bool SetStrobeTimeMs(char cChannel, double data);
+    /* @brief Trigger the light
+    @param cChannel Channel ('1'~'6') */
+    bool Trigger(char cChannel);
 
 private:
-#ifdef _WIN32
-    void* hSerial_; // HANDLE
-#else
-    int   fd_;      // file descriptor
-#endif // _WIN32
-    bool  open_;
-	/* @brief 시리얼 포트에 모든 데이터를 쓸 때까지 반복해서 쓰는 함수
-	@param buffer 쓸 데이터 버퍼
-	@param len 버퍼 길이 (바이트 단위) */
-	bool writeAll(const void* buffer, unsigned long len);
-	/* @brief 시리얼 포트에 문자열 데이터를 쓸 때까지 반복해서 쓰는 함수
-	@param bytes 쓸 문자열 데이터 */
-	bool writeAll(const std::string& bytes);
-	/* @brief 8바이트 프레임 생성
-	@param ch 채널 ('1'~'6')
-	@param mode1 명령 모드1 ('P': 밝기, 'T': 스트로브 타임, 'F': 트리거)
-	@param data3 데이터 (0~999)	*/
-	std::string makeFrame(char ch, char mode1, int data3) const;
+    CSerialPort m_port;
 
-#ifndef _WIN32
-	/* @brief POSIX termios 설정 함수
-	@param baud 보레이트 */
-	bool setupTermios(unsigned long baud);
-#endif
+    /* @brief Build an 8-byte frame
+    @param cChannel Channel ('1'~'6')
+    @param cMode1 Command mode 1 ('P': brightness, 'T': strobe time, 'F': trigger)
+    @param iData3 Data (0~999)	*/
+    std::string MakeFrame(char cChannel, char cMode1, int iData3) const;
 };

@@ -1,0 +1,42 @@
+# clang-tidy config for C++ sources — see .claude/standards/cpp-code-style.md
+# Only checks that map to a rule in the guide are enabled. Rules clang-tidy
+# cannot encode stay prose-only in the guide:
+#   - Hungarian type prefixes (b / i / s / p / ...) after m_ or g_
+#   - the I prefix on interfaces (abstract classes are checked for case only)
+#   - enum class over plain enum
+Checks: >
+  -*,
+  google-readability-casting,
+  cppcoreguidelines-no-malloc,
+  cppcoreguidelines-owning-memory,
+  cppcoreguidelines-special-member-functions,
+  modernize-use-override,
+  performance-noexcept-move-constructor,
+  readability-function-size,
+  readability-identifier-naming
+WarningsAsErrors: '*'
+HeaderFilterRegex: '.*'
+CheckOptions:
+  readability-function-size.LineThreshold: '40'
+  readability-function-size.ParameterThreshold: '5'
+  readability-identifier-naming.FunctionCase: CamelCase
+  readability-identifier-naming.MethodCase: CamelCase
+  readability-identifier-naming.VariableCase: camelBack
+  readability-identifier-naming.ParameterCase: camelBack
+  readability-identifier-naming.ClassPrefix: 'C'
+  readability-identifier-naming.ClassCase: CamelCase
+  readability-identifier-naming.AbstractClassCase: CamelCase
+  readability-identifier-naming.StructCase: CamelCase
+  readability-identifier-naming.EnumCase: CamelCase
+  readability-identifier-naming.TypeAliasCase: CamelCase
+  readability-identifier-naming.TypedefCase: CamelCase
+  readability-identifier-naming.TemplateParameterCase: CamelCase
+  readability-identifier-naming.ConstexprVariableCase: UPPER_CASE
+  readability-identifier-naming.GlobalConstantCase: UPPER_CASE
+  readability-identifier-naming.GlobalVariablePrefix: 'g_'
+  readability-identifier-naming.GlobalVariableCase: camelBack
+  readability-identifier-naming.MacroDefinitionCase: UPPER_CASE
+  readability-identifier-naming.PrivateMemberPrefix: 'm_'
+  readability-identifier-naming.PrivateMemberCase: camelBack
+  readability-identifier-naming.ProtectedMemberPrefix: 'm_'
+  readability-identifier-naming.ProtectedMemberCase: camelBack

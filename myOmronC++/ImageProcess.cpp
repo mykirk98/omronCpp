@@ -1,110 +1,101 @@
 #include "ImageProcess.h"
 
-std::string ImageProcess::PrintFrameInfo(const CIStStreamBufferPtr& pStreamBuffer, std::string userDefinedName)
-{
-	try
-	{
-		std::string info = "[" + userDefinedName + "] " +
-			"Block ID: " + std::to_string(pStreamBuffer->GetIStStreamBufferInfo()->GetFrameID()) +
-			"\tSize: " + std::to_string(pStreamBuffer->GetIStImage()->GetImageWidth()) + " x " + std::to_string(pStreamBuffer->GetIStImage()->GetImageHeight()) +
-			"\tFirst byte: " + std::to_string(static_cast<uint32_t>(*reinterpret_cast<uint8_t*>(pStreamBuffer->GetIStImage()->GetImageBuffer()))) +
-			"\ttime stamp: " + std::to_string(pStreamBuffer->GetIStStreamBufferInfo()->GetTimestamp());
+#include <filesystem>
+#include <optional>
+#include <string>
 
-		return info;
-	}
-	catch (const GenICam::GenericException& e)
-	{
-		std::cerr << "[GigECamera] Printing frame info error: " << e.GetDescription() << std::endl;
-	}
+std::string CImageProcess::PrintFrameInfo(const CIStStreamBufferPtr& pStreamBuffer, std::string sUserDefinedName)
+{
+    try
+    {
+        std::string sInfo = "[" + sUserDefinedName + "] " +
+                            "Block ID: " + std::to_string(pStreamBuffer->GetIStStreamBufferInfo()->GetFrameID()) +
+                            "\tSize: " + std::to_string(pStreamBuffer->GetIStImage()->GetImageWidth()) + " x " + std::to_string(pStreamBuffer->GetIStImage()->GetImageHeight()) +
+                            "\tFirst byte: " + std::to_string(static_cast<uint32_t>(*reinterpret_cast<uint8_t*>(pStreamBuffer->GetIStImage()->GetImageBuffer()))) +
+                            "\ttime stamp: " + std::to_string(pStreamBuffer->GetIStStreamBufferInfo()->GetTimestamp());
+
+        return sInfo;
+    }
+    catch (const GenICam::GenericException& e)
+    {
+        std::cerr << "[GigECamera] Printing frame info error: " << e.GetDescription() << std::endl;
+    }
+    return std::string();
 }
 
-GenICam::gcstring ImageProcess::SetSavePath(const std::string& baseDir, const std::string& cameraName, const std::string& serialNumber, const uint64_t frameID)
+GenICam::gcstring CImageProcess::SetSavePath(const std::string& sBaseDir, const std::string& sCameraName, const std::string& sSerialNumber, const uint64_t frameID)
 {
-	try
-	{
-		// Change frameID to string
-		std::string strFrameID = std::to_string(frameID);
+    try
+    {
+        const std::filesystem::path filePath = std::filesystem::path{sBaseDir} / sCameraName / (sSerialNumber + "-" + std::to_string(frameID));
 
-#ifdef _WIN32
-		std::string filePath = baseDir + cameraName + "\\" + serialNumber + "-" + strFrameID;
-#else
-		std::string filePath = baseDir + cameraName + "/" + serialNumber + "-" + strFrameID;
-#endif
-
-		return GenICam::gcstring(filePath.c_str());
-	}
-	catch (const GenICam::GenericException& e)
-	{
-		std::cerr << "[ImageSaverThreadPool] Setting save path error: " << e.GetDescription() << std::endl;
-	}
-	return GenICam::gcstring();
+        return GenICam::gcstring(filePath.string().c_str());
+    }
+    catch (const GenICam::GenericException& e)
+    {
+        std::cerr << "[ImageSaverThreadPool] Setting save path error: " << e.GetDescription() << std::endl;
+    }
+    return GenICam::gcstring();
 }
 
-void ImageProcess::ConvertPixelFormat(IStImage* pSrcImage, bool isMono, CIStImageBufferPtr& pDstBuffer)
+void CImageProcess::ConvertPixelFormat(IStImage* pSrcImage, bool bMono, CIStImageBufferPtr& pDstBuffer)
 {
-	try
-	{
-		// Create a data converter object for pixel format conversion.
-		CIStPixelFormatConverterPtr pPixelFormatConverter(CreateIStConverter(StConverterType_PixelFormat));
-		if (isMono)
-		{
-			pPixelFormatConverter->SetDestinationPixelFormat(StPFNC_Mono8);
-		}
-		else
-		{
-			pPixelFormatConverter->SetDestinationPixelFormat(StPFNC_BGR8);
-		}
-		// Convert the pixel format of the source image to the destination buffer.
-		pPixelFormatConverter->Convert(pSrcImage, pDstBuffer);
-	}
-	catch (const GenICam::GenericException& e)
-	{
-		std::cerr << "[ImageSaverThreadPool] Converting pixel format error: " << e.GetDescription() << std::endl;
-	}
+    try
+    {
+        // Create a data converter object for pixel format conversion.
+        CIStPixelFormatConverterPtr pPixelFormatConverter(CreateIStConverter(StConverterType_PixelFormat));
+        if (bMono)
+        {
+            pPixelFormatConverter->SetDestinationPixelFormat(StPFNC_Mono8);
+        }
+        else
+        {
+            pPixelFormatConverter->SetDestinationPixelFormat(StPFNC_BGR8);
+        }
+        // Convert the pixel format of the source image to the destination buffer.
+        pPixelFormatConverter->Convert(pSrcImage, pDstBuffer);
+    }
+    catch (const GenICam::GenericException& e)
+    {
+        std::cerr << "[ImageSaverThreadPool] Converting pixel format error: " << e.GetDescription() << std::endl;
+    }
 }
 
-Mat ImageProcess::ConvertToMat(IStImage* pImage)
+static std::optional<int> GetBayerConversionCode(EStPixelColorFilter_t filter)
 {
-	{
-		// Check the pixelformat of the input image
-		const EStPixelFormatNamingConvention_t ePFNC = pImage->GetImagePixelFormat();
-		const IStPixelFormatInfo* const pPixelFormatInfo = GetIStPixelFormatInfo(ePFNC);
-		if (pPixelFormatInfo->IsMono() || pPixelFormatInfo->IsBayer())
-		{
-			// Check the size of the image
-			//const size_t nImageWidth = pImage->GetImageWidth();
-			//const size_t nImageHeight = pImage->GetImageHeight();
-			const int width = static_cast<int>(pImage->GetImageWidth());
-			const int height = static_cast<int>(pImage->GetImageHeight());
-			int type = CV_8UC1;
-			if (pPixelFormatInfo->GetEachComponentTotalBitCount() > 8)
-			{
-				type = CV_16UC1;
-			}
+    switch (filter)
+    {
+    case StPixelColorFilter_BayerRG:
+        return COLOR_BayerRG2RGB;
+    case StPixelColorFilter_BayerGR:
+        return COLOR_BayerGR2RGB;
+    case StPixelColorFilter_BayerGB:
+        return COLOR_BayerGB2RGB;
+    case StPixelColorFilter_BayerBG:
+        return COLOR_BayerBG2RGB;
+    default:
+        return std::nullopt;
+    }
+}
 
-			//Mat mat(nImageHeight, nImageWidth, type);
-			Mat mat(height, width, type);
-			const size_t bufferSize = mat.rows * mat.cols * mat.elemSize() * mat.channels();
-			memcpy(mat.ptr(), pImage->GetImageBuffer(), bufferSize);
+Mat CImageProcess::ConvertToMat(IStImage* pImage)
+{
+    const IStPixelFormatInfo* const pPixelFormatInfo = GetIStPixelFormatInfo(pImage->GetImagePixelFormat());
+    if (!pPixelFormatInfo->IsMono() && !pPixelFormatInfo->IsBayer())
+    {
+        return Mat();
+    }
 
-			// Convert the pixelformat if needed
-			if (pPixelFormatInfo->IsBayer())
-			{
-				int code = 0;
-				switch (pPixelFormatInfo->GetPixelColorFilter())
-				{
-				case(StPixelColorFilter_BayerRG):	code = COLOR_BayerRG2RGB;	break;
-				case(StPixelColorFilter_BayerGR):	code = COLOR_BayerGR2RGB;	break;
-				case(StPixelColorFilter_BayerGB):	code = COLOR_BayerGB2RGB;	break;
-				case(StPixelColorFilter_BayerBG):	code = COLOR_BayerBG2RGB;	break;
-				}
-				if (code != 0)
-				{
-					cvtColor(mat, mat, code);
-				}
-			}
-			return mat;
-		}
-		return Mat();
-	}
+    const int iType = pPixelFormatInfo->GetEachComponentTotalBitCount() > 8 ? CV_16UC1 : CV_8UC1;
+    Mat mat(static_cast<int>(pImage->GetImageHeight()), static_cast<int>(pImage->GetImageWidth()), iType);
+    memcpy(mat.ptr(), pImage->GetImageBuffer(), mat.total() * mat.elemSize());
+
+    if (pPixelFormatInfo->IsBayer())
+    {
+        if (const std::optional<int> conversionCode = GetBayerConversionCode(pPixelFormatInfo->GetPixelColorFilter()))
+        {
+            cvtColor(mat, mat, *conversionCode);
+        }
+    }
+    return mat;
 }

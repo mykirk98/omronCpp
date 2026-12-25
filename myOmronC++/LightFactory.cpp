@@ -1,72 +1,71 @@
 ﻿#include "LightFactory.h"
-//#include <algorithm>
 
-LightFactory& LightFactory::instance()
+CLightFactory& CLightFactory::GetInstance()
 {
-    static LightFactory singleton_instance; // Meyers Singleton, thread-safe in C++11+
-    return singleton_instance;
+    static CLightFactory singletonInstance; // Meyers Singleton, thread-safe in C++11+
+    return singletonInstance;
 }
 
-bool LightFactory::registerModel(const std::string& name, Creator creator)
+bool CLightFactory::RegisterModel(const std::string& sName, Creator creator)
 {
-    std::lock_guard<std::mutex> lock(mutex_);
-	// 이미 등록된 모델 찾기
-    std::unordered_map<std::string, Creator>::iterator it = creators_map_.find(name);
+    std::lock_guard<std::mutex> lock(m_mutex);
+    // Look for a model that is already registered
+    std::unordered_map<std::string, Creator>::iterator it = m_creatorsMap.find(sName);
 
-	// 이미 등록된 모델이 있으면 false 반환
-    if (it != creators_map_.end())
+    // Return false if the model is already registered
+    if (it != m_creatorsMap.end())
     {
         return false;
     }
 
-	// 모델의 소유권 이전하여 등록
-    creators_map_[name] = std::move(creator);
+    // Register the model, transferring its ownership
+    m_creatorsMap[sName] = std::move(creator);
     return true;
 }
 
-bool LightFactory::unregisterModel(const std::string& name)
+bool CLightFactory::UnregisterModel(const std::string& sName)
 {
-    std::lock_guard<std::mutex> lock(mutex_);
-	// 등록된 모델 찾기
-    std::unordered_map<std::string, Creator>::iterator it = creators_map_.find(name);
+    std::lock_guard<std::mutex> lock(m_mutex);
+    // Find the registered model
+    std::unordered_map<std::string, Creator>::iterator it = m_creatorsMap.find(sName);
 
-	// 등록된 모델이 없으면 false 반환
-    if (it == creators_map_.end())
+    // Return false if the model is not registered
+    if (it == m_creatorsMap.end())
     {
         return false;
     }
-	// 모델 제거
-    creators_map_.erase(it);
+    // Remove the model
+    m_creatorsMap.erase(it);
     return true;
 }
 
-std::shared_ptr<ILightController> LightFactory::create(const std::string& name, bool lowercaseOption) const
+std::shared_ptr<ILightController> CLightFactory::Create(const std::string& sName, bool bLowercaseOption) const
 {
-    std::lock_guard<std::mutex> lock(mutex_);
-	// 등록된 모델 찾기
-    std::unordered_map<std::string, Creator>::const_iterator it = creators_map_.find(name);
+    std::lock_guard<std::mutex> lock(m_mutex);
+    // Find the registered model
+    std::unordered_map<std::string, Creator>::const_iterator it = m_creatorsMap.find(sName);
 
-	// 등록된 모델이 없으면 nullptr 반환
-    if (it == creators_map_.end())
+    // Return nullptr if the model is not registered
+    if (it == m_creatorsMap.end())
     {
-        return nullptr; // 등록되지 않은 모델
+        return nullptr; // model is not registered
     }
-	// 모델 생성자 호출
-    return it->second(lowercaseOption);
+    // Call the model's creator
+    return it->second(bLowercaseOption);
 }
 
-std::vector<std::string> LightFactory::registeredModels() const
+std::vector<std::string> CLightFactory::GetRegisteredModels() const
 {
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::lock_guard<std::mutex> lock(m_mutex);
     std::vector<std::string> models;
 
-	// 미리 크기 할당
-    models.reserve(creators_map_.size());
-    // 키 목록 복사
-    for(std::unordered_map<std::string, Creator>::const_iterator it = creators_map_.begin(); it != creators_map_.end(); ++it)
+    // Reserve the size in advance
+    models.reserve(m_creatorsMap.size());
+    // Copy the list of keys
+    for (std::unordered_map<std::string, Creator>::const_iterator it = m_creatorsMap.begin(); it != m_creatorsMap.end(); ++it)
     {
         models.push_back(it->first);
-	}
+    }
 
     return models;
 }

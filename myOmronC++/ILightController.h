@@ -1,37 +1,43 @@
 ﻿#pragma once
 
 #include <memory>
+#include <mutex>
 #include <string>
 #include <unordered_map>
-#include <mutex>
 
-/* @brief 조명 컨트롤러 공통 인터페이스 */
+/* @brief Common interface of light controllers */
 class ILightController
 {
 public:
-	/* @brief 가상 소멸자 */
+    /* @brief Virtual destructor */
     virtual ~ILightController() = default;
 
-	/* @brief 시리얼 포트 열기 메소드
-	@param port 시리얼 포트 이름
-	@param baud 보레이트 */
-    virtual bool open(const std::string& port, unsigned long baud) = 0;
-    /* @brief 시리얼 포트 닫기 메소드 */
-    virtual void close() = 0;
-	/* @brief 시리얼 포트 열림 여부 */
-    virtual bool isOpen() const = 0;
+    ILightController(const ILightController&) = delete;
+    ILightController& operator=(const ILightController&) = delete;
+    ILightController(ILightController&&) = delete;
+    ILightController& operator=(ILightController&&) = delete;
 
-	/* @brief 밝기 설정 메소드
-    @param channel 채널 설정
-	@param value 밝기 값 */
-    virtual bool setBrightness(char channel, int value) = 0;
+    /* @brief Open the serial port
+    @param sPort Serial port name
+    @param ulBaud Baud rate */
+    virtual bool Open(const std::string& sPort, unsigned long ulBaud) = 0;
+    /* @brief Close the serial port */
+    virtual void Close() = 0;
+    /* @brief Whether the serial port is open */
+    virtual bool IsOpen() const = 0;
 
-	/* @brief 트리거 메소드
-	@param channel 채널 설정
-	@param ms 대기 시간 (밀리초 단위) */
-    virtual bool trigger_ms(char channel, double ms) = 0;
+    /* @brief Set the brightness
+    @param cChannel Channel
+    @param iValue Brightness value */
+    virtual bool SetBrightness(char cChannel, int iValue) = 0;
+
+    /* @brief Trigger the light
+    @param cChannel Channel
+    @param ms Wait time in milliseconds */
+    virtual bool TriggerMs(char cChannel, double ms) = 0;
 
 protected:
+    ILightController() = default;
 
 private:
 };

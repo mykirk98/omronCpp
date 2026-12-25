@@ -1,0 +1,103 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+#include <StApi_IP.h>
+#include <StApi_TL.h>
+#include <gmock/gmock.h>
+
+#include "StApiMocks.h"
+
+/**
+ * @brief One camera of `CAMERA_MAP`, with the address of a computer that can reach it.
+ */
+struct KnownCamera
+{
+    std::string sSerialNumber; ///< Serial number the camera reports
+    std::string sAddress;      ///< IP address the table assigns to it
+    std::string sName;         ///< Name the table assigns to it
+    std::string sHostAddress;  ///< Another address on the camera's subnet
+};
+
+/**
+ * @brief Get a camera that `CAMERA_MAP` lists.
+ * @return The first camera of the table
+ */
+KnownCamera GetKnownCamera();
+
+/**
+ * @brief Network interface with one camera, simulated in memory. The camera takes over the IP address that the code under test forces on it.
+ */
+class CFakeCamera final
+{
+public:
+    /**
+     * @param sSerialNumber Serial number the camera reports
+     * @param sHostAddress IP address of the computer, whose subnet has 24 bits
+     */
+    CFakeCamera(const std::string& sSerialNumber, const std::string& sHostAddress);
+    ~CFakeCamera();
+
+    CFakeCamera(const CFakeCamera&) = delete;
+    CFakeCamera& operator=(const CFakeCamera&) = delete;
+    CFakeCamera(CFakeCamera&&) = delete;
+    CFakeCamera& operator=(CFakeCamera&&) = delete;
+
+    /**
+     * @brief Get the network interface that the camera is connected to.
+     * @return Interface to hand to the code under test
+     */
+    StApi::IStInterface* GetInterface() noexcept;
+
+    /**
+     * @brief Read a setting of the network interface or of the camera.
+     * @param sName Name of the node
+     * @return Its value as text, such as `On` or `192.168.0.1`
+     */
+    std::string GetSetting(const std::string& sName) const;
+
+    /**
+     * @brief Tell whether a command of the network interface or of the camera was executed.
+     * @param sName Name of the command node
+     */
+    bool IsExecuted(const std::string& sName) const;
+
+    /**
+     * @brief Deliver an image to the code that registered for new buffers. Its pixels are all zero.
+     * @param frameID Number of the frame
+     * @param pixelFormat Format of the image
+     */
+    void DeliverImage(uint64_t frameID, StApi::EStPixelFormatNamingConvention_t pixelFormat);
+
+    /**
+     * @brief Announce a buffer that holds no image.
+     */
+    void DeliverEmptyBuffer();
+
+    /**
+     * @brief Get how many buffers the code under test has taken and not given back.
+     * @return Number of buffers
+     */
+    int GetBuffersInUse() const noexcept;
+
+private:
+    GenApi::CNodePtr GetNode(const std::string& sName) const;
+    void ConnectMocks();
+    void AnnounceBuffer();
+
+    StApi::CStApiAutoInit m_stApi;
+    StApi::CIStImageBufferPtr m_pImage;
+    GenApi::CNodeMapRef m_interfaceNodes;
+    GenApi::CNodeMapRef m_cameraNodes;
+    testing::NiceMock<CMockPort> m_interfacePort;
+    testing::NiceMock<CMockPort> m_cameraPort;
+    testing::NiceMock<CMockDeviceInfo> m_deviceInfo;
+    testing::NiceMock<CMockInterface> m_interface;
+    testing::NiceMock<CMockDevice> m_device;
+    testing::NiceMock<CMockDataStream> m_dataStream;
+    testing::NiceMock<CMockStreamBufferInfo> m_bufferInfo;
+    testing::NiceMock<CMockStreamBuffer> m_buffer;
+    StApi::IStCallback* m_pCallback{nullptr};
+    int m_iBuffersInUse{0};
+};

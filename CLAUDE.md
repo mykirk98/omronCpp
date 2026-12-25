@@ -1,32 +1,44 @@
 # Vision Inspection Automation - Project Guide
 
-
 ## Project Overview
-A Machine VIsion system that manages multiple GigE cameras for real-time control and image capture.
+A machine vision system that manages multiple GigE cameras for real-time control and image capture.
 
 ## Tech Stack
-- **C++**: C++20, MSVC v145 (VS 2022), OpenCV 4.12.0, Omron StApi SDK (via `STAPI_ROOT_PATH`)
+- **C++23**, built with CMake 3.25+ and Apple clang on macOS
+- **Omron Sentech SDK 2.0.1** (StApi + GenICam), installed at `/Library/Frameworks/SentechSDK.framework`
+- **OpenCV 5**, installed with Homebrew
+- **GoogleTest**, downloaded by CMake at the version pinned in `myOmronC++/CMakeLists.txt`
 
-## Development Principles
+Linux is also configured in `CMakeLists.txt` (SDK located through `STAPI_ROOT_PATH`) but has not been built or tested. Windows is not supported; the code that once handled it stays in the git history (`git log -S_WIN32`).
 
-Follow @docs/tdd_principles.md for TDD and Tidy First workflow.
-When I say "go", follow the plan.md workflow defined in that document.
+## Build and Test
 
-## Build Commands
+Run from `myOmronC++/`:
 
-**Full solution (Visual Studio / MSBuild):**
 ```bash
-msbuild CameraArchitecture.sln /p:Configuration=Debug /p:Platform=x64
-msbuild CameraArchitecture.sln /p:Configuration=Release /p:Platform=x64
+cmake -S . -B build
+cmake --build build
+ctest --test-dir build --output-on-failure
 ```
 
-**C++ project** requires Visual Studio 2022 with MSVC v145. External dependencies must be installed and environment variables set:
-- `STAPI_ROOT_PATH` — Omron StApi SDK root (headers + libs)
-- OpenCV 4.12.0 installed at `C:\opencv\`
+The commit gate (format, lint, build, tests) is defined in `.claude/standards/cpp-code-style.md`.
+
+## Workflow
+
+- Integration branch: `master`
+- Plan files (`plan/`) are not committed
+- The user pushes and opens pull requests; Claude does neither
 
 ## Project Structure
 
 ```
-CameraArchitecture.sln
-├── myOmronC++/          # C++20 backend — GigE camera control (see myOmronC++/CLAUDE.md)
+myOmronC++/          # C++23 GigE camera control (see myOmronC++/CLAUDE.md)
+├── CMakeLists.txt
+└── tests/
+    ├── unit/        # GoogleTest unit tests
+    └── integration/ # GoogleTest tests against a simulated serial device
 ```
+
+## References
+
+- SDK sample code: `/Library/Frameworks/SentechSDK.framework/Versions/A/Sample/C++`

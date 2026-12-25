@@ -1,28 +1,32 @@
 #pragma once
 
 #include "ThreadSafeQueue.h"
-#include <string>
-#include <thread>
 #include <atomic>
 #include <memory>
+#include <string>
+#include <thread>
 
-class Logger
+class CLogger
 {
 public:
-	Logger();
-	~Logger();
+    CLogger();
+    ~CLogger();
 
-	void Start();
-	void Stop();
+    CLogger(const CLogger&) = delete;
+    CLogger& operator=(const CLogger&) = delete;
+    CLogger(CLogger&&) = delete;
+    CLogger& operator=(CLogger&&) = delete;
 
-	void Log(const std::string& message);
+    void Start();
+    void Stop();
+
+    void Log(const std::string& sMessage);
 
 protected:
-
 private:
-	void Run();
+    void Run();
 
-	std::atomic<bool> m_running;
-	std::thread m_thread;
-	ThreadSafeQueue<std::string> m_logQueue;
+    std::atomic<bool> m_running;
+    std::thread m_thread;
+    CThreadSafeQueue<std::string> m_logQueue;
 };
