@@ -1,10 +1,9 @@
 #include "ImageSaverThreadPool.h"
 
-ImageSaverThreadPool::ImageSaverThreadPool(size_t threadCount, const std::string& saveRootDir, std::shared_ptr<ThreadSafeQueue<FrameData>> pQueue, std::shared_ptr<ThreadSafeQueue<std::string>> pathQueue, std::shared_ptr<Logger> logger)
+ImageSaverThreadPool::ImageSaverThreadPool(size_t threadCount, const std::string& saveRootDir, std::shared_ptr<ThreadSafeQueue<FrameData>> pQueue, std::shared_ptr<Logger> logger)
     : m_running(false),
       m_strRootDir(saveRootDir),
-      m_pFrameQueue(pQueue),
-      m_pPathQueue(pathQueue)
+      m_pFrameQueue(pQueue)
 {
     // Reserve space for the specified number of threads to avoid frequent reallocations
     m_workers.reserve(threadCount);

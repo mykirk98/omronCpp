@@ -16,7 +16,6 @@ int main()
         return -1;
     }
 
-    std::shared_ptr<ThreadSafeQueue<std::string>> pathQueue = std::make_shared<ThreadSafeQueue<std::string>>();
     GigEManager manager(path::ExpandHome(HOME_PC_DIRECTORY, pszHome));
 
     if (!manager.Initialize())
