@@ -42,20 +42,20 @@ class CImageProcess
 public:
     /*	@brief Print the frame information of the image
     @param pStreamBuffer : Stream buffer containing the image data
-    @param cameraName : Name of the camera */
-    static std::string PrintFrameInfo(const CIStStreamBufferPtr& pStreamBuffer, std::string cameraName);
+    @param sCameraName : Name of the camera */
+    static std::string PrintFrameInfo(const CIStStreamBufferPtr& pStreamBuffer, std::string sCameraName);
     /*	@brief Set the save path for the image
-    @param baseDir : Base directory where images will be saved
-    @param cameraName : Name of the camera
-    @param serialNumber : Serial number of the camera
+    @param sBaseDir : Base directory where images will be saved
+    @param sCameraName : Name of the camera
+    @param sSerialNumber : Serial number of the camera
     @param frameID : Frame ID of the image to be saved
     @return : Returns the full path where the image will be saved */
-    static GenICam::gcstring SetSavePath(const std::string& baseDir, const std::string& cameraName, const std::string& serialNumber, const uint64_t frameID);
+    static GenICam::gcstring SetSavePath(const std::string& sBaseDir, const std::string& sCameraName, const std::string& sSerialNumber, const uint64_t frameID);
     /*	@brief Convert pixel format of the image to the buffer
     @param pSrcImage : Source image pointer to be converted
-    @param isMono : Flag indicating if the image is monochrome
+    @param bMono : Flag indicating if the image is monochrome
     @param pDstBuffer : buffer to store the converted image	*/
-    static void ConvertPixelFormat(IStImage* pSrcImage, bool isMono, CIStImageBufferPtr& pDstBuffer);
+    static void ConvertPixelFormat(IStImage* pSrcImage, bool bMono, CIStImageBufferPtr& pDstBuffer);
 
     /* @brief Save the image in the specified format
     @param pImageBuffer : Image buffer containing the image data

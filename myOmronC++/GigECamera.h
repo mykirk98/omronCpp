@@ -19,10 +19,10 @@ using namespace StApi;
 class CGigECamera
 {
 public:
-    explicit CGigECamera(std::string rootDir, std::shared_ptr<CLogger> logger);
+    explicit CGigECamera(std::string sRootDir, std::shared_ptr<CLogger> pLogger);
     ~CGigECamera();
 
-    bool Initialize(IStInterface* pInterface, uint32_t iFaceDeviceIdx);
+    bool Initialize(IStInterface* pInterface, uint32_t deviceIndex);
     void StartAcquisition();
     void StopAcquisition();
 
@@ -39,7 +39,7 @@ public:
 
 protected:
 private:
-    static void OnStCallbackMethod(IStCallbackParamBase* pIStCallbackParamBase, void* pvContext);
+    static void OnStCallbackMethod(IStCallbackParamBase* pIStCallbackParamBase, void* pContext);
     void OnCallback(IStCallbackParamBase* pCallbackParam);
 
     IStInterface* m_pInterface;      // GigE interface pointer
@@ -50,9 +50,9 @@ private:
     std::shared_ptr<CThreadSafeQueue<FrameData>> m_pFrameQueue;
     std::shared_ptr<CThreadSafeQueue<cv::Mat>> m_pCVMatQueue;
 
-    std::string m_strRootDir;
-    std::string m_strSerialNumber;
-    std::string m_strUDFName;
+    std::string m_sRootDir;
+    std::string m_sSerialNumber;
+    std::string m_sUDFName;
 
-    std::shared_ptr<CLogger> m_logger; // Logger for logging camera events
+    std::shared_ptr<CLogger> m_pLogger; // Logger for logging camera events
 };

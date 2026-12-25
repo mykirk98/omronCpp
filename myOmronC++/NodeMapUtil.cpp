@@ -9,8 +9,8 @@ void CNodeMapUtil::DisplayNodes(CNodePtr pINode)
             // Display the name and interface type.
             std::cout << GetInterfaceName(pINode) << " : " << pINode->GetName() << std::endl;
             // Get the interface type.
-            EInterfaceType eInterfaceType = pINode->GetPrincipalInterfaceType();
-            if (eInterfaceType == intfICategory)
+            EInterfaceType interfaceType = pINode->GetPrincipalInterfaceType();
+            if (interfaceType == intfICategory)
             {
                 // For a Category node, display every feature that belongs to it.
                 CCategoryPtr pCategory(pINode);
@@ -21,7 +21,7 @@ void CNodeMapUtil::DisplayNodes(CNodePtr pINode)
                     DisplayNodes(*itr);
                 }
             }
-            else if (eInterfaceType == intfIEnumeration)
+            else if (interfaceType == intfIEnumeration)
             {
                 // In the case of Enumeration type, display all of the entries.
                 CEnumerationPtr pEnumeration(pINode);
@@ -40,13 +40,13 @@ void CNodeMapUtil::DisplayNodes(CNodePtr pINode)
     }
 }
 
-void CNodeMapUtil::Save(const CIStDevicePtr& device, const std::string& dstDir)
+void CNodeMapUtil::Save(const CIStDevicePtr& pDevice, const std::string& sDstDir)
 {
     try
     {
-        GenICam::gcstring filePath = GenICam::gcstring(dstDir.c_str());
+        GenICam::gcstring filePath = GenICam::gcstring(sDstDir.c_str());
         // Use INodeMap object to access current settings of the camera.
-        CNodeMapPtr pNodeMap(device->GetRemoteIStPort()->GetINodeMap());
+        CNodeMapPtr pNodeMap(pDevice->GetRemoteIStPort()->GetINodeMap());
         // Create a FeatureBag object for acquiring/saving camera settings.
         CIStFeatureBagPtr pFeatureBag(CreateIStFeatureBag());
         // Acquire and save all current settings from INodeMap object to FeatureBag.
@@ -64,13 +64,13 @@ void CNodeMapUtil::Save(const CIStDevicePtr& device, const std::string& dstDir)
     }
 }
 
-void CNodeMapUtil::Load(const CIStDevicePtr& device, const std::string& srcDir)
+void CNodeMapUtil::Load(const CIStDevicePtr& pDevice, const std::string& sSrcDir)
 {
     try
     {
-        GenICam::gcstring filePath = GenICam::gcstring(srcDir.c_str());
+        GenICam::gcstring filePath = GenICam::gcstring(sSrcDir.c_str());
         // Use INodeMap object to access current settings of the camera.
-        CNodeMapPtr pNodeMap(device->GetRemoteIStPort()->GetINodeMap());
+        CNodeMapPtr pNodeMap(pDevice->GetRemoteIStPort()->GetINodeMap());
         // Create a FeatureBag object for loading settings from file.
         CIStFeatureBagPtr pFeatureBag(CreateIStFeatureBag());
         // Load the settings from file to the FeatureBag.
@@ -88,15 +88,15 @@ void CNodeMapUtil::Load(const CIStDevicePtr& device, const std::string& srcDir)
     }
 }
 
-void CNodeMapUtil::SetEnumeration(GenApi::INodeMap* pInodeMap, const char* szEnumerationName, const char* szValueName)
+void CNodeMapUtil::SetEnumeration(GenApi::INodeMap* pInodeMap, const char* pszEnumerationName, const char* pszValueName)
 {
     try
     {
         // Get the IEnumeration interface pointer for the specified enumeration name.
-        GenApi::CEnumerationPtr pIEnumeration(pInodeMap->GetNode(szEnumerationName));
+        GenApi::CEnumerationPtr pIEnumeration(pInodeMap->GetNode(pszEnumerationName));
 
         // Get the IEnumEntry interface pointer for the specified value name.
-        GenApi::CEnumEntryPtr pIEnumEntry(pIEnumeration->GetEntryByName(szValueName));
+        GenApi::CEnumEntryPtr pIEnumEntry(pIEnumeration->GetEntryByName(pszValueName));
 
         // Get the integer value of that entry through IEnumEntry.
         // Update the settings using the IEnumeration interface pointer.
@@ -108,16 +108,16 @@ void CNodeMapUtil::SetEnumeration(GenApi::INodeMap* pInodeMap, const char* szEnu
     }
 }
 
-void CNodeMapUtil::SetTriggerMode(GenApi::CNodeMapPtr& pINodeMap, const char* triggerSelector, const char* triggerMode, const char* triggerSource)
+void CNodeMapUtil::SetTriggerMode(GenApi::CNodeMapPtr& pINodeMap, const char* pszTriggerSelector, const char* pszTriggerMode, const char* pszTriggerSource)
 {
     try
     {
         // Set the TriggerSelector to FrameStart.
-        SetEnumeration(pINodeMap, TRIGGER_SELECTOR, triggerSelector);
+        SetEnumeration(pINodeMap, TRIGGER_SELECTOR, pszTriggerSelector);
         // Set the TriggerMode to On.
-        SetEnumeration(pINodeMap, TRIGGER_MODE, triggerMode);
+        SetEnumeration(pINodeMap, TRIGGER_MODE, pszTriggerMode);
         // Set the TriggerSource to Software.
-        SetEnumeration(pINodeMap, TRIGGER_SOURCE, triggerSource);
+        SetEnumeration(pINodeMap, TRIGGER_SOURCE, pszTriggerSource);
     }
     catch (const GenICam::GenericException& e)
     {

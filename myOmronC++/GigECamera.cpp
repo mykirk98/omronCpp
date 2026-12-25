@@ -1,12 +1,12 @@
 #include "GigECamera.h"
 
-CGigECamera::CGigECamera(std::string rootDir, std::shared_ptr<CLogger> logger)
+CGigECamera::CGigECamera(std::string sRootDir, std::shared_ptr<CLogger> pLogger)
     : m_pInterface(nullptr),
-      m_strRootDir(rootDir),
+      m_sRootDir(sRootDir),
       m_pICommandTriggerSoftware(nullptr),
-      m_strSerialNumber(""),
-      m_strUDFName(""),
-      m_logger(logger)
+      m_sSerialNumber(""),
+      m_sUDFName(""),
+      m_pLogger(pLogger)
 {
 }
 
@@ -15,16 +15,16 @@ CGigECamera::~CGigECamera()
     StopAcquisition();
 }
 
-bool CGigECamera::Initialize(IStInterface* pInterface, uint32_t iFaceDeviceIdx)
+bool CGigECamera::Initialize(IStInterface* pInterface, uint32_t deviceIndex)
 {
     try
     {
         m_pInterface = pInterface;
-        m_logger->Log("Device " + std::to_string(iFaceDeviceIdx) + " : " + std::string(m_pInterface->GetIStDeviceInfo(iFaceDeviceIdx)->GetDisplayName()) + " connecting...\n");
-        CGigEUtil::UpdateDeviceIPAddress(m_pInterface, iFaceDeviceIdx, m_strUDFName, m_logger);
+        m_pLogger->Log("Device " + std::to_string(deviceIndex) + " : " + std::string(m_pInterface->GetIStDeviceInfo(deviceIndex)->GetDisplayName()) + " connecting...\n");
+        CGigEUtil::UpdateDeviceIPAddress(m_pInterface, deviceIndex, m_sUDFName, m_pLogger);
 
         GenApi::CIntegerPtr pGevDeviceForceIPAddress(m_pInterface->GetIStPort()->GetINodeMap()->GetNode(GEV_DEVICE_FORCE_IP_ADDRESS));
-        const int64_t nDeviceIPAddress = pGevDeviceForceIPAddress->GetValue();
+        const int64_t deviceIPAddress = pGevDeviceForceIPAddress->GetValue();
 
         for (size_t i = 0; i < 30; ++i)
         {
@@ -33,7 +33,7 @@ bool CGigECamera::Initialize(IStInterface* pInterface, uint32_t iFaceDeviceIdx)
 #else
             usleep(1000 * 1000); // 1000 * 1000 us
 #endif
-            IStDeviceReleasable* pDeviceReleasable(CGigEUtil::CreateIStDeviceByIPAddress(m_pInterface, nDeviceIPAddress));
+            IStDeviceReleasable* pDeviceReleasable(CGigEUtil::CreateIStDeviceByIPAddress(m_pInterface, deviceIPAddress));
             if (pDeviceReleasable != NULL)
             {
                 m_pDevice.Reset(pDeviceReleasable);
@@ -44,9 +44,9 @@ bool CGigECamera::Initialize(IStInterface* pInterface, uint32_t iFaceDeviceIdx)
         {
             throw RUNTIME_EXCEPTION("A device with an IP address of %s could not be found.", pGevDeviceForceIPAddress->ToString().c_str());
         }
-        m_logger->Log("Device " + std::to_string(iFaceDeviceIdx) + " : " + std::string(m_pDevice->GetIStDeviceInfo()->GetDisplayName()) + " connected." + " User define name is \"" + GetUserDefinedName() + "\"");
+        m_pLogger->Log("Device " + std::to_string(deviceIndex) + " : " + std::string(m_pDevice->GetIStDeviceInfo()->GetDisplayName()) + " connected." + " User define name is \"" + GetUserDefinedName() + "\"");
 
-        m_strSerialNumber = m_pDevice->GetIStDeviceInfo()->GetSerialNumber().c_str();
+        m_sSerialNumber = m_pDevice->GetIStDeviceInfo()->GetSerialNumber().c_str();
         // Get the INodeMap interface pointer for the camera settings.
         GenApi::CNodeMapPtr pINodeMap(m_pDevice->GetRemoteIStPort()->GetINodeMap());
         // Set the TriggerSelector to FrameStart.
@@ -58,12 +58,12 @@ bool CGigECamera::Initialize(IStInterface* pInterface, uint32_t iFaceDeviceIdx)
 
         RegisterCallback(m_pDataStream, &CGigECamera::OnStCallbackMethod, this);
 
-        m_logger->Log("[" + m_strUDFName + "] initialized successfully.");
+        m_pLogger->Log("[" + m_sUDFName + "] initialized successfully.");
         return true;
     }
     catch (const GenICam::GenericException& e)
     {
-        m_logger->Log("[" + m_strUDFName + "] Initialization error: " + std::string(e.GetDescription()));
+        m_pLogger->Log("[" + m_sUDFName + "] Initialization error: " + std::string(e.GetDescription()));
         return false;
     }
 }
@@ -76,11 +76,11 @@ void CGigECamera::StartAcquisition()
         m_pDataStream->StartAcquisition();
         // Start the image acquisition of the camera side.
         m_pDevice->AcquisitionStart();
-        m_logger->Log("[" + m_strUDFName + "] Acquisition started successfully.");
+        m_pLogger->Log("[" + m_sUDFName + "] Acquisition started successfully.");
     }
     catch (const GenICam::GenericException& e)
     {
-        m_logger->Log("[" + m_strUDFName + "] Start acquisition error: " + std::string(e.GetDescription()));
+        m_pLogger->Log("[" + m_sUDFName + "] Start acquisition error: " + std::string(e.GetDescription()));
     }
 }
 
@@ -92,11 +92,11 @@ void CGigECamera::StopAcquisition()
         m_pDevice->AcquisitionStop();
         // Stop the image acquisition of the host(PC) side.
         m_pDataStream->StopAcquisition();
-        m_logger->Log("[" + m_strUDFName + "] Acquisition stopped successfully.");
+        m_pLogger->Log("[" + m_sUDFName + "] Acquisition stopped successfully.");
     }
     catch (const GenICam::GenericException& e)
     {
-        m_logger->Log("[" + m_strUDFName + "] Stop acquisition error: " + std::string(e.GetDescription()));
+        m_pLogger->Log("[" + m_sUDFName + "] Stop acquisition error: " + std::string(e.GetDescription()));
     }
 }
 
@@ -134,20 +134,20 @@ void CGigECamera::SetCVMatQueue(std::shared_ptr<CThreadSafeQueue<cv::Mat>> pCVMa
 
 const std::string& CGigECamera::GetUserDefinedName()
 {
-    return m_strUDFName;
+    return m_sUDFName;
 }
 
 const std::string& CGigECamera::GetSerialNumber()
 {
-    return m_strSerialNumber;
+    return m_sSerialNumber;
 }
 
-void CGigECamera::OnStCallbackMethod(IStCallbackParamBase* pIStCallbackParamBase, void* pvContext)
+void CGigECamera::OnStCallbackMethod(IStCallbackParamBase* pIStCallbackParamBase, void* pContext)
 {
-    if (pvContext)
+    if (pContext)
     {
-        // pvContext is a pointer to the CGigECamera instance
-        static_cast<CGigECamera*>(pvContext)->OnCallback(pIStCallbackParamBase);
+        // pContext is a pointer to the CGigECamera instance
+        static_cast<CGigECamera*>(pContext)->OnCallback(pIStCallbackParamBase);
         // NOTE: static_cast is used here to convert the void pointer back to CGigECamera pointer
     }
 }
@@ -173,17 +173,17 @@ void CGigECamera::OnCallback(IStCallbackParamBase* pCallbackParam)
             {
                 // If yes, we create a IStImage object for further image handling.
                 IStImage* pImage = pStreamBuffer->GetIStImage();
-                const EStPixelFormatNamingConvention_t ePFNC = pImage->GetImagePixelFormat();
-                const IStPixelFormatInfo* const pPixelFormatInfo = GetIStPixelFormatInfo(ePFNC);
+                const EStPixelFormatNamingConvention_t pixelFormat = pImage->GetImagePixelFormat();
+                const IStPixelFormatInfo* const pPixelFormatInfo = GetIStPixelFormatInfo(pixelFormat);
 
-                m_logger->Log(CImageProcess::PrintFrameInfo(pStreamBuffer, m_strUDFName));
+                m_pLogger->Log(CImageProcess::PrintFrameInfo(pStreamBuffer, m_sUDFName));
 
                 FrameData frame;
                 frame.pImage = pImage;
-                frame.serialNumber = GetSerialNumber();
+                frame.sSerialNumber = GetSerialNumber();
                 frame.frameID = pStreamBuffer->GetIStStreamBufferInfo()->GetFrameID();
-                frame.cameraName = GetUserDefinedName();
-                frame.isMono = pPixelFormatInfo->IsMono();
+                frame.sCameraName = GetUserDefinedName();
+                frame.bMono = pPixelFormatInfo->IsMono();
 
                 // Push the frame data into the frame queue for further processing.
                 if (m_pFrameQueue)
@@ -193,7 +193,7 @@ void CGigECamera::OnCallback(IStCallbackParamBase* pCallbackParam)
                 if (m_pCVMatQueue)
                     m_pCVMatQueue->Push(mat);
 
-                m_logger->Log("[" + m_strUDFName + "] CV::Mat Queue size: " + std::to_string(m_pCVMatQueue->Size()));
+                m_pLogger->Log("[" + m_sUDFName + "] CV::Mat Queue size: " + std::to_string(m_pCVMatQueue->Size()));
 #ifdef _WIN32
                 Sleep(75);
 #else
@@ -202,13 +202,13 @@ void CGigECamera::OnCallback(IStCallbackParamBase* pCallbackParam)
             }
             else
             {
-                m_logger->Log("[" + m_strUDFName + "] No image present in the buffer.");
+                m_pLogger->Log("[" + m_sUDFName + "] No image present in the buffer.");
             }
         }
     }
     catch (const GenICam::GenericException& e)
     {
-        m_logger->Log("[" + m_strUDFName + "] Callback Exception: " + std::string(e.GetDescription()));
+        m_pLogger->Log("[" + m_sUDFName + "] Callback Exception: " + std::string(e.GetDescription()));
     }
 }
 

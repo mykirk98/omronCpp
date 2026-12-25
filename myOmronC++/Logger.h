@@ -15,7 +15,7 @@ public:
     void Start();
     void Stop();
 
-    void Log(const std::string& message);
+    void Log(const std::string& sMessage);
 
 protected:
 private:

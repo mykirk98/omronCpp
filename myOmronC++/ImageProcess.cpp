@@ -1,16 +1,16 @@
 #include "ImageProcess.h"
 
-std::string CImageProcess::PrintFrameInfo(const CIStStreamBufferPtr& pStreamBuffer, std::string userDefinedName)
+std::string CImageProcess::PrintFrameInfo(const CIStStreamBufferPtr& pStreamBuffer, std::string sUserDefinedName)
 {
     try
     {
-        std::string info = "[" + userDefinedName + "] " +
-                           "Block ID: " + std::to_string(pStreamBuffer->GetIStStreamBufferInfo()->GetFrameID()) +
-                           "\tSize: " + std::to_string(pStreamBuffer->GetIStImage()->GetImageWidth()) + " x " + std::to_string(pStreamBuffer->GetIStImage()->GetImageHeight()) +
-                           "\tFirst byte: " + std::to_string(static_cast<uint32_t>(*reinterpret_cast<uint8_t*>(pStreamBuffer->GetIStImage()->GetImageBuffer()))) +
-                           "\ttime stamp: " + std::to_string(pStreamBuffer->GetIStStreamBufferInfo()->GetTimestamp());
+        std::string sInfo = "[" + sUserDefinedName + "] " +
+                            "Block ID: " + std::to_string(pStreamBuffer->GetIStStreamBufferInfo()->GetFrameID()) +
+                            "\tSize: " + std::to_string(pStreamBuffer->GetIStImage()->GetImageWidth()) + " x " + std::to_string(pStreamBuffer->GetIStImage()->GetImageHeight()) +
+                            "\tFirst byte: " + std::to_string(static_cast<uint32_t>(*reinterpret_cast<uint8_t*>(pStreamBuffer->GetIStImage()->GetImageBuffer()))) +
+                            "\ttime stamp: " + std::to_string(pStreamBuffer->GetIStStreamBufferInfo()->GetTimestamp());
 
-        return info;
+        return sInfo;
     }
     catch (const GenICam::GenericException& e)
     {
@@ -19,20 +19,20 @@ std::string CImageProcess::PrintFrameInfo(const CIStStreamBufferPtr& pStreamBuff
     return std::string();
 }
 
-GenICam::gcstring CImageProcess::SetSavePath(const std::string& baseDir, const std::string& cameraName, const std::string& serialNumber, const uint64_t frameID)
+GenICam::gcstring CImageProcess::SetSavePath(const std::string& sBaseDir, const std::string& sCameraName, const std::string& sSerialNumber, const uint64_t frameID)
 {
     try
     {
         // Change frameID to string
-        std::string strFrameID = std::to_string(frameID);
+        std::string sFrameID = std::to_string(frameID);
 
 #ifdef _WIN32
-        std::string filePath = baseDir + cameraName + "\\" + serialNumber + "-" + strFrameID;
+        std::string sFilePath = sBaseDir + sCameraName + "\\" + sSerialNumber + "-" + sFrameID;
 #else
-        std::string filePath = baseDir + cameraName + "/" + serialNumber + "-" + strFrameID;
+        std::string sFilePath = sBaseDir + sCameraName + "/" + sSerialNumber + "-" + sFrameID;
 #endif
 
-        return GenICam::gcstring(filePath.c_str());
+        return GenICam::gcstring(sFilePath.c_str());
     }
     catch (const GenICam::GenericException& e)
     {
@@ -41,13 +41,13 @@ GenICam::gcstring CImageProcess::SetSavePath(const std::string& baseDir, const s
     return GenICam::gcstring();
 }
 
-void CImageProcess::ConvertPixelFormat(IStImage* pSrcImage, bool isMono, CIStImageBufferPtr& pDstBuffer)
+void CImageProcess::ConvertPixelFormat(IStImage* pSrcImage, bool bMono, CIStImageBufferPtr& pDstBuffer)
 {
     try
     {
         // Create a data converter object for pixel format conversion.
         CIStPixelFormatConverterPtr pPixelFormatConverter(CreateIStConverter(StConverterType_PixelFormat));
-        if (isMono)
+        if (bMono)
         {
             pPixelFormatConverter->SetDestinationPixelFormat(StPFNC_Mono8);
         }
@@ -68,45 +68,45 @@ Mat CImageProcess::ConvertToMat(IStImage* pImage)
 {
     {
         // Check the pixelformat of the input image
-        const EStPixelFormatNamingConvention_t ePFNC = pImage->GetImagePixelFormat();
-        const IStPixelFormatInfo* const pPixelFormatInfo = GetIStPixelFormatInfo(ePFNC);
+        const EStPixelFormatNamingConvention_t pixelFormat = pImage->GetImagePixelFormat();
+        const IStPixelFormatInfo* const pPixelFormatInfo = GetIStPixelFormatInfo(pixelFormat);
         if (pPixelFormatInfo->IsMono() || pPixelFormatInfo->IsBayer())
         {
             // Check the size of the image
-            const int width = static_cast<int>(pImage->GetImageWidth());
-            const int height = static_cast<int>(pImage->GetImageHeight());
-            int type = CV_8UC1;
+            const int iWidth = static_cast<int>(pImage->GetImageWidth());
+            const int iHeight = static_cast<int>(pImage->GetImageHeight());
+            int iType = CV_8UC1;
             if (pPixelFormatInfo->GetEachComponentTotalBitCount() > 8)
             {
-                type = CV_16UC1;
+                iType = CV_16UC1;
             }
 
-            Mat mat(height, width, type);
+            Mat mat(iHeight, iWidth, iType);
             const size_t bufferSize = mat.rows * mat.cols * mat.elemSize() * mat.channels();
             memcpy(mat.ptr(), pImage->GetImageBuffer(), bufferSize);
 
             // Convert the pixelformat if needed
             if (pPixelFormatInfo->IsBayer())
             {
-                int code = 0;
+                int iCode = 0;
                 switch (pPixelFormatInfo->GetPixelColorFilter())
                 {
                 case (StPixelColorFilter_BayerRG):
-                    code = COLOR_BayerRG2RGB;
+                    iCode = COLOR_BayerRG2RGB;
                     break;
                 case (StPixelColorFilter_BayerGR):
-                    code = COLOR_BayerGR2RGB;
+                    iCode = COLOR_BayerGR2RGB;
                     break;
                 case (StPixelColorFilter_BayerGB):
-                    code = COLOR_BayerGB2RGB;
+                    iCode = COLOR_BayerGB2RGB;
                     break;
                 case (StPixelColorFilter_BayerBG):
-                    code = COLOR_BayerBG2RGB;
+                    iCode = COLOR_BayerBG2RGB;
                     break;
                 }
-                if (code != 0)
+                if (iCode != 0)
                 {
-                    cvtColor(mat, mat, code);
+                    cvtColor(mat, mat, iCode);
                 }
             }
             return mat;

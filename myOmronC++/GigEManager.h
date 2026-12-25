@@ -14,7 +14,7 @@ class CGigEManager
 {
 public:
     /*  @brief Constructor for CGigEManager. */
-    explicit CGigEManager(std::string rootDir);
+    explicit CGigEManager(std::string sRootDir);
     /*  @brief Destructor for CGigEManager. */
     ~CGigEManager();
 
@@ -26,15 +26,15 @@ public:
     void StopAll();
     // TODO: TriggerAll(), later with PTP support for parallel triggering
     /*	@brief Trigger single GigE Worker by index.
-    @param index The index of the GigE Worker to trigger. */
-    void TriggerSingle(int index);
+    @param iIndex The index of the GigE Worker to trigger. */
+    void TriggerSingle(int iIndex);
     /*	@brief Trigger single GigE Worker by camera name.
-    @param cameraName The name of the camera to trigger. */
-    void TriggerSingle(const std::string& cameraName);
+    @param sCameraName The name of the camera to trigger. */
+    void TriggerSingle(const std::string& sCameraName);
 
 protected:
 private:
-    void CameraLoop(std::shared_ptr<CGigECamera> camera);
+    void CameraLoop(std::shared_ptr<CGigECamera> pCamera);
     /*	@brief Initialize StApi */
     CStApiAutoInit m_stApiAutoInit;
     /*  @brief Print the status of all GigE Workers. */
@@ -49,7 +49,7 @@ private:
     /*	@brief Flag to indicate whether the CGigEManager is running. */
     std::atomic<bool> m_running;
     /*	@brief Base path to save images. */
-    std::string m_strRootDir;
+    std::string m_sRootDir;
 
     /*	@brief Frame queue for managing image frames. */
     std::shared_ptr<CThreadSafeQueue<FrameData>> m_pFrameQueue;
@@ -58,5 +58,5 @@ private:
     /*	@brief Thread pool for saving images. */
     std::shared_ptr<CImageSaverThreadPool> m_pImageSaverThreadPool;
     /*	@brief Logger thread for logging messages. */
-    std::shared_ptr<CLogger> m_logger;
+    std::shared_ptr<CLogger> m_pLogger;
 };

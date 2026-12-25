@@ -14,8 +14,8 @@ class CImageSaverThreadPool
 public:
     /*	@brief CImageSaverThreadPool constructor
         @param threadCount : Number of threads in the pool
-        @brief rootDir : Root directory where images will be saved */
-    CImageSaverThreadPool(size_t threadCount, const std::string& rootDir, std::shared_ptr<CThreadSafeQueue<FrameData>> pQueue, std::shared_ptr<CLogger> logger);
+        @param sRootDir : Root directory where images will be saved */
+    CImageSaverThreadPool(size_t threadCount, const std::string& sRootDir, std::shared_ptr<CThreadSafeQueue<FrameData>> pQueue, std::shared_ptr<CLogger> pLogger);
     /* @brief CImageSaverThreadPool destructor */
     ~CImageSaverThreadPool();
 
@@ -36,7 +36,7 @@ private:
     /* @brief Flag to indicate whether the thread pool is running */
     std::atomic<bool> m_running;
     /* @brief Root directory where images will be saved */
-    std::string m_strRootDir;
+    std::string m_sRootDir;
 
-    std::shared_ptr<CLogger> m_logger;
+    std::shared_ptr<CLogger> m_pLogger;
 };

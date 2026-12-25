@@ -1,13 +1,13 @@
 #include "ImageSaverThreadPool.h"
 
-CImageSaverThreadPool::CImageSaverThreadPool(size_t threadCount, const std::string& saveRootDir, std::shared_ptr<CThreadSafeQueue<FrameData>> pQueue, std::shared_ptr<CLogger> logger)
+CImageSaverThreadPool::CImageSaverThreadPool(size_t threadCount, const std::string& sSaveRootDir, std::shared_ptr<CThreadSafeQueue<FrameData>> pQueue, std::shared_ptr<CLogger> pLogger)
     : m_running(false),
-      m_strRootDir(saveRootDir),
+      m_sRootDir(sSaveRootDir),
       m_pFrameQueue(pQueue)
 {
     // Reserve space for the specified number of threads to avoid frequent reallocations
     m_workers.reserve(threadCount);
-    m_logger = logger;
+    m_pLogger = pLogger;
 }
 
 CImageSaverThreadPool::~CImageSaverThreadPool()
@@ -63,15 +63,15 @@ void CImageSaverThreadPool::WorkerLoop()
             try
             {
                 CIStImageBufferPtr pBuffer(CreateIStImageBuffer());
-                CImageProcess::ConvertPixelFormat(frame.pImage, frame.isMono, pBuffer);
-                GenICam::gcstring savePath = CImageProcess::SetSavePath(m_strRootDir, frame.cameraName, frame.serialNumber, frame.frameID);
+                CImageProcess::ConvertPixelFormat(frame.pImage, frame.bMono, pBuffer);
+                GenICam::gcstring savePath = CImageProcess::SetSavePath(m_sRootDir, frame.sCameraName, frame.sSerialNumber, frame.frameID);
                 CImageProcess::SaveImage<BMP>(pBuffer, savePath);
 
-                m_logger->Log("[ThreadPool] Saved: " + std::string(savePath) + "\t after Queue size:" + std::to_string(m_pFrameQueue->Size()));
+                m_pLogger->Log("[ThreadPool] Saved: " + std::string(savePath) + "\t after Queue size:" + std::to_string(m_pFrameQueue->Size()));
             }
             catch (const GenICam::GenericException& e)
             {
-                m_logger->Log("[ThreadPool] Worker error: " + std::string(e.GetDescription()));
+                m_pLogger->Log("[ThreadPool] Worker error: " + std::string(e.GetDescription()));
             }
         }
     }

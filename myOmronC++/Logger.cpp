@@ -34,32 +34,32 @@ void CLogger::Stop()
     }
 }
 
-void CLogger::Log(const std::string& message)
+void CLogger::Log(const std::string& sMessage)
 {
-    m_logQueue.Push(message);
+    m_logQueue.Push(sMessage);
 }
 
 void CLogger::Run()
 {
     while (m_running)
     {
-        std::string message;
-        if (m_logQueue.PopWithTimeout(message, std::chrono::milliseconds(100)))
+        std::string sMessage;
+        if (m_logQueue.PopWithTimeout(sMessage, std::chrono::milliseconds(100)))
         {
-            if (!message.empty())
+            if (!sMessage.empty())
             {
-                std::cout << message << std::endl;
+                std::cout << sMessage << std::endl;
             }
         }
     }
 
     // Drain remaining messages in the queue
-    std::string message;
-    while (m_logQueue.PopWithTimeout(message, std::chrono::milliseconds(10)))
+    std::string sMessage;
+    while (m_logQueue.PopWithTimeout(sMessage, std::chrono::milliseconds(10)))
     {
-        if (!message.empty())
+        if (!sMessage.empty())
         {
-            std::cout << message << std::endl;
+            std::cout << sMessage << std::endl;
         }
     }
 }

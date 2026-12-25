@@ -11,10 +11,10 @@ using namespace StApi;
 struct FrameData
 {
     IStImage* pImage = nullptr;
-    std::string serialNumber;
+    std::string sSerialNumber;
     uint64_t frameID = 0;
-    std::string cameraName;
-    bool isMono = false;
+    std::string sCameraName;
+    bool bMono = false;
 };
 
 template <typename T>
