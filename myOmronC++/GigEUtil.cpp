@@ -55,10 +55,10 @@ void CGigEUtil::UpdateDeviceIPAddress(IStInterface* pInterface, uint32_t deviceI
 #endif
 
     // Get the subnet mask of the host side.
-    const uint32_t subnetMask = (uint32_t)pGevInterfaceSubnetMask->GetValue();
+    const uint32_t subnetMask = static_cast<uint32_t>(pGevInterfaceSubnetMask->GetValue());
 
     // Get the IP address of the host side.
-    const uint32_t interfaceIPAddress = (uint32_t)pGevInterfaceSubnetIPAddress->GetValue();
+    const uint32_t interfaceIPAddress = static_cast<uint32_t>(pGevInterfaceSubnetIPAddress->GetValue());
 
     // The camera must be on the host's subnet and must not share the host's IP address.
     if (((interfaceIPAddress & subnetMask) == (newDeviceIPAddress & subnetMask)) && (interfaceIPAddress != newDeviceIPAddress))
@@ -135,7 +135,7 @@ IStDeviceReleasable* CGigEUtil::CreateIStDeviceByIPAddress(IStInterface* pIStInt
         {
             if (pIntegerGevDeviceIPAddress->GetValue() == deviceIPAddress)
             {
-                IStDeviceReleasable* pIStDeviceRelesable(pIStInterface->CreateIStDevice((size_t)i));
+                IStDeviceReleasable* pIStDeviceRelesable(pIStInterface->CreateIStDevice(static_cast<size_t>(i)));
                 return (pIStDeviceRelesable);
             }
         }

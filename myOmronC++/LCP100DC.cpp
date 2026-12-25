@@ -120,12 +120,12 @@ bool CLCP100DC::WriteAll(const void* pBuffer, unsigned long ulLen)
     return bytesWritten == ulLen;
 #else
     ssize_t bytesWritten = ::write(m_iFd, pBuffer, ulLen);
-    return (bytesWritten == (ssize_t)ulLen);
+    return (bytesWritten == static_cast<ssize_t>(ulLen));
 #endif
 }
 bool CLCP100DC::WriteAll(const std::string& sBytes)
 {
-    return WriteAll(sBytes.data(), (unsigned long)sBytes.size());
+    return WriteAll(sBytes.data(), static_cast<unsigned long>(sBytes.size()));
 }
 
 std::string CLCP100DC::MakeFrame8(char cChannel, char cCmd, int iData) const

@@ -116,13 +116,13 @@ bool CLCP24100SS::WriteAll(const void* pBuffer, unsigned long ulLen)
 #else
     ssize_t bytesWritten = ::write(m_iFd, pBuffer, ulLen);
 
-    return (bytesWritten == (ssize_t)ulLen);
+    return (bytesWritten == static_cast<ssize_t>(ulLen));
 #endif
 }
 
 bool CLCP24100SS::WriteAll(const std::string& sBytes)
 {
-    return WriteAll(sBytes.data(), (unsigned long)sBytes.size());
+    return WriteAll(sBytes.data(), static_cast<unsigned long>(sBytes.size()));
 }
 
 std::string CLCP24100SS::MakeFrame(char cChannel, char cMode1, int iData3) const
@@ -179,7 +179,7 @@ bool CLCP24100SS::SetStrobeTimeMs(char cChannel, double data)
         data = 9.99;
     }
 
-    int iTicks = (int)std::lround(data * 100.0); // units of 0.01 ms -> 0~999
+    int iTicks = static_cast<int>(std::lround(data * 100.0)); // units of 0.01 ms -> 0~999
 
     std::string sFrame = MakeFrame(cChannel, 'T', iTicks);
     return WriteAll(sFrame);
