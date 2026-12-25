@@ -30,3 +30,4 @@ msbuild CameraArchitecture.sln /p:Configuration=Release /p:Platform=x64
 CameraArchitecture.sln
 ├── myOmronC++/          # C++23 backend — GigE camera control (see myOmronC++/CLAUDE.md)
 ```
+sample code directory : /Library/Frameworks/SentechSDK.framework/Versions/A/Sample/C++
