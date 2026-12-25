@@ -12,6 +12,11 @@ public:
     /* @brief Virtual destructor */
     virtual ~ILightController() = default;
 
+    ILightController(const ILightController&) = delete;
+    ILightController& operator=(const ILightController&) = delete;
+    ILightController(ILightController&&) = delete;
+    ILightController& operator=(ILightController&&) = delete;
+
     /* @brief Open the serial port
     @param sPort Serial port name
     @param ulBaud Baud rate */
@@ -32,5 +37,7 @@ public:
     virtual bool TriggerMs(char cChannel, double ms) = 0;
 
 protected:
+    ILightController() = default;
+
 private:
 };

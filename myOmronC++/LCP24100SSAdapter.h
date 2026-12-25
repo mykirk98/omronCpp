@@ -12,11 +12,6 @@ public:
         : m_pImplementation(std::make_unique<CLCP24100SS>())
     {
     }
-    /* @brief CLCP24100SSAdapter destructor */
-    ~CLCP24100SSAdapter() override
-    {
-        Close();
-    }
     /* @brief Open the serial port
     @param sPort Serial port name
     @param ulBaud Baud rate (default: 19200) */

@@ -41,10 +41,10 @@ private:
     /* @brief Singleton destructor */
     ~CLightFactory() = default;
 
-    /* @brief Deleted copy constructor */
     CLightFactory(const CLightFactory&) = delete;
-    /* @brief Deleted copy assignment operator */
     CLightFactory& operator=(const CLightFactory&) = delete;
+    CLightFactory(CLightFactory&&) = delete;
+    CLightFactory& operator=(CLightFactory&&) = delete;
 
 private:
     /* @brief Mutex that guards concurrent access */

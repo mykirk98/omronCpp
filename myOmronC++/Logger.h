@@ -12,6 +12,11 @@ public:
     CLogger();
     ~CLogger();
 
+    CLogger(const CLogger&) = delete;
+    CLogger& operator=(const CLogger&) = delete;
+    CLogger(CLogger&&) = delete;
+    CLogger& operator=(CLogger&&) = delete;
+
     void Start();
     void Stop();
 

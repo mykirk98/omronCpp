@@ -24,6 +24,11 @@ public:
     /* @brief CLCP100DC destructor */
     ~CLCP100DC();
 
+    CLCP100DC(const CLCP100DC&) = delete;
+    CLCP100DC& operator=(const CLCP100DC&) = delete;
+    CLCP100DC(CLCP100DC&&) = delete;
+    CLCP100DC& operator=(CLCP100DC&&) = delete;
+
     /* @brief Open the serial port
     @param sPort Serial port name
     @param ulBaud Baud rate (default: 19200) */

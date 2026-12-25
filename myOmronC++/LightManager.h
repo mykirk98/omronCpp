@@ -28,6 +28,11 @@ public:
     /* @brief Destructor */
     ~CLightManager();
 
+    CLightManager(const CLightManager&) = delete;
+    CLightManager& operator=(const CLightManager&) = delete;
+    CLightManager(CLightManager&&) = delete;
+    CLightManager& operator=(CLightManager&&) = delete;
+
     /* @brief Add a controller
     @param spec Controller specification struct */
     bool AddController(const ControllerSpec& spec);

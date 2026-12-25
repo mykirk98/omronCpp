@@ -24,6 +24,11 @@ public:
     /* @brief CLCP24100SS destructor */
     ~CLCP24100SS();
 
+    CLCP24100SS(const CLCP24100SS&) = delete;
+    CLCP24100SS& operator=(const CLCP24100SS&) = delete;
+    CLCP24100SS(CLCP24100SS&&) = delete;
+    CLCP24100SS& operator=(CLCP24100SS&&) = delete;
+
     /* @brief Open the port
     @param sPort Serial port name
     @param ulBaud Baud rate (default: 19200) */

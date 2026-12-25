@@ -22,6 +22,11 @@ public:
     explicit CGigECamera(std::string sRootDir, std::shared_ptr<CLogger> pLogger);
     ~CGigECamera();
 
+    CGigECamera(const CGigECamera&) = delete;
+    CGigECamera& operator=(const CGigECamera&) = delete;
+    CGigECamera(CGigECamera&&) = delete;
+    CGigECamera& operator=(CGigECamera&&) = delete;
+
     bool Initialize(IStInterface* pInterface, uint32_t deviceIndex);
     void StartAcquisition();
     void StopAcquisition();

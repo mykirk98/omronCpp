@@ -19,6 +19,11 @@ public:
     /* @brief CImageSaverThreadPool destructor */
     ~CImageSaverThreadPool();
 
+    CImageSaverThreadPool(const CImageSaverThreadPool&) = delete;
+    CImageSaverThreadPool& operator=(const CImageSaverThreadPool&) = delete;
+    CImageSaverThreadPool(CImageSaverThreadPool&&) = delete;
+    CImageSaverThreadPool& operator=(CImageSaverThreadPool&&) = delete;
+
     /* @brief Start the thread pool */
     void Start();
     /* @brief Stop the thread pool */

@@ -21,14 +21,6 @@ template <typename T>
 class CThreadSafeQueue
 {
 public:
-    CThreadSafeQueue()
-    {
-    }
-
-    ~CThreadSafeQueue()
-    {
-    }
-
     void Push(const T& item)
     {
         // ensure thread safety when pushing an item into the queue

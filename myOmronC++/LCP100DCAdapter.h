@@ -12,11 +12,6 @@ public:
         : m_pImplementation(std::make_unique<CLCP100DC>(bLowercase))
     {
     }
-    /* @brief CLCP100DCAdapter destructor */
-    ~CLCP100DCAdapter() override
-    {
-        Close();
-    }
     /* @brief Open the serial port
     @param sPort Serial port name
     @param ulBaud Baud rate (default: 19200) */

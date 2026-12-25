@@ -18,6 +18,11 @@ public:
     /*  @brief Destructor for CGigEManager. */
     ~CGigEManager();
 
+    CGigEManager(const CGigEManager&) = delete;
+    CGigEManager& operator=(const CGigEManager&) = delete;
+    CGigEManager(CGigEManager&&) = delete;
+    CGigEManager& operator=(CGigEManager&&) = delete;
+
     /*  @brief Initialize the CGigEManager and its workers. */
     bool Initialize();
     /*  @brief Start all GigE Workers. */
