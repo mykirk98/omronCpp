@@ -25,24 +25,24 @@ public:
     ~CLCP24100SS();
 
     /* @brief Open the port
-    @param port Serial port name
-    @param baud Baud rate (default: 19200) */
-    bool Open(const std::string& port, unsigned long baud = 19200);
+    @param sPort Serial port name
+    @param ulBaud Baud rate (default: 19200) */
+    bool Open(const std::string& sPort, unsigned long ulBaud = 19200);
     /* @brief Close the serial port */
     void Close();
     /* @brief Whether the serial port is open */
     bool IsOpen() const;
     /* @brief Set the brightness
-    @param channel Channel ('1'~'6')
-    @param data Brightness value (0~240) */
-    bool SetBrightness(char channel, int data);
+    @param cChannel Channel ('1'~'6')
+    @param iData Brightness value (0~240) */
+    bool SetBrightness(char cChannel, int iData);
     /* @brief Set the strobe time
-    @param channel Channel ('1'~'6')
+    @param cChannel Channel ('1'~'6')
     @param data Strobe time (0.00~9.99ms) */
-    bool SetStrobeTimeMs(char channel, double data);
+    bool SetStrobeTimeMs(char cChannel, double data);
     /* @brief Trigger the light
-    @param channel Channel ('1'~'6') */
-    bool Trigger(char channel);
+    @param cChannel Channel ('1'~'6') */
+    bool Trigger(char cChannel);
 
 private:
 #ifdef _WIN32
@@ -52,21 +52,21 @@ private:
 #endif // _WIN32
     bool m_bOpen;
     /* @brief Write to the serial port repeatedly until all the data is written
-    @param buffer Data buffer to write
-    @param len Buffer length in bytes */
-    bool WriteAll(const void* buffer, unsigned long len);
+    @param pBuffer Data buffer to write
+    @param ulLen Buffer length in bytes */
+    bool WriteAll(const void* pBuffer, unsigned long ulLen);
     /* @brief Write to the serial port repeatedly until the string data is written
-    @param bytes String data to write */
-    bool WriteAll(const std::string& bytes);
+    @param sBytes String data to write */
+    bool WriteAll(const std::string& sBytes);
     /* @brief Build an 8-byte frame
-    @param ch Channel ('1'~'6')
-    @param mode1 Command mode 1 ('P': brightness, 'T': strobe time, 'F': trigger)
-    @param data3 Data (0~999)	*/
-    std::string MakeFrame(char ch, char mode1, int data3) const;
+    @param cChannel Channel ('1'~'6')
+    @param cMode1 Command mode 1 ('P': brightness, 'T': strobe time, 'F': trigger)
+    @param iData3 Data (0~999)	*/
+    std::string MakeFrame(char cChannel, char cMode1, int iData3) const;
 
 #ifndef _WIN32
     /* @brief Configure POSIX termios
-    @param baud Baud rate */
-    bool SetupTermios(unsigned long baud);
+    @param ulBaud Baud rate */
+    bool SetupTermios(unsigned long ulBaud);
 #endif
 };

@@ -12,63 +12,63 @@ bool CLightManager::AddController(const ControllerSpec& spec)
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     // Check for a duplicate controller ID
-    if (m_controllerMap.count(spec.id))
+    if (m_controllerMap.count(spec.sId))
     {
-        std::cerr << "[LightManager] Controller already exists: " << spec.id << std::endl;
+        std::cerr << "[LightManager] Controller already exists: " << spec.sId << std::endl;
         return false;
     }
 
     // Create the controller through the factory
-    std::shared_ptr<ILightController> controller = CLightFactory::GetInstance().Create(spec.model, spec.lowercaseOption);
-    if (!controller)
+    std::shared_ptr<ILightController> pController = CLightFactory::GetInstance().Create(spec.sModel, spec.bLowercaseOption);
+    if (!pController)
     {
-        std::cerr << "[LightManager] Unknown model: " << spec.model << std::endl;
+        std::cerr << "[LightManager] Unknown model: " << spec.sModel << std::endl;
         return false;
     }
     // Add it to the controller map and the configuration map
-    m_controllerMap[spec.id] = controller;
-    m_controllerSpecMap[spec.id] = spec;
+    m_controllerMap[spec.sId] = pController;
+    m_controllerSpecMap[spec.sId] = spec;
     return true;
 }
 
-void CLightManager::RemoveController(const std::string& id)
+void CLightManager::RemoveController(const std::string& sId)
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     // Close the controller if it is open, then remove it from the map
-    std::unordered_map<std::string, std::shared_ptr<ILightController>>::iterator it = m_controllerMap.find(id);
+    std::unordered_map<std::string, std::shared_ptr<ILightController>>::iterator it = m_controllerMap.find(sId);
     if (it != m_controllerMap.end())
     {
         it->second->Close();
         m_controllerMap.erase(it);
     }
     // Remove it from the configuration map
-    m_controllerSpecMap.erase(id);
+    m_controllerSpecMap.erase(sId);
 }
 
-bool CLightManager::Open(const std::string& id)
+bool CLightManager::Open(const std::string& sId)
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     // Fail if the controller does not exist
-    std::unordered_map<std::string, std::shared_ptr<ILightController>>::iterator it = m_controllerMap.find(id);
+    std::unordered_map<std::string, std::shared_ptr<ILightController>>::iterator it = m_controllerMap.find(sId);
     if (it == m_controllerMap.end())
     {
         return false;
     }
     // Fail if the configuration does not exist
-    std::unordered_map<std::string, ControllerSpec>::iterator specIt = m_controllerSpecMap.find(id);
+    std::unordered_map<std::string, ControllerSpec>::iterator specIt = m_controllerSpecMap.find(sId);
     if (specIt == m_controllerSpecMap.end())
     {
         return false;
     }
     // Open the controller's serial port
-    return it->second->Open(specIt->second.port, specIt->second.baud);
+    return it->second->Open(specIt->second.sPort, specIt->second.ulBaud);
 }
 
-void CLightManager::Close(const std::string& id)
+void CLightManager::Close(const std::string& sId)
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     // Close the controller's serial port
-    std::unordered_map<std::string, std::shared_ptr<ILightController>>::iterator it = m_controllerMap.find(id);
+    std::unordered_map<std::string, std::shared_ptr<ILightController>>::iterator it = m_controllerMap.find(sId);
     if (it != m_controllerMap.end())
     {
         it->second->Close();
@@ -82,7 +82,7 @@ void CLightManager::OpenAll()
     for (std::unordered_map<std::string, std::shared_ptr<ILightController>>::iterator it = m_controllerMap.begin(); it != m_controllerMap.end(); ++it)
     {
         const ControllerSpec& spec = m_controllerSpecMap[it->first];
-        it->second->Open(spec.port, spec.baud);
+        it->second->Open(spec.sPort, spec.ulBaud);
     }
 }
 
@@ -96,34 +96,34 @@ void CLightManager::CloseAll()
     }
 }
 
-bool CLightManager::SetBrightness(const std::string& id, char channel, int value)
+bool CLightManager::SetBrightness(const std::string& sId, char cChannel, int iValue)
 {
-    std::shared_ptr<ILightController> controller = GetController(id);
+    std::shared_ptr<ILightController> pController = GetController(sId);
     // Fail if the controller does not exist
-    if (!controller)
+    if (!pController)
     {
         return false;
     }
     // Set the brightness
-    return controller->SetBrightness(channel, value);
+    return pController->SetBrightness(cChannel, iValue);
 }
 
-bool CLightManager::Trigger(const std::string& id, char channel, double ms)
+bool CLightManager::Trigger(const std::string& sId, char cChannel, double ms)
 {
-    std::shared_ptr<ILightController> controller = GetController(id);
+    std::shared_ptr<ILightController> pController = GetController(sId);
     // Fail if the controller does not exist
-    if (!controller)
+    if (!pController)
     {
         return false;
     }
-    return controller->TriggerMs(channel, ms);
+    return pController->TriggerMs(cChannel, ms);
 }
 
-std::shared_ptr<ILightController> CLightManager::GetController(const std::string& id)
+std::shared_ptr<ILightController> CLightManager::GetController(const std::string& sId)
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     // Return nullptr if the controller does not exist
-    std::unordered_map<std::string, std::shared_ptr<ILightController>>::iterator it = m_controllerMap.find(id);
+    std::unordered_map<std::string, std::shared_ptr<ILightController>>::iterator it = m_controllerMap.find(sId);
     if (it == m_controllerMap.end())
     {
         return nullptr;
@@ -136,7 +136,7 @@ std::shared_ptr<ILightController> CLightManager::GetController(const std::string
 /*
     // Register the models (usually done during program initialization)
     CLightFactory::GetInstance().RegisterModel("LCP100DC",
-        [](bool lowercase) { return std::make_shared<CLCP100DCAdapter>(lowercase); });
+        [](bool bLowercase) { return std::make_shared<CLCP100DCAdapter>(bLowercase); });
     CLightFactory::GetInstance().RegisterModel("LCP24100SS",
         [](bool) { return std::make_shared<CLCP24100SSAdapter>(); });
 

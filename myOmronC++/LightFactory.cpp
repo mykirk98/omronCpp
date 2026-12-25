@@ -6,11 +6,11 @@ CLightFactory& CLightFactory::GetInstance()
     return singletonInstance;
 }
 
-bool CLightFactory::RegisterModel(const std::string& name, Creator creator)
+bool CLightFactory::RegisterModel(const std::string& sName, Creator creator)
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     // Look for a model that is already registered
-    std::unordered_map<std::string, Creator>::iterator it = m_creatorsMap.find(name);
+    std::unordered_map<std::string, Creator>::iterator it = m_creatorsMap.find(sName);
 
     // Return false if the model is already registered
     if (it != m_creatorsMap.end())
@@ -19,15 +19,15 @@ bool CLightFactory::RegisterModel(const std::string& name, Creator creator)
     }
 
     // Register the model, transferring its ownership
-    m_creatorsMap[name] = std::move(creator);
+    m_creatorsMap[sName] = std::move(creator);
     return true;
 }
 
-bool CLightFactory::UnregisterModel(const std::string& name)
+bool CLightFactory::UnregisterModel(const std::string& sName)
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     // Find the registered model
-    std::unordered_map<std::string, Creator>::iterator it = m_creatorsMap.find(name);
+    std::unordered_map<std::string, Creator>::iterator it = m_creatorsMap.find(sName);
 
     // Return false if the model is not registered
     if (it == m_creatorsMap.end())
@@ -39,11 +39,11 @@ bool CLightFactory::UnregisterModel(const std::string& name)
     return true;
 }
 
-std::shared_ptr<ILightController> CLightFactory::Create(const std::string& name, bool lowercaseOption) const
+std::shared_ptr<ILightController> CLightFactory::Create(const std::string& sName, bool bLowercaseOption) const
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     // Find the registered model
-    std::unordered_map<std::string, Creator>::const_iterator it = m_creatorsMap.find(name);
+    std::unordered_map<std::string, Creator>::const_iterator it = m_creatorsMap.find(sName);
 
     // Return nullptr if the model is not registered
     if (it == m_creatorsMap.end())
@@ -51,7 +51,7 @@ std::shared_ptr<ILightController> CLightFactory::Create(const std::string& name,
         return nullptr; // model is not registered
     }
     // Call the model's creator
-    return it->second(lowercaseOption);
+    return it->second(bLowercaseOption);
 }
 
 std::vector<std::string> CLightFactory::GetRegisteredModels() const

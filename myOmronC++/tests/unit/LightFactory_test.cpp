@@ -13,7 +13,7 @@
 class CFakeLightController final : public ILightController
 {
 public:
-    bool Open(const std::string& /*port*/, unsigned long /*baud*/) override
+    bool Open(const std::string& /*sPort*/, unsigned long /*ulBaud*/) override
     {
         m_bOpen = true;
         return true;
@@ -29,12 +29,12 @@ public:
         return m_bOpen;
     }
 
-    bool SetBrightness(char /*channel*/, int /*value*/) override
+    bool SetBrightness(char /*cChannel*/, int /*iValue*/) override
     {
         return true;
     }
 
-    bool TriggerMs(char /*channel*/, double /*ms*/) override
+    bool TriggerMs(char /*cChannel*/, double /*ms*/) override
     {
         return true;
     }
@@ -43,7 +43,7 @@ private:
     bool m_bOpen{false};
 };
 
-static std::shared_ptr<ILightController> CreateFakeController(bool /*lowercaseOption*/)
+static std::shared_ptr<ILightController> CreateFakeController(bool /*bLowercaseOption*/)
 {
     return std::make_shared<CFakeLightController>();
 }

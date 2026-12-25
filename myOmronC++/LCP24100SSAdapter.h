@@ -18,11 +18,11 @@ public:
         Close();
     }
     /* @brief Open the serial port
-    @param port Serial port name
-    @param baud Baud rate (default: 19200) */
-    bool Open(const std::string& port, unsigned long baud = 19200) override
+    @param sPort Serial port name
+    @param ulBaud Baud rate (default: 19200) */
+    bool Open(const std::string& sPort, unsigned long ulBaud = 19200) override
     {
-        return m_pImplementation->Open(port, baud);
+        return m_pImplementation->Open(sPort, ulBaud);
     }
     /* @brief Close the serial port */
     void Close() override
@@ -35,22 +35,22 @@ public:
         return m_pImplementation->IsOpen();
     }
     /* @brief Set the brightness
-    @param channel Channel ('1'~'6')
-    @param value Brightness value (0~240) */
-    bool SetBrightness(char channel, int value) override
+    @param cChannel Channel ('1'~'6')
+    @param iValue Brightness value (0~240) */
+    bool SetBrightness(char cChannel, int iValue) override
     {
-        return m_pImplementation->SetBrightness(channel, value);
+        return m_pImplementation->SetBrightness(cChannel, iValue);
     }
     /* @brief Trigger the light
-    @param channel Channel ('1'~'6')
+    @param cChannel Channel ('1'~'6')
     @param ms Wait time in milliseconds */
-    bool TriggerMs(char channel, double ms) override
+    bool TriggerMs(char cChannel, double ms) override
     {
-        if (!m_pImplementation->SetStrobeTimeMs(channel, ms))
+        if (!m_pImplementation->SetStrobeTimeMs(cChannel, ms))
         {
             return false;
         }
-        return m_pImplementation->Trigger(channel);
+        return m_pImplementation->Trigger(cChannel);
     }
 
 protected:

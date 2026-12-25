@@ -1,14 +1,14 @@
 ﻿#include "LCP100DC.h"
 
-CLCP100DC::CLCP100DC(bool useLowercase)
+CLCP100DC::CLCP100DC(bool bUseLowercase)
 #ifdef _WIN32
     : m_hSerial(INVALID_HANDLE_VALUE),
       m_bOpen(false),
-      m_bLowercase(useLowercase)
+      m_bLowercase(bUseLowercase)
 #else
     : m_iFd(-1),
       m_bOpen(false),
-      m_bLowercase(useLowercase)
+      m_bLowercase(bUseLowercase)
 #endif
 {
 }
@@ -23,11 +23,11 @@ bool CLCP100DC::IsOpen() const
     return m_bOpen;
 }
 
-bool CLCP100DC::Open(const std::string& port, unsigned long baud)
+bool CLCP100DC::Open(const std::string& sPort, unsigned long ulBaud)
 {
     Close();
 #ifdef _WIN32
-    std::wstring wport(port.begin(), port.end());
+    std::wstring wport(sPort.begin(), sPort.end());
     if (wport.rfind(L"\\\\.\\", 0) != 0)
     {
         if (wport.rfind(L"COM", 0) == 0)
@@ -45,7 +45,7 @@ bool CLCP100DC::Open(const std::string& port, unsigned long baud)
     {
         return false;
     }
-    dcb.BaudRate = baud;
+    dcb.BaudRate = ulBaud;
     dcb.ByteSize = 8;
     dcb.Parity = NOPARITY;
     dcb.StopBits = ONESTOPBIT;
@@ -69,12 +69,12 @@ bool CLCP100DC::Open(const std::string& port, unsigned long baud)
     timeouts.WriteTotalTimeoutMultiplier = 10;
     SetCommTimeouts(m_hSerial, &timeouts);
 #else
-    m_iFd = ::open(port.c_str(), O_RDWR | O_NOCTTY);
+    m_iFd = ::open(sPort.c_str(), O_RDWR | O_NOCTTY);
     if (m_iFd < 0)
     {
         return false;
     }
-    if (!SetupTermios(baud))
+    if (!SetupTermios(ulBaud))
     {
         ::close(m_iFd);
         m_iFd = -1;
@@ -104,7 +104,7 @@ void CLCP100DC::Close()
     m_bOpen = false;
 }
 
-bool CLCP100DC::WriteAll(const void* buffer, unsigned long len)
+bool CLCP100DC::WriteAll(const void* pBuffer, unsigned long ulLen)
 {
     if (!m_bOpen)
     {
@@ -113,90 +113,90 @@ bool CLCP100DC::WriteAll(const void* buffer, unsigned long len)
 
 #ifdef _WIN32
     DWORD bytesWritten = 0;
-    if (!WriteFile(m_hSerial, buffer, len, &bytesWritten, nullptr))
+    if (!WriteFile(m_hSerial, pBuffer, ulLen, &bytesWritten, nullptr))
     {
         return false;
     }
-    return bytesWritten == len;
+    return bytesWritten == ulLen;
 #else
-    ssize_t bytesWritten = ::write(m_iFd, buffer, len);
-    return (bytesWritten == (ssize_t)len);
+    ssize_t bytesWritten = ::write(m_iFd, pBuffer, ulLen);
+    return (bytesWritten == (ssize_t)ulLen);
 #endif
 }
-bool CLCP100DC::WriteAll(const std::string& bytes)
+bool CLCP100DC::WriteAll(const std::string& sBytes)
 {
-    return WriteAll(bytes.data(), (unsigned long)bytes.size());
+    return WriteAll(sBytes.data(), (unsigned long)sBytes.size());
 }
 
-std::string CLCP100DC::MakeFrame8(char ch, char cmd, int data) const
+std::string CLCP100DC::MakeFrame8(char cChannel, char cCmd, int iData) const
 {
     // CH : '1'~'2', 'Z'/'z': all
-    if (!((ch >= '1' && ch <= '2') || ch == 'Z' || ch == 'z'))
+    if (!((cChannel >= '1' && cChannel <= '2') || cChannel == 'Z' || cChannel == 'z'))
     {
-        ch = '1';
+        cChannel = '1';
     }
 
-    if (data < 0)
+    if (iData < 0)
     {
-        data = 0;
+        iData = 0;
     }
-    if (data > 100)
+    if (iData > 100)
     {
-        data = 100;
-    }
-
-    char d[5];
-    std::snprintf(d, sizeof(d), "%04d", data);
-    std::string s;
-    s.push_back('\x02'); // STX
-    s.push_back(ch);     // CH
-    s.push_back(cmd);    // CMD (D/d)
-    s.append(d, 4);      // DATA "0000"~"0100"
-    s.push_back('\x03'); // ETX
-
-    return s;
-}
-
-std::string CLCP100DC::MakeFrame4(char ch, char cmd) const
-{
-    if (!((ch >= '1' && ch <= '2') || ch == 'Z' || ch == 'z'))
-    {
-        ch = '1';
+        iData = 100;
     }
 
-    std::string s;
-    s.push_back('\x02'); // STX
-    s.push_back(ch);     // CH
-    s.push_back(cmd);    // CMD (O/o, F/f)
-    s.push_back('\x03'); // ETX
+    char szData[5];
+    std::snprintf(szData, sizeof(szData), "%04d", iData);
+    std::string sFrame;
+    sFrame.push_back('\x02');   // STX
+    sFrame.push_back(cChannel); // CH
+    sFrame.push_back(cCmd);     // CMD (D/d)
+    sFrame.append(szData, 4);   // DATA "0000"~"0100"
+    sFrame.push_back('\x03');   // ETX
 
-    return s;
+    return sFrame;
 }
 
-bool CLCP100DC::SetBrightness(char channel, int data)
+std::string CLCP100DC::MakeFrame4(char cChannel, char cCmd) const
 {
-    const char cmd = PickCase('D', 'd', m_bLowercase);
+    if (!((cChannel >= '1' && cChannel <= '2') || cChannel == 'Z' || cChannel == 'z'))
+    {
+        cChannel = '1';
+    }
 
-    return WriteAll(MakeFrame8(channel, cmd, data));
+    std::string sFrame;
+    sFrame.push_back('\x02');   // STX
+    sFrame.push_back(cChannel); // CH
+    sFrame.push_back(cCmd);     // CMD (O/o, F/f)
+    sFrame.push_back('\x03');   // ETX
+
+    return sFrame;
 }
 
-bool CLCP100DC::TurnOn(char channel)
+bool CLCP100DC::SetBrightness(char cChannel, int iData)
 {
-    const char cmd = PickCase('O', 'o', m_bLowercase);
+    const char cCmd = PickCase('D', 'd', m_bLowercase);
 
-    return WriteAll(MakeFrame4(channel, cmd));
+    return WriteAll(MakeFrame8(cChannel, cCmd, iData));
 }
 
-bool CLCP100DC::TurnOff(char channel)
+bool CLCP100DC::TurnOn(char cChannel)
 {
-    const char cmd = PickCase('F', 'f', m_bLowercase);
+    const char cCmd = PickCase('O', 'o', m_bLowercase);
 
-    return WriteAll(MakeFrame4(channel, cmd));
+    return WriteAll(MakeFrame4(cChannel, cCmd));
 }
 
-bool CLCP100DC::TriggerMs(char channel, double ms)
+bool CLCP100DC::TurnOff(char cChannel)
 {
-    if (!TurnOn(channel))
+    const char cCmd = PickCase('F', 'f', m_bLowercase);
+
+    return WriteAll(MakeFrame4(cChannel, cCmd));
+}
+
+bool CLCP100DC::TriggerMs(char cChannel, double ms)
+{
+    if (!TurnOn(cChannel))
     {
         return false;
     }
@@ -207,11 +207,11 @@ bool CLCP100DC::TriggerMs(char channel, double ms)
         std::this_thread::sleep_for(dur);
     }
 
-    return TurnOff(channel);
+    return TurnOff(cChannel);
 }
 
 #ifndef _WIN32
-bool CLCP100DC::SetupTermios(unsigned long baud)
+bool CLCP100DC::SetupTermios(unsigned long ulBaud)
 {
     struct termios tty;
     memset(&tty, 0, sizeof tty);
@@ -226,7 +226,7 @@ bool CLCP100DC::SetupTermios(unsigned long baud)
 
     // 2) Set the speed
     speed_t spd = B19200;
-    switch (baud)
+    switch (ulBaud)
     {
     case 9600:
         spd = B9600;

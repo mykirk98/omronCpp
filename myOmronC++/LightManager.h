@@ -15,11 +15,11 @@ public:
     /* @brief Controller specification struct */
     struct ControllerSpec
     {
-        std::string id;               // Controller identifier
-        std::string model;            // Model name (the name registered in CLightFactory)
-        std::string port;             // Serial port name (e.g. "COM3", "/dev/ttyUSB0")
-        unsigned long baud = 19200;   // Baud rate (default: 19200)
-        bool lowercaseOption = false; // Model option (e.g. the lowercase option of LCP100DC)
+        std::string sId;               // Controller identifier
+        std::string sModel;            // Model name (the name registered in CLightFactory)
+        std::string sPort;             // Serial port name (e.g. "COM3", "/dev/ttyUSB0")
+        unsigned long ulBaud = 19200;  // Baud rate (default: 19200)
+        bool bLowercaseOption = false; // Model option (e.g. the lowercase option of LCP100DC)
     };
 
 public:
@@ -32,36 +32,36 @@ public:
     @param spec Controller specification struct */
     bool AddController(const ControllerSpec& spec);
     /* @brief Remove a controller
-    @param id Controller identifier */
-    void RemoveController(const std::string& id);
+    @param sId Controller identifier */
+    void RemoveController(const std::string& sId);
 
     /* @brief Open a controller
-    @param id Controller identifier */
-    bool Open(const std::string& id);
+    @param sId Controller identifier */
+    bool Open(const std::string& sId);
 
     /* @brief Close a controller
-    @param id Controller identifier */
-    void Close(const std::string& id);
+    @param sId Controller identifier */
+    void Close(const std::string& sId);
     /* @brief Open all controllers */
     void OpenAll();
     /* @brief Close all controllers */
     void CloseAll();
 
     /* @brief Set the brightness
-    @param id Controller identifier
-    @param channel Channel
-    @param value Brightness value */
-    bool SetBrightness(const std::string& id, char channel, int value);
+    @param sId Controller identifier
+    @param cChannel Channel
+    @param iValue Brightness value */
+    bool SetBrightness(const std::string& sId, char cChannel, int iValue);
     /* @brief Trigger the light
-    @param id Controller identifier
-    @param channel Channel
+    @param sId Controller identifier
+    @param cChannel Channel
     @param ms Wait time in milliseconds */
-    bool Trigger(const std::string& id, char channel, double ms);
+    bool Trigger(const std::string& sId, char cChannel, double ms);
 
 private:
     /* @brief Look up a controller
-    @param id Controller identifier */
-    std::shared_ptr<ILightController> GetController(const std::string& id);
+    @param sId Controller identifier */
+    std::shared_ptr<ILightController> GetController(const std::string& sId);
 
 private:
     /* @brief Controller map (identifier -> controller) */

@@ -20,36 +20,36 @@ class CLCP100DC
 {
 public:
     /* @brief CLCP100DC constructor */
-    explicit CLCP100DC(bool useLowercase = false);
+    explicit CLCP100DC(bool bUseLowercase = false);
     /* @brief CLCP100DC destructor */
     ~CLCP100DC();
 
     /* @brief Open the serial port
-    @param port Serial port name
-    @param baud Baud rate (default: 19200) */
-    bool Open(const std::string& port, unsigned long baud = 19200);
+    @param sPort Serial port name
+    @param ulBaud Baud rate (default: 19200) */
+    bool Open(const std::string& sPort, unsigned long ulBaud = 19200);
     /* @brief Close the serial port */
     void Close();
     /* @brief Whether the serial port is open */
     bool IsOpen() const;
     /* @brief Switch between lowercase and uppercase commands */
-    void SetUseLowercase(bool v)
+    void SetUseLowercase(bool bUseLowercase)
     {
-        m_bLowercase = v;
+        m_bLowercase = bUseLowercase;
     }
     /* @brief Set the brightness
-    @param channel Channel ('1'~'2', 'Z'/'z': all)
-    @param data Brightness value (0~100) */
-    bool SetBrightness(char channel, int data);
+    @param cChannel Channel ('1'~'2', 'Z'/'z': all)
+    @param iData Brightness value (0~100) */
+    bool SetBrightness(char cChannel, int iData);
 
     /* @brief Turn the light on
-    @param channel Channel ('1'~'2', 'Z'/'z': all) */
-    bool TurnOn(char channel);
+    @param cChannel Channel ('1'~'2', 'Z'/'z': all) */
+    bool TurnOn(char cChannel);
     /* @brief Turn the light off
-    @param channel Channel ('1'~'2', 'Z'/'z': all) */
-    bool TurnOff(char channel);
+    @param cChannel Channel ('1'~'2', 'Z'/'z': all) */
+    bool TurnOff(char cChannel);
     /* @brief Turn the light on, wait (ms), then turn it off */
-    bool TriggerMs(char channel, double ms);
+    bool TriggerMs(char cChannel, double ms);
 
 private:
 #ifdef _WIN32
@@ -61,29 +61,29 @@ private:
     bool m_bLowercase;
 
     /* @brief Write to the serial port repeatedly until all the data is written
-    @param buffer Data buffer to write
-    @param len Buffer length in bytes */
-    bool WriteAll(const void* buffer, unsigned long len);
+    @param pBuffer Data buffer to write
+    @param ulLen Buffer length in bytes */
+    bool WriteAll(const void* pBuffer, unsigned long ulLen);
     /* @brief Write to the serial port repeatedly until the string data is written
-    @param bytes String data to write */
-    bool WriteAll(const std::string& bytes);
+    @param sBytes String data to write */
+    bool WriteAll(const std::string& sBytes);
     /* @brief Build an 8-byte frame (STX CH CMD DATA(4) ETX)
-    @param ch Channel ('1'~'2', 'Z'/'z': all)
-    @param cmd Command character ('D'/'d': set brightness)
-    @param data Data (0~100) */
-    std::string MakeFrame8(char ch, char cmd, int data) const;
+    @param cChannel Channel ('1'~'2', 'Z'/'z': all)
+    @param cCmd Command character ('D'/'d': set brightness)
+    @param iData Data (0~100) */
+    std::string MakeFrame8(char cChannel, char cCmd, int iData) const;
     /* @brief Build a 4-byte frame (STX CH CMD ETX)
-    @param ch Channel ('1'~'2', 'Z'/'z': all)
-    @param cmd Command character ('O'/'o': ON, 'F'/'f': OFF) */
-    std::string MakeFrame4(char ch, char cmd) const;
+    @param cChannel Channel ('1'~'2', 'Z'/'z': all)
+    @param cCmd Command character ('O'/'o': ON, 'F'/'f': OFF) */
+    std::string MakeFrame4(char cChannel, char cCmd) const;
 #ifndef _WIN32
     /* @brief Configure POSIX termios
-    @param baud Baud rate */
-    bool SetupTermios(unsigned long baud);
+    @param ulBaud Baud rate */
+    bool SetupTermios(unsigned long ulBaud);
 #endif
 
-    static inline char PickCase(char upper, char lower, bool useLower)
+    static inline char PickCase(char cUpper, char cLower, bool bUseLower)
     {
-        return useLower ? lower : upper;
+        return bUseLower ? cLower : cUpper;
     }
 };

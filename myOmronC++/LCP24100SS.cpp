@@ -21,12 +21,12 @@ bool CLCP24100SS::IsOpen() const
     return m_bOpen;
 }
 
-bool CLCP24100SS::Open(const std::string& port, unsigned long baud)
+bool CLCP24100SS::Open(const std::string& sPort, unsigned long ulBaud)
 {
     Close();
 
 #ifdef _WIN32
-    std::wstring wport(port.begin(), port.end());
+    std::wstring wport(sPort.begin(), sPort.end());
     if (wport.rfind(L"\\\\.\\", 0) != 0)
     {
         if (wport.rfind(L"COM", 0) == 0)
@@ -46,7 +46,7 @@ bool CLCP24100SS::Open(const std::string& port, unsigned long baud)
     {
         return false;
     }
-    dcb.BaudRate = baud;
+    dcb.BaudRate = ulBaud;
     dcb.ByteSize = 8;
     dcb.Parity = NOPARITY;
     dcb.StopBits = ONESTOPBIT;
@@ -71,12 +71,12 @@ bool CLCP24100SS::Open(const std::string& port, unsigned long baud)
     SetCommTimeouts(m_hSerial, &timeouts);
 
 #else
-    m_iFd = ::open(port.c_str(), O_RDWR | O_NOCTTY | O_SYNC);
+    m_iFd = ::open(sPort.c_str(), O_RDWR | O_NOCTTY | O_SYNC);
     if (m_iFd < 0)
     {
         return false;
     }
-    if (!SetupTermios(baud))
+    if (!SetupTermios(ulBaud))
     {
         return false;
     }
@@ -102,73 +102,73 @@ void CLCP24100SS::Close()
     m_bOpen = false;
 }
 
-bool CLCP24100SS::WriteAll(const void* buffer, unsigned long len)
+bool CLCP24100SS::WriteAll(const void* pBuffer, unsigned long ulLen)
 {
     if (!m_bOpen)
         return false;
 
 #ifdef _WIN32
     DWORD bytesWritten = 0;
-    if (!WriteFile(m_hSerial, buffer, len, &bytesWritten, nullptr))
+    if (!WriteFile(m_hSerial, pBuffer, ulLen, &bytesWritten, nullptr))
         return false;
 
-    return bytesWritten == len;
+    return bytesWritten == ulLen;
 #else
-    ssize_t bytesWritten = ::write(m_iFd, buffer, len);
+    ssize_t bytesWritten = ::write(m_iFd, pBuffer, ulLen);
 
-    return (bytesWritten == (ssize_t)len);
+    return (bytesWritten == (ssize_t)ulLen);
 #endif
 }
 
-bool CLCP24100SS::WriteAll(const std::string& bytes)
+bool CLCP24100SS::WriteAll(const std::string& sBytes)
 {
-    return WriteAll(bytes.data(), (unsigned long)bytes.size());
+    return WriteAll(sBytes.data(), (unsigned long)sBytes.size());
 }
 
-std::string CLCP24100SS::MakeFrame(char ch, char mode1, int data3) const
+std::string CLCP24100SS::MakeFrame(char cChannel, char cMode1, int iData3) const
 {
     // Channels are '1'~'6'
-    if (ch < '1' || ch > '6')
-        ch = '1';
-    if (data3 < 0)
+    if (cChannel < '1' || cChannel > '6')
+        cChannel = '1';
+    if (iData3 < 0)
     {
-        data3 = 0;
+        iData3 = 0;
     }
-    if (data3 > 999)
+    if (iData3 > 999)
     {
-        data3 = 999;
+        iData3 = 999;
     }
 
-    char d[4];
-    std::snprintf(d, sizeof(d), "%03d", data3);
+    char szData3[4];
+    std::snprintf(szData3, sizeof(szData3), "%03d", iData3);
 
-    std::string s;
-    s.push_back('\x02'); // STX
-    s.push_back(ch);     // CH
-    s.push_back(mode1);  // MODE1 (P, T, F)
-    s.append(d, 3);      // DATA3 "000"~"999"
-    s.push_back('R');    // Mode2 (always 'R')
-    s.push_back('\x03'); // ETX
-    return s;
+    std::string sFrame;
+    sFrame.push_back('\x02');   // STX
+    sFrame.push_back(cChannel); // CH
+    sFrame.push_back(cMode1);   // MODE1 (P, T, F)
+    sFrame.append(szData3, 3);  // DATA3 "000"~"999"
+    sFrame.push_back('R');      // Mode2 (always 'R')
+    sFrame.push_back('\x03');   // ETX
+    return sFrame;
 }
 
-bool CLCP24100SS::SetBrightness(char channel, int data)
+bool CLCP24100SS::SetBrightness(char cChannel, int iData)
 {
-    if (data < 0)
+    if (iData < 0)
     {
-        data = 0;
+        iData = 0;
     }
-    if (data > 240)
+    if (iData > 240)
     {
-        data = 240;
+        iData = 240;
     }
 
-    std::string frame = MakeFrame(channel, 'P', data);
+    std::string sFrame = MakeFrame(cChannel, 'P', iData);
 
-    return WriteAll(frame);
+    return WriteAll(sFrame);
 }
 
-bool CLCP24100SS::SetStrobeTimeMs(char channel, double data)
+bool CLCP24100SS::SetStrobeTimeMs(char cChannel, double data)
 {
     if (data < 0.0)
     {
@@ -179,20 +179,20 @@ bool CLCP24100SS::SetStrobeTimeMs(char channel, double data)
         data = 9.99;
     }
 
-    int ticks = (int)std::lround(data * 100.0); // units of 0.01 ms -> 0~999
+    int iTicks = (int)std::lround(data * 100.0); // units of 0.01 ms -> 0~999
 
-    std::string frame = MakeFrame(channel, 'T', ticks);
-    return WriteAll(frame);
+    std::string sFrame = MakeFrame(cChannel, 'T', iTicks);
+    return WriteAll(sFrame);
 }
 
-bool CLCP24100SS::Trigger(char channel)
+bool CLCP24100SS::Trigger(char cChannel)
 {
-    std::string frame = MakeFrame(channel, 'F', 0);
-    return WriteAll(frame);
+    std::string sFrame = MakeFrame(cChannel, 'F', 0);
+    return WriteAll(sFrame);
 }
 
 #ifndef _WIN32
-bool CLCP24100SS::SetupTermios(unsigned long baud)
+bool CLCP24100SS::SetupTermios(unsigned long ulBaud)
 {
     struct termios tty;
     memset(&tty, 0, sizeof tty);
@@ -207,7 +207,7 @@ bool CLCP24100SS::SetupTermios(unsigned long baud)
 
     // 2) Set the speed
     speed_t spd = B19200;
-    switch (baud)
+    switch (ulBaud)
     {
     case 9600:
         spd = B9600;

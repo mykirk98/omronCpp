@@ -13,24 +13,24 @@ class CLightFactory
 {
 public:
     /* @brief Function object that remembers how to create a given model
-    @param lowercaseOption Option for models such as LCP100DC (most models can ignore it) */
-    using Creator = std::function<std::shared_ptr<ILightController>(bool /*lowercaseOption*/)>;
+    @param bLowercaseOption Option for models such as LCP100DC (most models can ignore it) */
+    using Creator = std::function<std::shared_ptr<ILightController>(bool /*bLowercaseOption*/)>;
 
     /* @brief Return the singleton instance */
     static CLightFactory& GetInstance();
 
     /* @brief Register a model
-    @param name Model key to register (e.g. "LCP100DC", "LCP24100SS", ...)
+    @param sName Model key to register (e.g. "LCP100DC", "LCP24100SS", ...)
     @param creator Adapter creator */
-    bool RegisterModel(const std::string& name, Creator creator);
+    bool RegisterModel(const std::string& sName, Creator creator);
     /* @brief Unregister a model
-    @param name Registered model key */
-    bool UnregisterModel(const std::string& name);
+    @param sName Registered model key */
+    bool UnregisterModel(const std::string& sName);
 
     /* @brief Create an adapter
-    @param name Registered model key
-    @param lowercaseOption Option for models such as LCP100DC (most models can ignore it) */
-    std::shared_ptr<ILightController> Create(const std::string& name, bool lowercaseOption = false) const;
+    @param sName Registered model key
+    @param bLowercaseOption Option for models such as LCP100DC (most models can ignore it) */
+    std::shared_ptr<ILightController> Create(const std::string& sName, bool bLowercaseOption = false) const;
 
     /* @brief Return the list of registered model keys */
     std::vector<std::string> GetRegisteredModels() const;
