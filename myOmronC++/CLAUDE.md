@@ -1,4 +1,4 @@
-# myOmronC++ — C++20 GigE Camera Control Backend
+# myOmronC++ — C++23 GigE Camera Control Backend
 
 ## Purpose
 Controls multiple Omron GigE cameras via StApi (Omron camera SDK) and GenICam.
@@ -9,7 +9,7 @@ Real-time image capture runs in per-camera threads; frames flow through
 - **Omron StApi SDK** — camera discovery, configuration, frame acquisition (via `STAPI_ROOT_PATH`)
 - **GenICam** — generic camera parameter access
 - **OpenCV 4.12.0** — image processing (installed at `C:\opencv\`)
-- **C++20**, MSVC v145 (Visual Studio 2022)
+- **C++23**, MSVC v145 (Visual Studio 2022)
 
 ## Key Classes
 

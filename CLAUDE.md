@@ -5,7 +5,7 @@
 A Machine VIsion system that manages multiple GigE cameras for real-time control and image capture.
 
 ## Tech Stack
-- **C++**: C++20, MSVC v145 (VS 2022), OpenCV 4.12.0, Omron StApi SDK (via `STAPI_ROOT_PATH`)
+- **C++**: C++23, MSVC v145 (VS 2022), OpenCV 4.12.0, Omron StApi SDK (via `STAPI_ROOT_PATH`)
 
 ## Development Principles
 
@@ -28,5 +28,5 @@ msbuild CameraArchitecture.sln /p:Configuration=Release /p:Platform=x64
 
 ```
 CameraArchitecture.sln
-├── myOmronC++/          # C++20 backend — GigE camera control (see myOmronC++/CLAUDE.md)
+├── myOmronC++/          # C++23 backend — GigE camera control (see myOmronC++/CLAUDE.md)
 ```
