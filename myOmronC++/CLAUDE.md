@@ -43,7 +43,7 @@ Each `CGigECamera` runs a capture thread that pushes `FrameData` into `CThreadSa
 
 **Save directory:**
 `main.cpp` passes `HOME_PC_DIRECTORY` (`config.h`) to `CGigEManager` after `path::ExpandHome`
-replaces its leading `~` with the `HOME` environment variable. The code does not create the directory.
+replaces its leading `~` with the `HOME` environment variable. The SDK creates missing folders when it saves an image.
 
 **Tests without hardware:**
 `tests/unit/FakeCamera.h` simulates a camera behind the SDK interfaces, and
