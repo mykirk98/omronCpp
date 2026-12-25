@@ -16,6 +16,7 @@ std::string ImageProcess::PrintFrameInfo(const CIStStreamBufferPtr& pStreamBuffe
     {
         std::cerr << "[GigECamera] Printing frame info error: " << e.GetDescription() << std::endl;
     }
+    return std::string();
 }
 
 GenICam::gcstring ImageProcess::SetSavePath(const std::string& baseDir, const std::string& cameraName, const std::string& serialNumber, const uint64_t frameID)
