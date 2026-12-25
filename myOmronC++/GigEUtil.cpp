@@ -50,7 +50,7 @@ void GigEUtil::UpdateDeviceIPAddress(IStInterface* pInterface, uint32_t deviceIn
         nNewDeviceIPAddress = ntohl(nNewDeviceIPAddress);
     }
 #else
-    // POSIX 시스템 (Linux 등)에서는 inet_addr() + ntohl() 사용
+    // On POSIX systems (Linux and others), use inet_addr() + ntohl()
     uint32_t nNewDeviceIPAddress = ntohl(inet_addr(strInput.c_str()));
 #endif
 

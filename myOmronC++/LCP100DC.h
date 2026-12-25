@@ -15,40 +15,40 @@
 #include <unistd.h>
 #endif
 
-/* @brief LCP100DC 조명 컨트롤러 RS-232 제어 클래스 */
+/* @brief RS-232 control class for the LCP100DC light controller */
 class LCP100DC
 {
 public:
-    /* @brief LCP100DC 생성자 */
+    /* @brief LCP100DC constructor */
     explicit LCP100DC(bool useLowercase = false);
-    /* @brief LCP100DC 소멸자 */
+    /* @brief LCP100DC destructor */
     ~LCP100DC();
 
-    /* @brief 시리얼 포트 열기 메소드
-    @param port 시리얼 포트 이름
-    @param baud 보레이트 (기본값: 19200) */
+    /* @brief Open the serial port
+    @param port Serial port name
+    @param baud Baud rate (default: 19200) */
     bool open(const std::string& port, unsigned long baud = 19200);
-    /* @brief 시리얼 포트 닫기 메소드 */
+    /* @brief Close the serial port */
     void close();
-    /* @brief 시리얼 포트 열림 여부 */
+    /* @brief Whether the serial port is open */
     bool isOpen() const;
-    /* @brief 소문자/대문자 명령 전환 */
+    /* @brief Switch between lowercase and uppercase commands */
     void setUseLowercase(bool v)
     {
         lowercase_ = v;
     }
-    /* @brief 밝기 설정 메소드
-    @param channel 채널 설정 ('1'~'2', 'Z'/'z':전체)
-    @param data 밝기 값 (0~100) */
+    /* @brief Set the brightness
+    @param channel Channel ('1'~'2', 'Z'/'z': all)
+    @param data Brightness value (0~100) */
     bool setBrightness(char channel, int data);
 
-    /* @brief turnOn 조명 ON 메소드
-    @param channel 채널 설정 ('1'~'2', 'Z'/'z':전체) */
+    /* @brief Turn the light on
+    @param channel Channel ('1'~'2', 'Z'/'z': all) */
     bool turnOn(char channel);
-    /* @brief turnOff 조명 OFF 메소드
-    @param channel 채널 설정 ('1'~'2', 'Z'/'z':전체) */
+    /* @brief Turn the light off
+    @param channel Channel ('1'~'2', 'Z'/'z': all) */
     bool turnOff(char channel);
-    /* @brief 조명 ON -> 대기(ms) -> OFF 메소드 */
+    /* @brief Turn the light on, wait (ms), then turn it off */
     bool trigger_ms(char channel, double ms);
 
 private:
@@ -60,25 +60,25 @@ private:
     bool open_;
     bool lowercase_;
 
-    /* @brief 시리얼 포트에 모든 데이터를 쓸 때까지 반복해서 쓰는 함수
-    @param buffer 쓸 데이터 버퍼
-    @param len 버퍼 길이 (바이트 단위) */
+    /* @brief Write to the serial port repeatedly until all the data is written
+    @param buffer Data buffer to write
+    @param len Buffer length in bytes */
     bool writeAll(const void* buffer, unsigned long len);
-    /* @brief 시리얼 포트에 문자열 데이터를 쓸 때까지 반복해서 쓰는 함수
-    @param bytes 쓸 문자열 데이터 */
+    /* @brief Write to the serial port repeatedly until the string data is written
+    @param bytes String data to write */
     bool writeAll(const std::string& bytes);
-    /* @brief 8바이트 프레임 생성 (STX CH CMD DATA(4) ETX)
-    @param ch 채널 ('1'~'2', 'Z'/'z':전체)
-    @param cmd 명령 문자 ('D'/'d':밝기설정)
-    @param data 데이터 (0~100) */
+    /* @brief Build an 8-byte frame (STX CH CMD DATA(4) ETX)
+    @param ch Channel ('1'~'2', 'Z'/'z': all)
+    @param cmd Command character ('D'/'d': set brightness)
+    @param data Data (0~100) */
     std::string makeFrame8(char ch, char cmd, int data) const;
-    /* @brief 4바이트 프레임 생성 (STX CH CMD ETX)
-    @param ch 채널 ('1'~'2', 'Z'/'z':전체)
-    @param cmd 명령 문자 ('O'/'o':ON, 'F'/'f':OFF) */
+    /* @brief Build a 4-byte frame (STX CH CMD ETX)
+    @param ch Channel ('1'~'2', 'Z'/'z': all)
+    @param cmd Command character ('O'/'o': ON, 'F'/'f': OFF) */
     std::string makeFrame4(char ch, char cmd) const;
 #ifndef _WIN32
-    /* @brief POSIX termios 설정 함수
-    @param baud 보레이트 */
+    /* @brief Configure POSIX termios
+    @param baud Baud rate */
     bool setupTermios(unsigned long baud);
 #endif
 

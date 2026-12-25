@@ -130,7 +130,7 @@ bool LCP100DC::writeAll(const std::string& bytes)
 
 std::string LCP100DC::makeFrame8(char ch, char cmd, int data) const
 {
-    // CH : '1'~'2', 'Z'/'z':전체
+    // CH : '1'~'2', 'Z'/'z': all
     if (!((ch >= '1' && ch <= '2') || ch == 'Z' || ch == 'z'))
     {
         ch = '1';
@@ -221,10 +221,10 @@ bool LCP100DC::setupTermios(unsigned long baud)
         return false;
     }
 
-    // 1) 완전 raw 모드로 초기화
+    // 1) Initialize in fully raw mode
     cfmakeraw(&tty);
 
-    // 2) 속도 설정
+    // 2) Set the speed
     speed_t spd = B19200;
     switch (baud)
     {
@@ -234,7 +234,7 @@ bool LCP100DC::setupTermios(unsigned long baud)
     case 19200:
         spd = B19200;
         break;
-    // 필요 시 다른 속도도 추가
+    // Add other speeds if needed
     default:
         spd = B19200;
         break;
@@ -243,27 +243,27 @@ bool LCP100DC::setupTermios(unsigned long baud)
     cfsetospeed(&tty, spd);
     cfsetispeed(&tty, spd);
 
-    // 3) 8N1, 로컬/수신 활성화
+    // 3) 8N1, enable local mode and the receiver
     tty.c_cflag &= ~CSIZE;
     tty.c_cflag |= CS8;              // 8 data bits
     tty.c_cflag &= ~PARENB;          // no parity
     tty.c_cflag &= ~CSTOPB;          // 1 stop bit
     tty.c_cflag |= (CLOCAL | CREAD); // local & enable receiver
 
-    // 4) 하드/소프트 플로우 컨트롤 모두 해제
+    // 4) Disable both hardware and software flow control
     tty.c_cflag &= ~CRTSCTS;                // HW flow off
     tty.c_iflag &= ~(IXON | IXOFF | IXANY); // SW flow off
 
     tty.c_cc[VMIN] = 0;
     tty.c_cc[VTIME] = 5;
 
-    // 6) 즉시 적용
+    // 6) Apply immediately
     if (tcsetattr(fd_, TCSANOW, &tty) != 0)
     {
         return false;
     }
 
-    // 7) 버퍼 비우기 (열자마자 남은 쓰레기 제거)
+    // 7) Flush the buffers (drop leftover data right after opening)
     tcflush(fd_, TCIOFLUSH);
 
     return true;
@@ -290,11 +290,11 @@ int main() {
         return 1;
     }
 #endif
-    // 60% 밝기 설정 후 30ms 트리거
+    // Set the brightness to 60%, then trigger for 30 ms
     ctrl.setBrightness('1', 60);
     ctrl.trigger_ms('1', 30.0);
 
-    // 전체 끄기
+    // Turn all channels off
     ctrl.turnOff('Z');
 
     ctrl.close();

@@ -127,7 +127,7 @@ bool LCP24100SS::writeAll(const std::string& bytes)
 
 std::string LCP24100SS::makeFrame(char ch, char mode1, int data3) const
 {
-    // 채널은 '1'~'6'
+    // Channels are '1'~'6'
     if (ch < '1' || ch > '6')
         ch = '1';
     if (data3 < 0)
@@ -147,7 +147,7 @@ std::string LCP24100SS::makeFrame(char ch, char mode1, int data3) const
     s.push_back(ch);     // CH
     s.push_back(mode1);  // MODE1 (P, T, F)
     s.append(d, 3);      // DATA3 "000"~"999"
-    s.push_back('R');    // Mode2 (항상 'R')
+    s.push_back('R');    // Mode2 (always 'R')
     s.push_back('\x03'); // ETX
     return s;
 }
@@ -179,7 +179,7 @@ bool LCP24100SS::setStrobeTime_ms(char channel, double data)
         data = 9.99;
     }
 
-    int ticks = (int)std::lround(data * 100.0); // 0.01ms 단위 -> 0~999
+    int ticks = (int)std::lround(data * 100.0); // units of 0.01 ms -> 0~999
 
     std::string frame = makeFrame(channel, 'T', ticks);
     return writeAll(frame);
@@ -202,10 +202,10 @@ bool LCP24100SS::setupTermios(unsigned long baud)
         return false;
     }
 
-    // 1) 완전 raw 모드로 초기화
+    // 1) Initialize in fully raw mode
     cfmakeraw(&tty);
 
-    // 2) 속도 설정
+    // 2) Set the speed
     speed_t spd = B19200;
     switch (baud)
     {
@@ -215,7 +215,7 @@ bool LCP24100SS::setupTermios(unsigned long baud)
     case 19200:
         spd = B19200;
         break;
-    // 필요 시 다른 속도도 추가
+    // Add other speeds if needed
     default:
         spd = B19200;
         break;
@@ -224,28 +224,28 @@ bool LCP24100SS::setupTermios(unsigned long baud)
     cfsetospeed(&tty, spd);
     cfsetispeed(&tty, spd);
 
-    // 3) 8N1, 로컬/수신 활성화
+    // 3) 8N1, enable local mode and the receiver
     tty.c_cflag &= ~CSIZE;
     tty.c_cflag |= CS8;              // 8 data bits
     tty.c_cflag &= ~PARENB;          // no parity
     tty.c_cflag &= ~CSTOPB;          // 1 stop bit
     tty.c_cflag |= (CLOCAL | CREAD); // local & enable receiver
 
-    // 4) 하드/소프트 플로우 컨트롤 모두 해제
+    // 4) Disable both hardware and software flow control
     tty.c_cflag &= ~CRTSCTS;                // HW flow off
     tty.c_iflag &= ~(IXON | IXOFF | IXANY); // SW flow off
 
-    // 5) 읽기 타임아웃 (필요시 조정). 여기서는 비차단/짧은 타임아웃
-    tty.c_cc[VMIN] = 0;  // read 최소 바이트 수
-    tty.c_cc[VTIME] = 5; // 0.5초
+    // 5) Read timeout (adjust if needed): non-blocking with a short timeout here
+    tty.c_cc[VMIN] = 0;  // minimum number of bytes for read
+    tty.c_cc[VTIME] = 5; // 0.5 seconds
 
-    // 6) 즉시 적용
+    // 6) Apply immediately
     if (tcsetattr(fd_, TCSANOW, &tty) != 0)
     {
         return false;
     }
 
-    // 7) 버퍼 비우기 (열자마자 남은 쓰레기 제거)
+    // 7) Flush the buffers (drop leftover data right after opening)
     tcflush(fd_, TCIOFLUSH);
 
     return true;

@@ -8,66 +8,66 @@
 #include <string>
 #include <unordered_map>
 
-/* @brief 조명 컨트롤러 관리 클래스 */
+/* @brief Management class for light controllers */
 class LightManager
 {
 public:
-    /* @brief 컨트롤러 사양 구조체 */
+    /* @brief Controller specification struct */
     struct ControllerSpec
     {
-        std::string id;               // 컨트롤러 식별자
-        std::string model;            // 모델 이름 (LightFactory에 등록된 이름)
-        std::string port;             // 시리얼 포트 이름 (예: "COM3", "/dev/ttyUSB0")
-        unsigned long baud = 19200;   // 보레이트 (기본값: 19200)
-        bool lowercaseOption = false; // 모델 옵션 (예: LCP100DC의 소문자 옵션)
+        std::string id;               // Controller identifier
+        std::string model;            // Model name (the name registered in LightFactory)
+        std::string port;             // Serial port name (e.g. "COM3", "/dev/ttyUSB0")
+        unsigned long baud = 19200;   // Baud rate (default: 19200)
+        bool lowercaseOption = false; // Model option (e.g. the lowercase option of LCP100DC)
     };
 
 public:
-    /* @brief 생성자 */
+    /* @brief Constructor */
     explicit LightManager();
-    /* @brief 소멸자 */
+    /* @brief Destructor */
     ~LightManager();
 
-    /* @brief 컨트롤러 추가 메소드
-    @param spec 컨트롤러 사양 구조체 */
+    /* @brief Add a controller
+    @param spec Controller specification struct */
     bool addController(const ControllerSpec& spec);
-    /* @brief 컨트롤러 제거 메소드
-    @param id 컨트롤러 식별자 */
+    /* @brief Remove a controller
+    @param id Controller identifier */
     void removeController(const std::string& id);
 
-    /* @brief 컨트롤러 열기 메소드
-    @param id 컨트롤러 식별자 */
+    /* @brief Open a controller
+    @param id Controller identifier */
     bool open(const std::string& id);
 
-    /* @brief 컨트롤러 닫기 메소드
-    @param id 컨트롤러 식별자 */
+    /* @brief Close a controller
+    @param id Controller identifier */
     void close(const std::string& id);
-    /* @brief 모든 컨트롤러 열기 메소드 */
+    /* @brief Open all controllers */
     void openAll();
-    /* @brief 모든 컨트롤러 닫기 메소드 */
+    /* @brief Close all controllers */
     void closeAll();
 
-    /* @brief 밝기 설정 메소드
-    @param id 컨트롤러 식별자
-    @param channel 채널 설정
-    @param value 밝기 값 */
+    /* @brief Set the brightness
+    @param id Controller identifier
+    @param channel Channel
+    @param value Brightness value */
     bool setBrightness(const std::string& id, char channel, int value);
-    /* @brief 트리거 메소드
-    @param id 컨트롤러 식별자
-    @param channel 채널 설정
-    @param ms 대기 시간 (밀리초 단위) */
+    /* @brief Trigger the light
+    @param id Controller identifier
+    @param channel Channel
+    @param ms Wait time in milliseconds */
     bool trigger(const std::string& id, char channel, double ms);
 
 private:
-    /* @brief 컨트롤러 조회 메소드
-    @param id 컨트롤러 식별자 */
+    /* @brief Look up a controller
+    @param id Controller identifier */
     std::shared_ptr<ILightController> get(const std::string& id);
 
 private:
-    /* @brief 컨트롤러 맵 (식별자 -> 컨트롤러) */
+    /* @brief Controller map (identifier -> controller) */
     std::unordered_map<std::string, std::shared_ptr<ILightController>> controller_map_;
-    /* @brief 컨트롤러 설정 정보 맵 (식별자 -> 사양) */
+    /* @brief Controller configuration map (identifier -> specification) */
     std::unordered_map<std::string, ControllerSpec> controller_spec_map_;
-    /* @brief 동시 접근 보호 뮤텍스 */
+    /* @brief Mutex that guards concurrent access */
     std::mutex mutex_;
 };

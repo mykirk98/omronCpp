@@ -43,9 +43,9 @@ bool GigEManager::Initialize()
                 std::shared_ptr<GigECamera> camera = std::make_shared<GigECamera>(m_strRootDir, m_logger);
                 if (camera->Initialize(pInterface, deviceIdx))
                 {
-                    const std::string& cameraName = camera->GetUserDefinedName(); // TODO: 이 시점에서 cameraName이 어떻게 결정된 것인지 확인 필요
+                    const std::string& cameraName = camera->GetUserDefinedName(); // TODO: check how cameraName is determined at this point
                     camera->SetFrameQueue(m_pFrameQueue);
-                    // TODO: opencv mat 큐 설정
+                    // TODO: set up the OpenCV Mat queue
                     camera->SetCVMatQueue(m_pCVMatQueue);
                     m_cameras.push_back(camera);
                     m_cameraMap[cameraName] = camera;
