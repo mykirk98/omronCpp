@@ -62,8 +62,6 @@ find_package(Threads REQUIRED)
 
 # Everything except main.cpp, so the tests link the same code as the app.
 add_library(myOmronCore STATIC
-    BasicCamera.cpp
-    Experiments.cpp
     GigECamera.cpp
     GigEManager.cpp
     GigEUtil.cpp

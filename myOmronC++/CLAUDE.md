@@ -18,11 +18,9 @@ Versions and install locations are listed in the root `CLAUDE.md`.
 |---|---|
 | `GigEManager` | Top-level coordinator: initializes StApi, discovers cameras, manages `GigECamera` instances and their threads |
 | `GigECamera` | Wraps a single camera: configures trigger mode, grabs frames |
-| `BasicCamera` | GigE 카메라 초기화 및 순차 이미지 캡처 관리 |
 | `ThreadSafeQueue<T>` | Mutex + condition-variable queue used between capture threads and the saver pool |
 | `ImageSaverThreadPool` | Fixed thread pool that dequeues `FrameData` and saves to disk |
 | `Logger` | Dedicated logging thread to avoid blocking hot paths |
-| `CSVWriter` | 프레임 타이밍 메트릭용 스레드 안전 CSV 파일 작성기 |
 | `ImageProcess` | 프레임 정보 출력, 포맷 변환, 다중 포맷 저장 등 이미지 처리 유틸리티 |
 | `NodeMapUtil` | 카메라 노드맵 조회·저장·로드 및 트리거 모드 설정 유틸리티 |
 | `GigEUtil` | GigE Vision IP 주소 업데이트, 하트비트 타임아웃, 디바이스 생성 유틸리티 |
