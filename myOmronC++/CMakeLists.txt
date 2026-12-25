@@ -67,6 +67,7 @@ add_library(myOmronCore STATIC
     GigECamera.cpp
     GigEManager.cpp
     GigEUtil.cpp
+    HomePath.cpp
     ImageProcess.cpp
     ImageSaverThreadPool.cpp
     LCP100DC.cpp
@@ -99,6 +100,7 @@ enable_testing()
 include(GoogleTest)
 
 add_executable(unit_tests
+    tests/unit/HomePath_test.cpp
     tests/unit/LightFactory_test.cpp)
 target_link_libraries(unit_tests PRIVATE myOmronCore GTest::gmock_main)
 gtest_discover_tests(unit_tests)

@@ -31,6 +31,7 @@ Versions and install locations are listed in the root `CLAUDE.md`.
 | `LCP24100SS` / `LCP100DC` | Concrete light controller implementations |
 | `LCP24100SSAdapter` / `LCP100DCAdapter` | `ILightController` 인터페이스로 감싸는 어댑터 |
 | `config.h` | Camera serial→IP/name mapping and GigE Vision protocol constants |
+| `path::ExpandHome` (`HomePath.h`) | Replaces a leading `~` in a configured path with the home directory |
 
 ## Architecture Notes
 
@@ -38,6 +39,10 @@ Versions and install locations are listed in the root `CLAUDE.md`.
 Each `GigECamera` runs a capture thread that pushes `FrameData` into `ThreadSafeQueue`.
 `ImageSaverThreadPool` workers pop from the queue and write files asynchronously.
 `Logger` has its own dedicated thread so logging never blocks the capture path.
+
+**Save directory:**
+`main.cpp` passes `HOME_PC_DIRECTORY` (`config.h`) to `GigEManager` after `path::ExpandHome`
+replaces its leading `~` with the `HOME` environment variable. The code does not create the directory.
 
 **Build targets:**
 `main.cpp` is the entry point of the console test harness. Every other source is built

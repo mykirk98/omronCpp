@@ -1,14 +1,25 @@
 ﻿#include <chrono>
+#include <cstdlib>
+#include <iostream>
 #include <thread>
 
 #include "GigEManager.h"
+#include "HomePath.h"
+#include "config.h"
 
 int main()
 {
+    const char* pszHome = std::getenv("HOME");
+    if (pszHome == nullptr)
+    {
+        std::cerr << "HOME is not set, so the save directory cannot be resolved.\n";
+        return -1;
+    }
+
     std::shared_ptr<ThreadSafeQueue<std::string>> pathQueue = std::make_shared<ThreadSafeQueue<std::string>>();
     // std::shared_ptr<PathQueue> pathQueue = std::make_shared<PathQueue>();
     // GigEManager manager(saveRootDir, pathQueue);
-    GigEManager manager(LAB_WINDOW_PC_DIRECTORY);
+    GigEManager manager(path::ExpandHome(HOME_PC_DIRECTORY, pszHome));
 
     if (!manager.Initialize())
     {

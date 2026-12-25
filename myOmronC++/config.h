@@ -19,7 +19,7 @@ const std::unordered_map<std::string, std::pair<std::string, std::string>> camer
     {"25A9284", {"192.168.0.52", "2MP_2"}}};
 //---------------------------------------------------------------------------------------------------//
 //----------------------------DIRECTORY PATH WHICH YOU WANT TO SAVE IMAGES---------------------------//
-constexpr const char* HOME_PC_DIRECTORY = "C:\\Users\\USER\\Pictures\\";
+constexpr const char* HOME_PC_DIRECTORY = "~/Pictures/SentechExperiments/";
 constexpr const char* LAB_WINDOW_PC_DIRECTORY = "C:\\Users\\mykir\\Work\\Experiments\\";
 constexpr const char* LAB_LINUX_PC_DIRECTORY = "/home/msis/Pictures/SentechExperiments/Experiments1/";
 //---------------------------------------------------------------------------------------------------//
