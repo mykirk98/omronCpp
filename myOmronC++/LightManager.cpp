@@ -141,8 +141,8 @@ std::shared_ptr<ILightController> CLightManager::GetController(const std::string
         [](bool) { return std::make_shared<CLCP24100SSAdapter>(); });
 
     CLightManager mgr;
-    mgr.AddController({ "light1", "LCP100DC", "COM5", 19200, true });
-    mgr.AddController({ "light2", "LCP24100SS", "COM3", 19200 });
+    mgr.AddController({ "light1", "LCP100DC", "/dev/ttyUSB0", 19200, true });
+    mgr.AddController({ "light2", "LCP24100SS", "/dev/ttyUSB1", 19200 });
     mgr.OpenAll();
     mgr.SetBrightness("light1", '1', 80);
     mgr.Trigger("light2", '1', 5.0);

@@ -9,7 +9,7 @@ A machine vision system that manages multiple GigE cameras for real-time control
 - **OpenCV 5**, installed with Homebrew
 - **GoogleTest**, downloaded by CMake at the version pinned in `myOmronC++/CMakeLists.txt`
 
-Linux is also configured in `CMakeLists.txt` (SDK located through `STAPI_ROOT_PATH`) but has not been built or tested.
+Linux is also configured in `CMakeLists.txt` (SDK located through `STAPI_ROOT_PATH`) but has not been built or tested. Windows is not supported; the code that once handled it stays in the git history (`git log -S_WIN32`).
 
 ## Build and Test
 

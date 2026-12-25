@@ -88,7 +88,7 @@ bool CLCP24100SS::Trigger(char cChannel)
 // Example usage of CLCP24100SS class
 /*
     CLCP24100SS ctrl;
-    if (!ctrl.Open("/dev/ttyUSB0", 19200)) // "COM3" on Windows
+    if (!ctrl.Open("/dev/ttyUSB0", 19200))
     {
         return 1;
     }

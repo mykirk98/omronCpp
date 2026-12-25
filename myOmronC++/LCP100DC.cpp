@@ -110,7 +110,7 @@ bool CLCP100DC::TriggerMs(char cChannel, double ms)
 // Example usage of CLCP100DC class
 /*
     CLCP100DC ctrl;
-    if (!ctrl.Open("/dev/ttyUSB0", 19200)) // "COM5" on Windows
+    if (!ctrl.Open("/dev/ttyUSB0", 19200))
     {
         return 1;
     }

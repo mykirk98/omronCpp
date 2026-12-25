@@ -17,7 +17,7 @@ public:
     {
         std::string sId;               // Controller identifier
         std::string sModel;            // Model name (the name registered in CLightFactory)
-        std::string sPort;             // Serial port name (e.g. "COM3", "/dev/ttyUSB0")
+        std::string sPort;             // Serial port name (e.g. "/dev/ttyUSB0")
         unsigned long ulBaud = 19200;  // Baud rate (default: 19200)
         bool bLowercaseOption = false; // Model option (e.g. the lowercase option of LCP100DC)
     };

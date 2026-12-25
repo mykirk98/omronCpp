@@ -39,20 +39,7 @@ void CGigEUtil::UpdateDeviceIPAddress(IStInterface* pInterface, uint32_t deviceI
     }
 
     // Convert the new IP address string to a 32-bit number.
-#ifdef _WIN32
-    uint32_t newDeviceIPAddress;
-    if (!inet_pton(AF_INET, sInput.c_str(), &newDeviceIPAddress))
-    {
-        newDeviceIPAddress = 0;
-    }
-    else
-    {
-        newDeviceIPAddress = ntohl(newDeviceIPAddress);
-    }
-#else
-    // On POSIX systems (Linux and others), use inet_addr() + ntohl()
     uint32_t newDeviceIPAddress = ntohl(inet_addr(sInput.c_str()));
-#endif
 
     // Get the subnet mask of the host side.
     const uint32_t subnetMask = static_cast<uint32_t>(pGevInterfaceSubnetMask->GetValue());

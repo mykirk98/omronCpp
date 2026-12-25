@@ -20,8 +20,8 @@ public:
 
     /**
      * @brief Open a port, closing the one that was open before.
-     * @param sName System name of the port (e.g. `COM3`, `/dev/ttyUSB0`)
-     * @param ulBaud Speed in baud; outside Windows, any value other than 9600 selects 19200
+     * @param sName System name of the port (e.g. `/dev/cu.usbserial-110` on macOS, `/dev/ttyUSB0` on Linux)
+     * @param ulBaud Speed in baud; any value other than 9600 selects 19200
      */
     [[nodiscard]] bool Open(const std::string& sName, unsigned long ulBaud);
 
@@ -42,9 +42,5 @@ public:
     [[nodiscard]] bool Write(std::string_view bytes);
 
 private:
-#ifdef _WIN32
-    std::optional<void*> m_handle; // HANDLE
-#else
     std::optional<int> m_handle; // file descriptor
-#endif
 };
