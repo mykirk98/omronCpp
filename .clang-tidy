@@ -1,8 +1,8 @@
 # clang-tidy config for C++ sources — see .claude/standards/cpp-code-style.md
 # Only checks that map to a rule in the guide are enabled. Rules clang-tidy
 # cannot encode stay prose-only in the guide:
-#   - Hungarian type prefixes (p / str / n) after m_
-#   - boolean names starting with is / has / can / should
+#   - Hungarian type prefixes (b / i / s / p / ...) after m_ or g_
+#   - the I prefix on interfaces (abstract classes are checked for case only)
 #   - enum class over plain enum
 Checks: >
   -*,
@@ -23,7 +23,9 @@ CheckOptions:
   readability-identifier-naming.MethodCase: CamelCase
   readability-identifier-naming.VariableCase: camelBack
   readability-identifier-naming.ParameterCase: camelBack
+  readability-identifier-naming.ClassPrefix: 'C'
   readability-identifier-naming.ClassCase: CamelCase
+  readability-identifier-naming.AbstractClassCase: CamelCase
   readability-identifier-naming.StructCase: CamelCase
   readability-identifier-naming.EnumCase: CamelCase
   readability-identifier-naming.TypeAliasCase: CamelCase
@@ -31,6 +33,8 @@ CheckOptions:
   readability-identifier-naming.TemplateParameterCase: CamelCase
   readability-identifier-naming.ConstexprVariableCase: UPPER_CASE
   readability-identifier-naming.GlobalConstantCase: UPPER_CASE
+  readability-identifier-naming.GlobalVariablePrefix: 'g_'
+  readability-identifier-naming.GlobalVariableCase: camelBack
   readability-identifier-naming.MacroDefinitionCase: UPPER_CASE
   readability-identifier-naming.PrivateMemberPrefix: 'm_'
   readability-identifier-naming.PrivateMemberCase: camelBack

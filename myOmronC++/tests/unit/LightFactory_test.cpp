@@ -10,23 +10,23 @@
 /**
  * @brief Light controller that touches no serial port, for exercising the factory.
  */
-class FakeLightController final : public ILightController
+class CFakeLightController final : public ILightController
 {
 public:
     bool open(const std::string& /*port*/, unsigned long /*baud*/) override
     {
-        m_isOpen = true;
+        m_bOpen = true;
         return true;
     }
 
     void close() override
     {
-        m_isOpen = false;
+        m_bOpen = false;
     }
 
     bool isOpen() const override
     {
-        return m_isOpen;
+        return m_bOpen;
     }
 
     bool setBrightness(char /*channel*/, int /*value*/) override
@@ -40,12 +40,12 @@ public:
     }
 
 private:
-    bool m_isOpen{false};
+    bool m_bOpen{false};
 };
 
 static std::shared_ptr<ILightController> CreateFakeController(bool /*lowercaseOption*/)
 {
-    return std::make_shared<FakeLightController>();
+    return std::make_shared<CFakeLightController>();
 }
 
 /**
@@ -54,7 +54,7 @@ static std::shared_ptr<ILightController> CreateFakeController(bool /*lowercaseOp
  * LightFactory is a process-wide singleton, so a model left registered would
  * leak into the next test.
  */
-class LightFactoryTest : public testing::Test
+class CLightFactoryTest : public testing::Test
 {
 protected:
     void SetUp() override
@@ -70,23 +70,23 @@ protected:
     static constexpr const char* MODEL_NAME = "FakeModel";
 };
 
-TEST_F(LightFactoryTest, shouldCreateControllerForRegisteredModel)
+TEST_F(CLightFactoryTest, shouldCreateControllerForRegisteredModel)
 {
     const std::shared_ptr<ILightController> pController = LightFactory::instance().create(MODEL_NAME);
 
     EXPECT_NE(pController, nullptr);
 }
 
-TEST_F(LightFactoryTest, shouldReturnNullForUnknownModel)
+TEST_F(CLightFactoryTest, shouldReturnNullForUnknownModel)
 {
     const std::shared_ptr<ILightController> pController = LightFactory::instance().create("NoSuchModel");
 
     EXPECT_EQ(pController, nullptr);
 }
 
-TEST_F(LightFactoryTest, shouldRejectDuplicateModelName)
+TEST_F(CLightFactoryTest, shouldRejectDuplicateModelName)
 {
-    const bool isRegistered = LightFactory::instance().registerModel(MODEL_NAME, CreateFakeController);
+    const bool bRegistered = LightFactory::instance().registerModel(MODEL_NAME, CreateFakeController);
 
-    EXPECT_FALSE(isRegistered);
+    EXPECT_FALSE(bRegistered);
 }
