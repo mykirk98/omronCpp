@@ -19,8 +19,8 @@ HeaderFilterRegex: '.*'
 CheckOptions:
   readability-function-size.LineThreshold: '40'
   readability-function-size.ParameterThreshold: '5'
-  readability-identifier-naming.FunctionCase: camelBack
-  readability-identifier-naming.MethodCase: camelBack
+  readability-identifier-naming.FunctionCase: CamelCase
+  readability-identifier-naming.MethodCase: CamelCase
   readability-identifier-naming.VariableCase: camelBack
   readability-identifier-naming.ParameterCase: camelBack
   readability-identifier-naming.ClassCase: CamelCase

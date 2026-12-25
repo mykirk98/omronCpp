@@ -43,7 +43,7 @@ private:
     bool m_isOpen{false};
 };
 
-static std::shared_ptr<ILightController> createFakeController(bool /*lowercaseOption*/)
+static std::shared_ptr<ILightController> CreateFakeController(bool /*lowercaseOption*/)
 {
     return std::make_shared<FakeLightController>();
 }
@@ -59,7 +59,7 @@ class LightFactoryTest : public testing::Test
 protected:
     void SetUp() override
     {
-        LightFactory::instance().registerModel(MODEL_NAME, createFakeController);
+        LightFactory::instance().registerModel(MODEL_NAME, CreateFakeController);
     }
 
     void TearDown() override
@@ -86,7 +86,7 @@ TEST_F(LightFactoryTest, shouldReturnNullForUnknownModel)
 
 TEST_F(LightFactoryTest, shouldRejectDuplicateModelName)
 {
-    const bool isRegistered = LightFactory::instance().registerModel(MODEL_NAME, createFakeController);
+    const bool isRegistered = LightFactory::instance().registerModel(MODEL_NAME, CreateFakeController);
 
     EXPECT_FALSE(isRegistered);
 }
