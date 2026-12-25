@@ -6,7 +6,7 @@
 #   - enum class over plain enum
 Checks: >
   -*,
-  cppcoreguidelines-pro-type-cstyle-cast,
+  google-readability-casting,
   cppcoreguidelines-no-malloc,
   cppcoreguidelines-owning-memory,
   cppcoreguidelines-special-member-functions,
