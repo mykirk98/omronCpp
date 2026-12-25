@@ -1,73 +1,66 @@
 ﻿#include "GigEUtil.h"
 
+static void LogAddress(CLogger& logger, GenApi::INodeMap* pNodeMap, const std::string& sOwner, const char* pszAddressNode, const char* pszMaskNode)
+{
+    const GenApi::CIntegerPtr pAddress(pNodeMap->GetNode(pszAddressNode));
+    logger.Log(sOwner + " IP Address : " + std::string(pAddress->ToString()));
+    const GenApi::CIntegerPtr pMask(pNodeMap->GetNode(pszMaskNode));
+    logger.Log(sOwner + " Subnet Mask : " + std::string(pMask->ToString()) + "\n");
+}
+
+static uint32_t ReadAddress(GenApi::INodeMap* pNodeMap, const char* pszNode)
+{
+    const GenApi::CIntegerPtr pAddress(pNodeMap->GetNode(pszNode));
+    return static_cast<uint32_t>(pAddress->GetValue());
+}
+
+static void WriteAddress(GenApi::INodeMap* pNodeMap, const char* pszNode, uint32_t address)
+{
+    const GenApi::CIntegerPtr pAddress(pNodeMap->GetNode(pszNode));
+    pAddress->SetValue(address);
+}
+
+static bool IsReachable(uint32_t deviceAddress, uint32_t hostAddress, uint32_t subnetMask)
+{
+    return (deviceAddress & subnetMask) == (hostAddress & subnetMask) && deviceAddress != hostAddress;
+}
+
 void CGigEUtil::UpdateDeviceIPAddress(IStInterface* pInterface, uint32_t deviceIndex, std::string& sUserDefinedName, std::shared_ptr<CLogger> pLogger)
 {
-    GenApi::CNodeMapPtr pINodeMap(pInterface->GetIStPort()->GetINodeMap());
-    std::string sSerialNumber = pInterface->GetIStDeviceInfo(deviceIndex)->GetSerialNumber().c_str();
+    const GenApi::CNodeMapPtr pINodeMap(pInterface->GetIStPort()->GetINodeMap());
+    const std::string sSerialNumber = pInterface->GetIStDeviceInfo(deviceIndex)->GetSerialNumber().c_str();
+    LogAddress(*pLogger, pINodeMap, "Interface", GEV_INTERFACE_SUBNET_IP_ADDRESS, GEV_INTERFACE_SUBNET_MASK);
 
-    // Display the IP address of the host side.
-    GenApi::CIntegerPtr pGevInterfaceSubnetIPAddress(pINodeMap->GetNode(GEV_INTERFACE_SUBNET_IP_ADDRESS));
-    pLogger->Log("Interface IP Address : " + std::string(pGevInterfaceSubnetIPAddress->ToString()));
-
-    // Display the subnet mask of the host side.
-    GenApi::CIntegerPtr pGevInterfaceSubnetMask(pINodeMap->GetNode(GEV_INTERFACE_SUBNET_MASK));
-    pLogger->Log("Interface Subnet Mask : " + std::string(pGevInterfaceSubnetMask->ToString()) + "\n");
-
-    // Select the first camera.
-    GenApi::CIntegerPtr pDeviceSelector(pINodeMap->GetNode(DEVICE_SELECTOR));
+    // The device nodes show the camera that is selected here.
+    const GenApi::CIntegerPtr pDeviceSelector(pINodeMap->GetNode(DEVICE_SELECTOR));
     pDeviceSelector->SetValue(deviceIndex);
+    LogAddress(*pLogger, pINodeMap, "Old Device", GEV_DEVICE_IP_ADDRESS, GEV_DEVICE_SUBNET_MASK);
 
-    // Display the current IP address of the camera.
-    GenApi::CIntegerPtr pGevDeviceIPAddress(pINodeMap->GetNode(GEV_DEVICE_IP_ADDRESS));
-    pLogger->Log("Old Device IP Address : " + std::string(pGevDeviceIPAddress->ToString()));
-
-    // Display the current subnet mask of the camera.
-    GenApi::CIntegerPtr pGevDeviceSubnetMask(pINodeMap->GetNode(GEV_DEVICE_SUBNET_MASK));
-    pLogger->Log("Old Device Subnet Mask : " + std::string(pGevDeviceSubnetMask->ToString()) + "\n");
-
-    std::string sInput;
-
-    std::unordered_map<std::string, std::pair<std::string, std::string>>::const_iterator it = CAMERA_MAP.find(sSerialNumber.c_str());
-    if (it != CAMERA_MAP.end())
+    std::string sAssignedAddress;
+    if (const auto it = CAMERA_MAP.find(sSerialNumber); it != CAMERA_MAP.end())
     {
-        sInput = it->second.first;
+        sAssignedAddress = it->second.first;
         sUserDefinedName = it->second.second;
     }
     else
     {
-        pLogger->Log("Unknown serial number : " + std::string(sSerialNumber));
+        pLogger->Log("Unknown serial number : " + sSerialNumber);
     }
 
-    // Convert the new IP address string to a 32-bit number.
-    uint32_t newDeviceIPAddress = ntohl(inet_addr(sInput.c_str()));
-
-    // Get the subnet mask of the host side.
-    const uint32_t subnetMask = static_cast<uint32_t>(pGevInterfaceSubnetMask->GetValue());
-
-    // Get the IP address of the host side.
-    const uint32_t interfaceIPAddress = static_cast<uint32_t>(pGevInterfaceSubnetIPAddress->GetValue());
-
-    // The camera must be on the host's subnet and must not share the host's IP address.
-    if (((interfaceIPAddress & subnetMask) == (newDeviceIPAddress & subnetMask)) && (interfaceIPAddress != newDeviceIPAddress))
-    {
-        // Set the camera's new IP address; the camera is not updated yet.
-        GenApi::CIntegerPtr pGevDeviceForceIPAddress(pINodeMap->GetNode(GEV_DEVICE_FORCE_IP_ADDRESS));
-        pGevDeviceForceIPAddress->SetValue(newDeviceIPAddress);
-        pLogger->Log("New Device IP Address : " + std::string(pGevDeviceForceIPAddress->ToString()));
-
-        // Set the camera's new subnet mask; the camera is not updated yet.
-        GenApi::CIntegerPtr pGevDeviceForceSubnetMask(pINodeMap->GetNode(GEV_DEVICE_FORCE_SUBNET_MASK));
-        pGevDeviceForceSubnetMask->SetValue(subnetMask);
-        pLogger->Log("New Device Subnet Mask : " + std::string(pGevDeviceForceSubnetMask->ToString()) + "\n");
-
-        // Update the camera settings.
-        GenApi::CCommandPtr pGevDeviceForceIP(pINodeMap->GetNode(GEV_DEVICE_FORCE_IP));
-        pGevDeviceForceIP->Execute();
-    }
-    else
+    const uint32_t newAddress = ntohl(inet_addr(sAssignedAddress.c_str()));
+    const uint32_t subnetMask = ReadAddress(pINodeMap, GEV_INTERFACE_SUBNET_MASK);
+    if (!IsReachable(newAddress, ReadAddress(pINodeMap, GEV_INTERFACE_SUBNET_IP_ADDRESS), subnetMask))
     {
         pLogger->Log("New IP address is not valid for camera : " + sUserDefinedName);
+        return;
     }
+
+    WriteAddress(pINodeMap, GEV_DEVICE_FORCE_IP_ADDRESS, newAddress);
+    WriteAddress(pINodeMap, GEV_DEVICE_FORCE_SUBNET_MASK, subnetMask);
+    LogAddress(*pLogger, pINodeMap, "New Device", GEV_DEVICE_FORCE_IP_ADDRESS, GEV_DEVICE_FORCE_SUBNET_MASK);
+    // The camera takes the new address over only when this command runs.
+    const GenApi::CCommandPtr pForceIP(pINodeMap->GetNode(GEV_DEVICE_FORCE_IP));
+    pForceIP->Execute();
 }
 
 void CGigEUtil::UpdateHeartbeatTimeout(GenApi::INodeMap* pINodeMap, GenICam::gcstring heartBeatTimeOut)

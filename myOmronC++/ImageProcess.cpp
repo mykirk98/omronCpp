@@ -1,6 +1,7 @@
 #include "ImageProcess.h"
 
 #include <filesystem>
+#include <optional>
 #include <string>
 
 std::string CImageProcess::PrintFrameInfo(const CIStStreamBufferPtr& pStreamBuffer, std::string sUserDefinedName)
@@ -60,53 +61,41 @@ void CImageProcess::ConvertPixelFormat(IStImage* pSrcImage, bool bMono, CIStImag
     }
 }
 
+static std::optional<int> GetBayerConversionCode(EStPixelColorFilter_t filter)
+{
+    switch (filter)
+    {
+    case StPixelColorFilter_BayerRG:
+        return COLOR_BayerRG2RGB;
+    case StPixelColorFilter_BayerGR:
+        return COLOR_BayerGR2RGB;
+    case StPixelColorFilter_BayerGB:
+        return COLOR_BayerGB2RGB;
+    case StPixelColorFilter_BayerBG:
+        return COLOR_BayerBG2RGB;
+    default:
+        return std::nullopt;
+    }
+}
+
 Mat CImageProcess::ConvertToMat(IStImage* pImage)
 {
+    const IStPixelFormatInfo* const pPixelFormatInfo = GetIStPixelFormatInfo(pImage->GetImagePixelFormat());
+    if (!pPixelFormatInfo->IsMono() && !pPixelFormatInfo->IsBayer())
     {
-        // Check the pixelformat of the input image
-        const EStPixelFormatNamingConvention_t pixelFormat = pImage->GetImagePixelFormat();
-        const IStPixelFormatInfo* const pPixelFormatInfo = GetIStPixelFormatInfo(pixelFormat);
-        if (pPixelFormatInfo->IsMono() || pPixelFormatInfo->IsBayer())
-        {
-            // Check the size of the image
-            const int iWidth = static_cast<int>(pImage->GetImageWidth());
-            const int iHeight = static_cast<int>(pImage->GetImageHeight());
-            int iType = CV_8UC1;
-            if (pPixelFormatInfo->GetEachComponentTotalBitCount() > 8)
-            {
-                iType = CV_16UC1;
-            }
-
-            Mat mat(iHeight, iWidth, iType);
-            const size_t bufferSize = mat.rows * mat.cols * mat.elemSize() * mat.channels();
-            memcpy(mat.ptr(), pImage->GetImageBuffer(), bufferSize);
-
-            // Convert the pixelformat if needed
-            if (pPixelFormatInfo->IsBayer())
-            {
-                int iCode = 0;
-                switch (pPixelFormatInfo->GetPixelColorFilter())
-                {
-                case (StPixelColorFilter_BayerRG):
-                    iCode = COLOR_BayerRG2RGB;
-                    break;
-                case (StPixelColorFilter_BayerGR):
-                    iCode = COLOR_BayerGR2RGB;
-                    break;
-                case (StPixelColorFilter_BayerGB):
-                    iCode = COLOR_BayerGB2RGB;
-                    break;
-                case (StPixelColorFilter_BayerBG):
-                    iCode = COLOR_BayerBG2RGB;
-                    break;
-                }
-                if (iCode != 0)
-                {
-                    cvtColor(mat, mat, iCode);
-                }
-            }
-            return mat;
-        }
         return Mat();
     }
+
+    const int iType = pPixelFormatInfo->GetEachComponentTotalBitCount() > 8 ? CV_16UC1 : CV_8UC1;
+    Mat mat(static_cast<int>(pImage->GetImageHeight()), static_cast<int>(pImage->GetImageWidth()), iType);
+    memcpy(mat.ptr(), pImage->GetImageBuffer(), mat.total() * mat.elemSize());
+
+    if (pPixelFormatInfo->IsBayer())
+    {
+        if (const std::optional<int> conversionCode = GetBayerConversionCode(pPixelFormatInfo->GetPixelColorFilter()))
+        {
+            cvtColor(mat, mat, *conversionCode);
+        }
+    }
+    return mat;
 }

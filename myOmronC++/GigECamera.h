@@ -41,6 +41,9 @@ protected:
 private:
     static void OnStCallbackMethod(IStCallbackParamBase* pIStCallbackParamBase, void* pContext);
     void OnCallback(IStCallbackParamBase* pCallbackParam);
+    void ConnectToDevice();
+    void SetUpSoftwareTrigger();
+    void QueueImage(const CIStStreamBufferPtr& pStreamBuffer);
 
     IStInterface* m_pInterface;      // GigE interface pointer
     CIStDevicePtr m_pDevice;         // Camera device pointer
