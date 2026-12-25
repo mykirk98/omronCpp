@@ -3,58 +3,58 @@
 #include "ILightController.h"
 #include "LCP24100SS.h"
 
-/* @brief Adapter class for LCP24100SS */
-class LCP24100SSAdapter : public ILightController
+/* @brief Adapter class for CLCP24100SS */
+class CLCP24100SSAdapter : public ILightController
 {
 public:
-    /* @brief LCP24100SSAdapter constructor */
-    explicit LCP24100SSAdapter()
-        : pImplementation(std::make_unique<LCP24100SS>())
+    /* @brief CLCP24100SSAdapter constructor */
+    explicit CLCP24100SSAdapter()
+        : m_pImplementation(std::make_unique<CLCP24100SS>())
     {
     }
-    /* @brief LCP24100SSAdapter destructor */
-    ~LCP24100SSAdapter() override
+    /* @brief CLCP24100SSAdapter destructor */
+    ~CLCP24100SSAdapter() override
     {
-        close();
+        Close();
     }
     /* @brief Open the serial port
     @param port Serial port name
     @param baud Baud rate (default: 19200) */
-    bool open(const std::string& port, unsigned long baud = 19200) override
+    bool Open(const std::string& port, unsigned long baud = 19200) override
     {
-        return pImplementation->open(port, baud);
+        return m_pImplementation->Open(port, baud);
     }
     /* @brief Close the serial port */
-    void close() override
+    void Close() override
     {
-        pImplementation->close();
+        m_pImplementation->Close();
     }
     /* @brief Whether the serial port is open */
-    bool isOpen() const override
+    bool IsOpen() const override
     {
-        return pImplementation->isOpen();
+        return m_pImplementation->IsOpen();
     }
     /* @brief Set the brightness
     @param channel Channel ('1'~'6')
     @param value Brightness value (0~240) */
-    bool setBrightness(char channel, int value) override
+    bool SetBrightness(char channel, int value) override
     {
-        return pImplementation->setBrightness(channel, value);
+        return m_pImplementation->SetBrightness(channel, value);
     }
     /* @brief Trigger the light
     @param channel Channel ('1'~'6')
     @param ms Wait time in milliseconds */
-    bool trigger_ms(char channel, double ms) override
+    bool TriggerMs(char channel, double ms) override
     {
-        if (!pImplementation->setStrobeTime_ms(channel, ms))
+        if (!m_pImplementation->SetStrobeTimeMs(channel, ms))
         {
             return false;
         }
-        return pImplementation->trigger(channel);
+        return m_pImplementation->Trigger(channel);
     }
 
 protected:
 private:
-    /* @brief The actual LCP24100SS implementation */
-    std::unique_ptr<LCP24100SS> pImplementation;
+    /* @brief The actual CLCP24100SS implementation */
+    std::unique_ptr<CLCP24100SS> m_pImplementation;
 };

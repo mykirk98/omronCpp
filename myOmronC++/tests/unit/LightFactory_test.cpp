@@ -13,28 +13,28 @@
 class CFakeLightController final : public ILightController
 {
 public:
-    bool open(const std::string& /*port*/, unsigned long /*baud*/) override
+    bool Open(const std::string& /*port*/, unsigned long /*baud*/) override
     {
         m_bOpen = true;
         return true;
     }
 
-    void close() override
+    void Close() override
     {
         m_bOpen = false;
     }
 
-    bool isOpen() const override
+    bool IsOpen() const override
     {
         return m_bOpen;
     }
 
-    bool setBrightness(char /*channel*/, int /*value*/) override
+    bool SetBrightness(char /*channel*/, int /*value*/) override
     {
         return true;
     }
 
-    bool trigger_ms(char /*channel*/, double /*ms*/) override
+    bool TriggerMs(char /*channel*/, double /*ms*/) override
     {
         return true;
     }
@@ -49,19 +49,19 @@ static std::shared_ptr<ILightController> CreateFakeController(bool /*lowercaseOp
 }
 
 /**
- * @brief Fixture that registers a fake model for each test. It unregisters the model afterwards because LightFactory is a process-wide singleton.
+ * @brief Fixture that registers a fake model for each test. It unregisters the model afterwards because CLightFactory is a process-wide singleton.
  */
 class CLightFactoryTest : public testing::Test
 {
 protected:
     void SetUp() override
     {
-        LightFactory::instance().registerModel(MODEL_NAME, CreateFakeController);
+        CLightFactory::GetInstance().RegisterModel(MODEL_NAME, CreateFakeController);
     }
 
     void TearDown() override
     {
-        LightFactory::instance().unregisterModel(MODEL_NAME);
+        CLightFactory::GetInstance().UnregisterModel(MODEL_NAME);
     }
 
     static constexpr const char* MODEL_NAME = "FakeModel";
@@ -69,21 +69,21 @@ protected:
 
 TEST_F(CLightFactoryTest, shouldCreateControllerForRegisteredModel)
 {
-    const std::shared_ptr<ILightController> pController = LightFactory::instance().create(MODEL_NAME);
+    const std::shared_ptr<ILightController> pController = CLightFactory::GetInstance().Create(MODEL_NAME);
 
     EXPECT_NE(pController, nullptr);
 }
 
 TEST_F(CLightFactoryTest, shouldReturnNullForUnknownModel)
 {
-    const std::shared_ptr<ILightController> pController = LightFactory::instance().create("NoSuchModel");
+    const std::shared_ptr<ILightController> pController = CLightFactory::GetInstance().Create("NoSuchModel");
 
     EXPECT_EQ(pController, nullptr);
 }
 
 TEST_F(CLightFactoryTest, shouldRejectDuplicateModelName)
 {
-    const bool bRegistered = LightFactory::instance().registerModel(MODEL_NAME, CreateFakeController);
+    const bool bRegistered = CLightFactory::GetInstance().RegisterModel(MODEL_NAME, CreateFakeController);
 
     EXPECT_FALSE(bRegistered);
 }

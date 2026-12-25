@@ -1,31 +1,31 @@
 ﻿#include "LCP100DC.h"
 
-LCP100DC::LCP100DC(bool useLowercase)
+CLCP100DC::CLCP100DC(bool useLowercase)
 #ifdef _WIN32
-    : hSerial_(INVALID_HANDLE_VALUE),
-      open_(false),
-      lowercase_(useLowercase)
+    : m_hSerial(INVALID_HANDLE_VALUE),
+      m_bOpen(false),
+      m_bLowercase(useLowercase)
 #else
-    : fd_(-1),
-      open_(false),
-      lowercase_(useLowercase)
+    : m_iFd(-1),
+      m_bOpen(false),
+      m_bLowercase(useLowercase)
 #endif
 {
 }
 
-LCP100DC::~LCP100DC()
+CLCP100DC::~CLCP100DC()
 {
-    close();
+    Close();
 }
 
-bool LCP100DC::isOpen() const
+bool CLCP100DC::IsOpen() const
 {
-    return open_;
+    return m_bOpen;
 }
 
-bool LCP100DC::open(const std::string& port, unsigned long baud)
+bool CLCP100DC::Open(const std::string& port, unsigned long baud)
 {
-    close();
+    Close();
 #ifdef _WIN32
     std::wstring wport(port.begin(), port.end());
     if (wport.rfind(L"\\\\.\\", 0) != 0)
@@ -33,15 +33,15 @@ bool LCP100DC::open(const std::string& port, unsigned long baud)
         if (wport.rfind(L"COM", 0) == 0)
             wport = L"\\\\.\\" + wport;
     }
-    hSerial_ = CreateFileW(wport.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (hSerial_ == INVALID_HANDLE_VALUE)
+    m_hSerial = CreateFileW(wport.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (m_hSerial == INVALID_HANDLE_VALUE)
     {
         return false;
     }
 
     DCB dcb = {0}; // Device Control Block
     dcb.DCBlength = sizeof(DCB);
-    if (!GetCommState(hSerial_, &dcb))
+    if (!GetCommState(m_hSerial, &dcb))
     {
         return false;
     }
@@ -56,7 +56,7 @@ bool LCP100DC::open(const std::string& port, unsigned long baud)
     dcb.fDtrControl = DTR_CONTROL_DISABLE;
     dcb.fRtsControl = RTS_CONTROL_DISABLE;
 
-    if (!SetCommState(hSerial_, &dcb))
+    if (!SetCommState(m_hSerial, &dcb))
     {
         return false;
     }
@@ -67,68 +67,68 @@ bool LCP100DC::open(const std::string& port, unsigned long baud)
     timeouts.ReadTotalTimeoutMultiplier = 10;
     timeouts.WriteTotalTimeoutConstant = 50;
     timeouts.WriteTotalTimeoutMultiplier = 10;
-    SetCommTimeouts(hSerial_, &timeouts);
+    SetCommTimeouts(m_hSerial, &timeouts);
 #else
-    fd_ = ::open(port.c_str(), O_RDWR | O_NOCTTY);
-    if (fd_ < 0)
+    m_iFd = ::open(port.c_str(), O_RDWR | O_NOCTTY);
+    if (m_iFd < 0)
     {
         return false;
     }
-    if (!setupTermios(baud))
+    if (!SetupTermios(baud))
     {
-        ::close(fd_);
-        fd_ = -1;
+        ::close(m_iFd);
+        m_iFd = -1;
 
         return false;
     }
 #endif
-    open_ = true;
+    m_bOpen = true;
 
     return true;
 }
 
-void LCP100DC::close()
+void CLCP100DC::Close()
 {
-    if (!open_)
+    if (!m_bOpen)
     {
         return;
     }
 
 #ifdef _WIN32
-    CloseHandle(hSerial_);
-    hSerial_ = INVALID_HANDLE_VALUE;
+    CloseHandle(m_hSerial);
+    m_hSerial = INVALID_HANDLE_VALUE;
 #else
-    ::close(fd_);
-    fd_ = -1;
+    ::close(m_iFd);
+    m_iFd = -1;
 #endif
-    open_ = false;
+    m_bOpen = false;
 }
 
-bool LCP100DC::writeAll(const void* buffer, unsigned long len)
+bool CLCP100DC::WriteAll(const void* buffer, unsigned long len)
 {
-    if (!open_)
+    if (!m_bOpen)
     {
         return false;
     }
 
 #ifdef _WIN32
-    DWORD bytes_written = 0;
-    if (!WriteFile(hSerial_, buffer, len, &bytes_written, nullptr))
+    DWORD bytesWritten = 0;
+    if (!WriteFile(m_hSerial, buffer, len, &bytesWritten, nullptr))
     {
         return false;
     }
-    return bytes_written == len;
+    return bytesWritten == len;
 #else
-    ssize_t bytes_written = ::write(fd_, buffer, len);
-    return (bytes_written == (ssize_t)len);
+    ssize_t bytesWritten = ::write(m_iFd, buffer, len);
+    return (bytesWritten == (ssize_t)len);
 #endif
 }
-bool LCP100DC::writeAll(const std::string& bytes)
+bool CLCP100DC::WriteAll(const std::string& bytes)
 {
-    return writeAll(bytes.data(), (unsigned long)bytes.size());
+    return WriteAll(bytes.data(), (unsigned long)bytes.size());
 }
 
-std::string LCP100DC::makeFrame8(char ch, char cmd, int data) const
+std::string CLCP100DC::MakeFrame8(char ch, char cmd, int data) const
 {
     // CH : '1'~'2', 'Z'/'z': all
     if (!((ch >= '1' && ch <= '2') || ch == 'Z' || ch == 'z'))
@@ -157,7 +157,7 @@ std::string LCP100DC::makeFrame8(char ch, char cmd, int data) const
     return s;
 }
 
-std::string LCP100DC::makeFrame4(char ch, char cmd) const
+std::string CLCP100DC::MakeFrame4(char ch, char cmd) const
 {
     if (!((ch >= '1' && ch <= '2') || ch == 'Z' || ch == 'z'))
     {
@@ -173,30 +173,30 @@ std::string LCP100DC::makeFrame4(char ch, char cmd) const
     return s;
 }
 
-bool LCP100DC::setBrightness(char channel, int data)
+bool CLCP100DC::SetBrightness(char channel, int data)
 {
-    const char cmd = pickCase('D', 'd', lowercase_);
+    const char cmd = PickCase('D', 'd', m_bLowercase);
 
-    return writeAll(makeFrame8(channel, cmd, data));
+    return WriteAll(MakeFrame8(channel, cmd, data));
 }
 
-bool LCP100DC::turnOn(char channel)
+bool CLCP100DC::TurnOn(char channel)
 {
-    const char cmd = pickCase('O', 'o', lowercase_);
+    const char cmd = PickCase('O', 'o', m_bLowercase);
 
-    return writeAll(makeFrame4(channel, cmd));
+    return WriteAll(MakeFrame4(channel, cmd));
 }
 
-bool LCP100DC::turnOff(char channel)
+bool CLCP100DC::TurnOff(char channel)
 {
-    const char cmd = pickCase('F', 'f', lowercase_);
+    const char cmd = PickCase('F', 'f', m_bLowercase);
 
-    return writeAll(makeFrame4(channel, cmd));
+    return WriteAll(MakeFrame4(channel, cmd));
 }
 
-bool LCP100DC::trigger_ms(char channel, double ms)
+bool CLCP100DC::TriggerMs(char channel, double ms)
 {
-    if (!turnOn(channel))
+    if (!TurnOn(channel))
     {
         return false;
     }
@@ -207,16 +207,16 @@ bool LCP100DC::trigger_ms(char channel, double ms)
         std::this_thread::sleep_for(dur);
     }
 
-    return turnOff(channel);
+    return TurnOff(channel);
 }
 
 #ifndef _WIN32
-bool LCP100DC::setupTermios(unsigned long baud)
+bool CLCP100DC::SetupTermios(unsigned long baud)
 {
     struct termios tty;
     memset(&tty, 0, sizeof tty);
 
-    if (tcgetattr(fd_, &tty) != 0)
+    if (tcgetattr(m_iFd, &tty) != 0)
     {
         return false;
     }
@@ -258,27 +258,27 @@ bool LCP100DC::setupTermios(unsigned long baud)
     tty.c_cc[VTIME] = 5;
 
     // 6) Apply immediately
-    if (tcsetattr(fd_, TCSANOW, &tty) != 0)
+    if (tcsetattr(m_iFd, TCSANOW, &tty) != 0)
     {
         return false;
     }
 
     // 7) Flush the buffers (drop leftover data right after opening)
-    tcflush(fd_, TCIOFLUSH);
+    tcflush(m_iFd, TCIOFLUSH);
 
     return true;
 }
 #endif
 
-// Example usage of LCP100DC class
+// Example usage of CLCP100DC class
 /*
-    LCP100DC ctrl;
-    if (!ctrl.open("/dev/ttyUSB0", 19200)) // "COM5" on Windows
+    CLCP100DC ctrl;
+    if (!ctrl.Open("/dev/ttyUSB0", 19200)) // "COM5" on Windows
     {
         return 1;
     }
-    ctrl.setBrightness('1', 60); // 60% brightness
-    ctrl.trigger_ms('1', 30.0);  // on for 30 ms
-    ctrl.turnOff('Z');           // all channels off
-    ctrl.close();
+    ctrl.SetBrightness('1', 60); // 60% brightness
+    ctrl.TriggerMs('1', 30.0);  // on for 30 ms
+    ctrl.TurnOff('Z');           // all channels off
+    ctrl.Close();
 */

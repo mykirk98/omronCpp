@@ -16,57 +16,57 @@
 #endif
 
 /* @brief RS-232 control class for the LCP24100SS light controller */
-class LCP24100SS
+class CLCP24100SS
 {
 public:
-    /* @brief LCP24100SS constructor */
-    LCP24100SS();
-    /* @brief LCP24100SS destructor */
-    ~LCP24100SS();
+    /* @brief CLCP24100SS constructor */
+    CLCP24100SS();
+    /* @brief CLCP24100SS destructor */
+    ~CLCP24100SS();
 
     /* @brief Open the port
     @param port Serial port name
     @param baud Baud rate (default: 19200) */
-    bool open(const std::string& port, unsigned long baud = 19200);
+    bool Open(const std::string& port, unsigned long baud = 19200);
     /* @brief Close the serial port */
-    void close();
+    void Close();
     /* @brief Whether the serial port is open */
-    bool isOpen() const;
+    bool IsOpen() const;
     /* @brief Set the brightness
     @param channel Channel ('1'~'6')
     @param data Brightness value (0~240) */
-    bool setBrightness(char channel, int data);
+    bool SetBrightness(char channel, int data);
     /* @brief Set the strobe time
     @param channel Channel ('1'~'6')
     @param data Strobe time (0.00~9.99ms) */
-    bool setStrobeTime_ms(char channel, double data);
+    bool SetStrobeTimeMs(char channel, double data);
     /* @brief Trigger the light
     @param channel Channel ('1'~'6') */
-    bool trigger(char channel);
+    bool Trigger(char channel);
 
 private:
 #ifdef _WIN32
-    void* hSerial_; // HANDLE
+    void* m_hSerial; // HANDLE
 #else
-    int fd_; // file descriptor
+    int m_iFd; // file descriptor
 #endif // _WIN32
-    bool open_;
+    bool m_bOpen;
     /* @brief Write to the serial port repeatedly until all the data is written
     @param buffer Data buffer to write
     @param len Buffer length in bytes */
-    bool writeAll(const void* buffer, unsigned long len);
+    bool WriteAll(const void* buffer, unsigned long len);
     /* @brief Write to the serial port repeatedly until the string data is written
     @param bytes String data to write */
-    bool writeAll(const std::string& bytes);
+    bool WriteAll(const std::string& bytes);
     /* @brief Build an 8-byte frame
     @param ch Channel ('1'~'6')
     @param mode1 Command mode 1 ('P': brightness, 'T': strobe time, 'F': trigger)
     @param data3 Data (0~999)	*/
-    std::string makeFrame(char ch, char mode1, int data3) const;
+    std::string MakeFrame(char ch, char mode1, int data3) const;
 
 #ifndef _WIN32
     /* @brief Configure POSIX termios
     @param baud Baud rate */
-    bool setupTermios(unsigned long baud);
+    bool SetupTermios(unsigned long baud);
 #endif
 };

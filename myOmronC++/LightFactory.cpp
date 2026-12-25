@@ -1,52 +1,52 @@
 ﻿#include "LightFactory.h"
 
-LightFactory& LightFactory::instance()
+CLightFactory& CLightFactory::GetInstance()
 {
-    static LightFactory singleton_instance; // Meyers Singleton, thread-safe in C++11+
-    return singleton_instance;
+    static CLightFactory singletonInstance; // Meyers Singleton, thread-safe in C++11+
+    return singletonInstance;
 }
 
-bool LightFactory::registerModel(const std::string& name, Creator creator)
+bool CLightFactory::RegisterModel(const std::string& name, Creator creator)
 {
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::lock_guard<std::mutex> lock(m_mutex);
     // Look for a model that is already registered
-    std::unordered_map<std::string, Creator>::iterator it = creators_map_.find(name);
+    std::unordered_map<std::string, Creator>::iterator it = m_creatorsMap.find(name);
 
     // Return false if the model is already registered
-    if (it != creators_map_.end())
+    if (it != m_creatorsMap.end())
     {
         return false;
     }
 
     // Register the model, transferring its ownership
-    creators_map_[name] = std::move(creator);
+    m_creatorsMap[name] = std::move(creator);
     return true;
 }
 
-bool LightFactory::unregisterModel(const std::string& name)
+bool CLightFactory::UnregisterModel(const std::string& name)
 {
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::lock_guard<std::mutex> lock(m_mutex);
     // Find the registered model
-    std::unordered_map<std::string, Creator>::iterator it = creators_map_.find(name);
+    std::unordered_map<std::string, Creator>::iterator it = m_creatorsMap.find(name);
 
     // Return false if the model is not registered
-    if (it == creators_map_.end())
+    if (it == m_creatorsMap.end())
     {
         return false;
     }
     // Remove the model
-    creators_map_.erase(it);
+    m_creatorsMap.erase(it);
     return true;
 }
 
-std::shared_ptr<ILightController> LightFactory::create(const std::string& name, bool lowercaseOption) const
+std::shared_ptr<ILightController> CLightFactory::Create(const std::string& name, bool lowercaseOption) const
 {
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::lock_guard<std::mutex> lock(m_mutex);
     // Find the registered model
-    std::unordered_map<std::string, Creator>::const_iterator it = creators_map_.find(name);
+    std::unordered_map<std::string, Creator>::const_iterator it = m_creatorsMap.find(name);
 
     // Return nullptr if the model is not registered
-    if (it == creators_map_.end())
+    if (it == m_creatorsMap.end())
     {
         return nullptr; // model is not registered
     }
@@ -54,15 +54,15 @@ std::shared_ptr<ILightController> LightFactory::create(const std::string& name, 
     return it->second(lowercaseOption);
 }
 
-std::vector<std::string> LightFactory::registeredModels() const
+std::vector<std::string> CLightFactory::GetRegisteredModels() const
 {
-    std::lock_guard<std::mutex> lock(mutex_);
+    std::lock_guard<std::mutex> lock(m_mutex);
     std::vector<std::string> models;
 
     // Reserve the size in advance
-    models.reserve(creators_map_.size());
+    models.reserve(m_creatorsMap.size());
     // Copy the list of keys
-    for (std::unordered_map<std::string, Creator>::const_iterator it = creators_map_.begin(); it != creators_map_.end(); ++it)
+    for (std::unordered_map<std::string, Creator>::const_iterator it = m_creatorsMap.begin(); it != m_creatorsMap.end(); ++it)
     {
         models.push_back(it->first);
     }

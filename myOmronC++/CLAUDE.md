@@ -14,6 +14,8 @@ Versions and install locations are listed in the root `CLAUDE.md`.
 
 ## Key Classes
 
+A file is named after its class without the `C` prefix: `CLightManager` is in `LightManager.h`.
+
 | Class | Responsibility |
 |---|---|
 | `GigEManager` | Top-level coordinator: initializes StApi, discovers cameras, manages `GigECamera` instances and their threads |
@@ -24,10 +26,10 @@ Versions and install locations are listed in the root `CLAUDE.md`.
 | `ImageProcess` | 프레임 정보 출력, 포맷 변환, 다중 포맷 저장 등 이미지 처리 유틸리티 |
 | `NodeMapUtil` | 카메라 노드맵 조회·저장·로드 및 트리거 모드 설정 유틸리티 |
 | `GigEUtil` | GigE Vision IP 주소 업데이트, 하트비트 타임아웃, 디바이스 생성 유틸리티 |
-| `LightManager` + `ILightController` | Factory-pattern light controller abstraction (built, but not used by the camera code yet) |
-| `LightFactory` | 런타임 등록 기반 조명 컨트롤러 싱글톤 팩토리 |
-| `LCP24100SS` / `LCP100DC` | Concrete light controller implementations |
-| `LCP24100SSAdapter` / `LCP100DCAdapter` | `ILightController` 인터페이스로 감싸는 어댑터 |
+| `CLightManager` + `ILightController` | Factory-pattern light controller abstraction (built, but not used by the camera code yet) |
+| `CLightFactory` | 런타임 등록 기반 조명 컨트롤러 싱글톤 팩토리 |
+| `CLCP24100SS` / `CLCP100DC` | Concrete light controller implementations |
+| `CLCP24100SSAdapter` / `CLCP100DCAdapter` | `ILightController` 인터페이스로 감싸는 어댑터 |
 | `config.h` | Camera serial→IP/name mapping and GigE Vision protocol constants |
 | `path::ExpandHome` (`HomePath.h`) | Replaces a leading `~` in a configured path with the home directory |
 

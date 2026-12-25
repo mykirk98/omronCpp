@@ -9,7 +9,7 @@
 #include <vector>
 
 /* @brief Factory class for light controllers */
-class LightFactory
+class CLightFactory
 {
 public:
     /* @brief Function object that remembers how to create a given model
@@ -17,38 +17,38 @@ public:
     using Creator = std::function<std::shared_ptr<ILightController>(bool /*lowercaseOption*/)>;
 
     /* @brief Return the singleton instance */
-    static LightFactory& instance();
+    static CLightFactory& GetInstance();
 
     /* @brief Register a model
     @param name Model key to register (e.g. "LCP100DC", "LCP24100SS", ...)
     @param creator Adapter creator */
-    bool registerModel(const std::string& name, Creator creator);
+    bool RegisterModel(const std::string& name, Creator creator);
     /* @brief Unregister a model
     @param name Registered model key */
-    bool unregisterModel(const std::string& name);
+    bool UnregisterModel(const std::string& name);
 
     /* @brief Create an adapter
     @param name Registered model key
     @param lowercaseOption Option for models such as LCP100DC (most models can ignore it) */
-    std::shared_ptr<ILightController> create(const std::string& name, bool lowercaseOption = false) const;
+    std::shared_ptr<ILightController> Create(const std::string& name, bool lowercaseOption = false) const;
 
     /* @brief Return the list of registered model keys */
-    std::vector<std::string> registeredModels() const;
+    std::vector<std::string> GetRegisteredModels() const;
 
 private:
     /* @brief Singleton constructor */
-    LightFactory() = default;
+    CLightFactory() = default;
     /* @brief Singleton destructor */
-    ~LightFactory() = default;
+    ~CLightFactory() = default;
 
     /* @brief Deleted copy constructor */
-    LightFactory(const LightFactory&) = delete;
+    CLightFactory(const CLightFactory&) = delete;
     /* @brief Deleted copy assignment operator */
-    LightFactory& operator=(const LightFactory&) = delete;
+    CLightFactory& operator=(const CLightFactory&) = delete;
 
 private:
     /* @brief Mutex that guards concurrent access */
-    mutable std::mutex mutex_;
+    mutable std::mutex m_mutex;
     /* @brief Map of model creators */
-    std::unordered_map<std::string, Creator> creators_map_;
+    std::unordered_map<std::string, Creator> m_creatorsMap;
 };
