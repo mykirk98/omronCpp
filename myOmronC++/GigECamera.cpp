@@ -198,12 +198,11 @@ void CGigECamera::QueueImage(const CIStStreamBufferPtr& pStreamBuffer)
         m_pFrameQueue->Push(frame);
     }
 
-    const Mat mat = CImageProcess::ConvertToMat(pImage);
     if (m_pCVMatQueue)
     {
-        m_pCVMatQueue->Push(mat);
+        m_pCVMatQueue->Push(CImageProcess::ConvertToMat(pImage));
+        m_pLogger->Log("[" + m_sUDFName + "] CV::Mat Queue size: " + std::to_string(m_pCVMatQueue->Size()));
     }
-    m_pLogger->Log("[" + m_sUDFName + "] CV::Mat Queue size: " + std::to_string(m_pCVMatQueue->Size()));
 
     std::this_thread::sleep_for(std::chrono::milliseconds(75));
 }

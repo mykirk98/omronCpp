@@ -94,3 +94,15 @@ TEST_F(CGigECameraTest, shouldGiveBufferBackAfterEachEvent)
     m_device.DeliverEmptyBuffer();
     EXPECT_EQ(m_device.GetBuffersInUse(), 0);
 }
+
+TEST(GigECameraWithoutQueuesTest, shouldReceiveImage)
+{
+    const KnownCamera known = GetKnownCamera();
+    CFakeCamera device{known.sSerialNumber, known.sHostAddress};
+    CGigECamera camera{"", std::make_shared<CLogger>()};
+    ASSERT_TRUE(camera.Initialize(device.GetInterface(), 0));
+
+    device.DeliverImage(1, StApi::StPFNC_Mono8);
+
+    EXPECT_EQ(device.GetBuffersInUse(), 0);
+}
