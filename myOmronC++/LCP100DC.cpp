@@ -2,13 +2,13 @@
 
 LCP100DC::LCP100DC(bool useLowercase)
 #ifdef _WIN32
-    : hSerial_(INVALID_HANDLE_VALUE)
-    , open_(false)
-	, lowercase_(useLowercase)
+    : hSerial_(INVALID_HANDLE_VALUE),
+      open_(false),
+      lowercase_(useLowercase)
 #else
-    : fd_(-1)
-    , open_(false)
-	, lowercase_(useLowercase)
+    : fd_(-1),
+      open_(false),
+      lowercase_(useLowercase)
 #endif
 {
 }
@@ -39,7 +39,7 @@ bool LCP100DC::open(const std::string& port, unsigned long baud)
         return false;
     }
 
-	DCB dcb = { 0 };    // Device Control Block
+    DCB dcb = {0}; // Device Control Block
     dcb.DCBlength = sizeof(DCB);
     if (!GetCommState(hSerial_, &dcb))
     {
@@ -55,13 +55,13 @@ bool LCP100DC::open(const std::string& port, unsigned long baud)
     dcb.fOutX = dcb.fInX = FALSE;
     dcb.fDtrControl = DTR_CONTROL_DISABLE;
     dcb.fRtsControl = RTS_CONTROL_DISABLE;
-    
+
     if (!SetCommState(hSerial_, &dcb))
     {
         return false;
     }
 
-    COMMTIMEOUTS timeouts = { 0 };
+    COMMTIMEOUTS timeouts = {0};
     timeouts.ReadIntervalTimeout = 50;
     timeouts.ReadTotalTimeoutConstant = 50;
     timeouts.ReadTotalTimeoutMultiplier = 10;
@@ -69,7 +69,7 @@ bool LCP100DC::open(const std::string& port, unsigned long baud)
     timeouts.WriteTotalTimeoutMultiplier = 10;
     SetCommTimeouts(hSerial_, &timeouts);
 #else
-fd_ = ::open(port.c_str(), O_RDWR | O_NOCTTY /* | O_SYNC */);
+    fd_ = ::open(port.c_str(), O_RDWR | O_NOCTTY /* | O_SYNC */);
     if (fd_ < 0)
     {
         return false;
@@ -83,7 +83,7 @@ fd_ = ::open(port.c_str(), O_RDWR | O_NOCTTY /* | O_SYNC */);
     }
 #endif
     open_ = true;
-    
+
     return true;
 }
 
@@ -130,17 +130,17 @@ bool LCP100DC::writeAll(const std::string& bytes)
 
 std::string LCP100DC::makeFrame8(char ch, char cmd, int data) const
 {
-	// CH : '1'~'2', 'Z'/'z':전체
+    // CH : '1'~'2', 'Z'/'z':전체
     if (!((ch >= '1' && ch <= '2') || ch == 'Z' || ch == 'z'))
     {
         ch = '1';
     }
 
-	if (data < 0) 
+    if (data < 0)
     {
         data = 0;
     }
-	if (data > 100) 
+    if (data > 100)
     {
         data = 100;
     }
@@ -148,11 +148,11 @@ std::string LCP100DC::makeFrame8(char ch, char cmd, int data) const
     char d[5];
     std::snprintf(d, sizeof(d), "%04d", data);
     std::string s;
-    s.push_back('\x02');    // STX
-    s.push_back(ch);        // CH
-    s.push_back(cmd);       // CMD (D/d)
-    s.append(d, 4);         // DATA "0000"~"0100"
-    s.push_back('\x03');  // ETX
+    s.push_back('\x02'); // STX
+    s.push_back(ch);     // CH
+    s.push_back(cmd);    // CMD (D/d)
+    s.append(d, 4);      // DATA "0000"~"0100"
+    s.push_back('\x03'); // ETX
 
     return s;
 }
@@ -165,10 +165,10 @@ std::string LCP100DC::makeFrame4(char ch, char cmd) const
     }
 
     std::string s;
-	s.push_back('\x02');    // STX
-	s.push_back(ch);        // CH
-	s.push_back(cmd);       // CMD (O/o, F/f)
-	s.push_back('\x03');    // ETX
+    s.push_back('\x02'); // STX
+    s.push_back(ch);     // CH
+    s.push_back(cmd);    // CMD (O/o, F/f)
+    s.push_back('\x03'); // ETX
 
     return s;
 }
@@ -213,9 +213,9 @@ bool LCP100DC::trigger_ms(char channel, double ms)
 #ifndef _WIN32
 bool LCP100DC::setupTermios(unsigned long baud)
 {
-struct termios tty;
+    struct termios tty;
     memset(&tty, 0, sizeof tty);
-    
+
     if (tcgetattr(fd_, &tty) != 0)
     {
         return false;
@@ -228,16 +228,16 @@ struct termios tty;
     speed_t spd = B19200;
     switch (baud)
     {
-        case 9600:
-            spd = B9600;
-            break;
-        case 19200:
-            spd = B19200;
-            break;
-        // 필요 시 다른 속도도 추가
-        default:
-            spd = B19200;
-            break;
+    case 9600:
+        spd = B9600;
+        break;
+    case 19200:
+        spd = B19200;
+        break;
+    // 필요 시 다른 속도도 추가
+    default:
+        spd = B19200;
+        break;
     }
 
     cfsetospeed(&tty, spd);
@@ -251,10 +251,10 @@ struct termios tty;
     tty.c_cflag |= (CLOCAL | CREAD); // local & enable receiver
 
     // 4) 하드/소프트 플로우 컨트롤 모두 해제
-    tty.c_cflag &= ~CRTSCTS;                     // HW flow off
-    tty.c_iflag &= ~(IXON | IXOFF | IXANY);      // SW flow off
+    tty.c_cflag &= ~CRTSCTS;                // HW flow off
+    tty.c_iflag &= ~(IXON | IXOFF | IXANY); // SW flow off
 
-    tty.c_cc[VMIN]  = 0;
+    tty.c_cc[VMIN] = 0;
     tty.c_cc[VTIME] = 5;
 
     // 6) 즉시 적용
@@ -290,11 +290,11 @@ int main() {
         return 1;
     }
 #endif
-	// 60% 밝기 설정 후 30ms 트리거
+    // 60% 밝기 설정 후 30ms 트리거
     ctrl.setBrightness('1', 60);
     ctrl.trigger_ms('1', 30.0);
 
-	// 전체 끄기
+    // 전체 끄기
     ctrl.turnOff('Z');
 
     ctrl.close();

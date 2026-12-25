@@ -1,19 +1,19 @@
 ﻿#include "GigEManager.h"
 
 GigEManager::GigEManager(std::string rootDir)
-    : m_strRootDir(rootDir)
-    , m_running(false)
+    : m_strRootDir(rootDir),
+      m_running(false)
 {
-	m_logger = std::make_shared<Logger>();
+    m_logger = std::make_shared<Logger>();
     m_pFrameQueue = std::make_shared<ThreadSafeQueue<FrameData>>();
     m_pCVMatQueue = std::make_shared<ThreadSafeQueue<cv::Mat>>();
-	m_pImageSaverThreadPool = std::make_shared<ImageSaverThreadPool>(5, m_strRootDir, m_pFrameQueue, m_pPathQueue, m_logger);
+    m_pImageSaverThreadPool = std::make_shared<ImageSaverThreadPool>(5, m_strRootDir, m_pFrameQueue, m_pPathQueue, m_logger);
 }
 
 GigEManager::GigEManager(std::string saveRootDir, std::shared_ptr<ThreadSafeQueue<std::string>> pathQueue)
-    : m_strRootDir(saveRootDir)
-	, m_running(false)
-	, m_pPathQueue(pathQueue)
+    : m_strRootDir(saveRootDir),
+      m_running(false),
+      m_pPathQueue(pathQueue)
 {
     m_pFrameQueue = std::make_shared<ThreadSafeQueue<FrameData>>();
     m_pCVMatQueue = std::make_shared<ThreadSafeQueue<cv::Mat>>();
@@ -27,9 +27,10 @@ GigEManager::~GigEManager()
 
 bool GigEManager::Initialize()
 {
-    try {
+    try
+    {
         m_logger->Start();
-		m_pImageSaverThreadPool->Start();
+        m_pImageSaverThreadPool->Start();
 
         m_pSystem = CreateIStSystem(StSystemVendor_Default, StInterfaceType_GigEVision);
         for (uint32_t ifaceIdx = 0; ifaceIdx < m_pSystem->GetInterfaceCount(); ++ifaceIdx)
@@ -42,26 +43,26 @@ bool GigEManager::Initialize()
                 std::shared_ptr<GigECamera> camera = std::make_shared<GigECamera>(m_strRootDir, m_logger);
                 if (camera->Initialize(pInterface, deviceIdx))
                 {
-				    const std::string& cameraName = camera->GetUserDefinedName();    //TODO: 이 시점에서 cameraName이 어떻게 결정된 것인지 확인 필요
+                    const std::string& cameraName = camera->GetUserDefinedName(); // TODO: 이 시점에서 cameraName이 어떻게 결정된 것인지 확인 필요
                     camera->SetFrameQueue(m_pFrameQueue);
-                    //TODO: opencv mat 큐 설정
-					camera->SetCVMatQueue(m_pCVMatQueue);
+                    // TODO: opencv mat 큐 설정
+                    camera->SetCVMatQueue(m_pCVMatQueue);
                     m_cameras.push_back(camera);
                     m_cameraMap[cameraName] = camera;
                 }
                 else
                 {
-					m_logger->Log("[GigEManager] Failed to initialize camera " + std::to_string(deviceIdx));
+                    m_logger->Log("[GigEManager] Failed to initialize camera " + std::to_string(deviceIdx));
                 }
                 m_logger->Log("---------------------------------------------------------------------------------------");
             }
         }
-		m_logger->Log("[GigEManager] Total " + std::to_string(m_cameras.size()) + " cameras initialized.");
+        m_logger->Log("[GigEManager] Total " + std::to_string(m_cameras.size()) + " cameras initialized.");
         return !m_cameras.empty();
     }
     catch (const GenICam::GenericException& e)
     {
-		m_logger->Log("[GigEManager] Initialization error: " + std::string(e.GetDescription()));
+        m_logger->Log("[GigEManager] Initialization error: " + std::string(e.GetDescription()));
         return false;
     }
 }
@@ -74,14 +75,14 @@ void GigEManager::StartAll()
         try
         {
             camera->StartAcquisition();
-			m_threads.emplace_back(&GigEManager::CameraLoop, this, camera);
+            m_threads.emplace_back(&GigEManager::CameraLoop, this, camera);
         }
         catch (const std::exception& e)
         {
-			m_logger->Log("[GigEManager] Worker failed to start: " + std::string(e.what()));
+            m_logger->Log("[GigEManager] Worker failed to start: " + std::string(e.what()));
         }
     }
-	m_logger->Log("[GigEManager] All cameras started successfully.");
+    m_logger->Log("[GigEManager] All cameras started successfully.");
 }
 
 void GigEManager::StopAll()
@@ -98,20 +99,19 @@ void GigEManager::StopAll()
     {
         camera->StopAcquisition();
     }
-	m_pImageSaverThreadPool->Stop();
-	m_logger->Log("[GigEManager] All cameras stopped successfully.");
-	m_logger->Stop();
+    m_pImageSaverThreadPool->Stop();
+    m_logger->Log("[GigEManager] All cameras stopped successfully.");
+    m_logger->Stop();
     m_threads.clear();
-
 }
 
-//void GigEManager::TriggerAll()
+// void GigEManager::TriggerAll()
 //{
-//    for (std::shared_ptr<GigEWorker>& worker : m_workers)
-//    {
-//        worker->Trigger();
-//    }
-//}
+//     for (std::shared_ptr<GigEWorker>& worker : m_workers)
+//     {
+//         worker->Trigger();
+//     }
+// }
 
 void GigEManager::TriggerSingle(int index)
 {
@@ -121,31 +121,31 @@ void GigEManager::TriggerSingle(int index)
     }
     else
     {
-		m_logger->Log("[GigEManager] Invalid worker index: " + std::to_string(index));
+        m_logger->Log("[GigEManager] Invalid worker index: " + std::to_string(index));
     }
 }
 
 void GigEManager::TriggerSingle(const std::string& cameraName)
 {
-	std::map<std::string, std::shared_ptr<GigECamera>>::iterator it = m_cameraMap.find(cameraName);
+    std::map<std::string, std::shared_ptr<GigECamera>>::iterator it = m_cameraMap.find(cameraName);
     if (it != m_cameraMap.end())
     {
         it->second->ExecuteTrigger();
     }
     else
     {
-		m_logger->Log("[GigEManager] Camera not found: " + cameraName);
-	}
+        m_logger->Log("[GigEManager] Camera not found: " + cameraName);
+    }
 }
 
 void GigEManager::CameraLoop(std::shared_ptr<GigECamera> camera)
 {
     while (m_running)
     {
-		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
         // Here you can add any additional logic for the camera loop if needed;
-		// e.g., checking camera status, temperature, heartbeat, etc.
-	}
+        // e.g., checking camera status, temperature, heartbeat, etc.
+    }
 }
 
 // Example usage of GigEManager class

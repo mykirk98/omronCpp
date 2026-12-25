@@ -1,28 +1,27 @@
 #pragma once
 
 #include "ThreadSafeQueue.h"
-#include <string>
-#include <thread>
 #include <atomic>
 #include <memory>
+#include <string>
+#include <thread>
 
 class Logger
 {
 public:
-	Logger();
-	~Logger();
+    Logger();
+    ~Logger();
 
-	void Start();
-	void Stop();
+    void Start();
+    void Stop();
 
-	void Log(const std::string& message);
+    void Log(const std::string& message);
 
 protected:
-
 private:
-	void Run();
+    void Run();
 
-	std::atomic<bool> m_running;
-	std::thread m_thread;
-	ThreadSafeQueue<std::string> m_logQueue;
+    std::atomic<bool> m_running;
+    std::thread m_thread;
+    ThreadSafeQueue<std::string> m_logQueue;
 };

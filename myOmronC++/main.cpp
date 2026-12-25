@@ -3,8 +3,8 @@
 int main()
 {
     std::shared_ptr<ThreadSafeQueue<std::string>> pathQueue = std::make_shared<ThreadSafeQueue<std::string>>();
-    //std::shared_ptr<PathQueue> pathQueue = std::make_shared<PathQueue>();
-    //GigEManager manager(saveRootDir, pathQueue);
+    // std::shared_ptr<PathQueue> pathQueue = std::make_shared<PathQueue>();
+    // GigEManager manager(saveRootDir, pathQueue);
     GigEManager manager(LAB_WINDOW_PC_DIRECTORY);
 
     if (!manager.Initialize())
@@ -19,18 +19,17 @@ int main()
     {
         manager.TriggerSingle("5MP_1");
         manager.TriggerSingle("5MP_2");
-        //manager.TriggerSingle("5MP_3");
-        //manager.TriggerSingle("5MP_4");
-        //manager.TriggerSingle("12MP_1");
-        //manager.TriggerSingle("12MP_2");
+        // manager.TriggerSingle("5MP_3");
+        // manager.TriggerSingle("5MP_4");
+        // manager.TriggerSingle("12MP_1");
+        // manager.TriggerSingle("12MP_2");
         manager.TriggerSingle("2MP_1");
-        //manager.TriggerSingle("2MP_2");
+        // manager.TriggerSingle("2MP_2");
 #ifdef _WIN32
         Sleep(150);
 #else
-        usleep(150 * 1000);  // 150 ms
+        usleep(150 * 1000); // 150 ms
 #endif // _WIN32
-
     }
     Sleep(3000);
     manager.StopAll();
