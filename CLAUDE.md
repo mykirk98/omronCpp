@@ -25,7 +25,7 @@ The commit gate (format, lint, build, tests) is defined in `.claude/standards/cp
 
 ## Workflow
 
-- Integration branch: `macos`
+- Integration branch: `master`
 - Plan files (`plan/`) are not committed
 - The user pushes and opens pull requests; Claude does neither
 
