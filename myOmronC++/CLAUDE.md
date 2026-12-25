@@ -6,10 +6,11 @@ Real-time image capture runs in per-camera threads; frames flow through
 `ThreadSafeQueue<FrameData>` into `ImageSaverThreadPool` for async disk writes.
 
 ## SDKs & Dependencies
-- **Omron StApi SDK** — camera discovery, configuration, frame acquisition (via `STAPI_ROOT_PATH`)
+- **Omron StApi SDK** — camera discovery, configuration, frame acquisition
 - **GenICam** — generic camera parameter access
-- **OpenCV 4.12.0** — image processing (installed at `C:\opencv\`)
-- **C++23**, MSVC v145 (Visual Studio 2022)
+- **OpenCV** — image processing
+
+Versions and install locations are listed in the root `CLAUDE.md`.
 
 ## Key Classes
 
@@ -25,8 +26,8 @@ Real-time image capture runs in per-camera threads; frames flow through
 | `ImageProcess` | 프레임 정보 출력, 포맷 변환, 다중 포맷 저장 등 이미지 처리 유틸리티 |
 | `NodeMapUtil` | 카메라 노드맵 조회·저장·로드 및 트리거 모드 설정 유틸리티 |
 | `GigEUtil` | GigE Vision IP 주소 업데이트, 하트비트 타임아웃, 디바이스 생성 유틸리티 |
-| `PathToGuiAdapter` | 경로 메시지를 큐에서 GUI 동기화 매니저로 전달하는 어댑터 스레드 |
-| `LightManager` + `ILightController` | Factory-pattern light controller abstraction (currently disabled on branch `noLight`) |
+| `PathToGuiAdapter` | 경로 메시지를 큐에서 GUI 동기화 매니저로 전달하는 어댑터 스레드 (빌드에서 제외: `PathQueue.h`와 `GUI_ZeroMQ_Sync`가 레포에 없음) |
+| `LightManager` + `ILightController` | Factory-pattern light controller abstraction (built, but not used by the camera code yet) |
 | `LightFactory` | 런타임 등록 기반 조명 컨트롤러 싱글톤 팩토리 |
 | `LCP24100SS` / `LCP100DC` | Concrete light controller implementations |
 | `LCP24100SSAdapter` / `LCP100DCAdapter` | `ILightController` 인터페이스로 감싸는 어댑터 |
@@ -39,5 +40,6 @@ Each `GigECamera` runs a capture thread that pushes `FrameData` into `ThreadSafe
 `ImageSaverThreadPool` workers pop from the queue and write files asynchronously.
 `Logger` has its own dedicated thread so logging never blocks the capture path.
 
-**`main.cpp` is git-ignored** (listed in `.gitignore`). It is the entry point for the
-C++ console test harness and is not committed to the repository.
+**Build targets:**
+`main.cpp` is the entry point of the console test harness. Every other source is built
+into the `myOmronCore` library, which both the app and the unit tests link.
