@@ -47,11 +47,21 @@ target_link_libraries(Sentech::StApi INTERFACE
     "${SENTECH_StApi_IP_LIBRARY}"
     "${SENTECH_GCBase_LIBRARY}"
     "${SENTECH_GenApi_LIBRARY}")
+if(UNIX AND NOT APPLE)
+    # RPATH instead of RUNPATH, so the path also applies to the SDK's own
+    # dependencies (same flag as the SDK samples).
+    target_link_options(Sentech::StApi INTERFACE -Wl,--disable-new-dtags)
+endif()
+
+# libStApi_TL carries no search path of its own, so the GenICam libraries it
+# depends on are found through the RPATH of each executable.
+set(CMAKE_BUILD_RPATH "${SENTECH_LIBRARY_DIR};${SENTECH_LIBRARY_DIR}/GenICam")
 
 find_package(OpenCV REQUIRED COMPONENTS core imgproc)
 find_package(Threads REQUIRED)
 
-add_executable(myOmronApp
+# Everything except main.cpp, so the tests link the same code as the app.
+add_library(myOmronCore STATIC
     BasicCamera.cpp
     Experiments.cpp
     GigECamera.cpp
@@ -65,24 +75,15 @@ add_executable(myOmronApp
     LightManager.cpp
     Logger.cpp
     NodeMapUtil.cpp
-    main.cpp
     # PathToGuiAdapter.cpp is left out: it needs PathQueue.h and the
     # GUI_ZeroMQ_Sync project, neither of which is in this repository.
 )
-
-target_include_directories(myOmronApp SYSTEM PRIVATE ${OpenCV_INCLUDE_DIRS})
-target_link_libraries(myOmronApp PRIVATE
+target_include_directories(myOmronCore PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_include_directories(myOmronCore SYSTEM PUBLIC ${OpenCV_INCLUDE_DIRS})
+target_link_libraries(myOmronCore PUBLIC
     Sentech::StApi
     ${OpenCV_LIBS}
     Threads::Threads)
 
-# libStApi_TL carries no search path of its own, so the GenICam libraries it
-# depends on are found through the executable's RPATH.
-set_target_properties(myOmronApp PROPERTIES
-    BUILD_RPATH "${SENTECH_LIBRARY_DIR};${SENTECH_LIBRARY_DIR}/GenICam")
-
-if(UNIX AND NOT APPLE)
-    # RPATH instead of RUNPATH, so the path also applies to the SDK's own
-    # dependencies (same flag as the SDK samples).
-    target_link_options(myOmronApp PRIVATE -Wl,--disable-new-dtags)
-endif()
+add_executable(myOmronApp main.cpp)
+target_link_libraries(myOmronApp PRIVATE myOmronCore)
