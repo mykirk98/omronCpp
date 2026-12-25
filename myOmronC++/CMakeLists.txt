@@ -1,0 +1,85 @@
+cmake_minimum_required(VERSION 3.20)
+
+project(myOmronApp LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+# Sentech SDK (StApi + GenICam). The directory layout follows the SDK's own
+# sample build: <SDK>/Sample/C++/CMakeLists.txt.in
+if(APPLE)
+    set(SENTECH_SDK_ROOT "/Library/Frameworks/SentechSDK.framework" CACHE PATH "Sentech SDK root directory")
+    set(SENTECH_INCLUDE_DIR "${SENTECH_SDK_ROOT}/Headers")
+    set(SENTECH_LIBRARY_DIR "${SENTECH_SDK_ROOT}/Libraries")
+elseif(UNIX)
+    set(SENTECH_SDK_ROOT "$ENV{STAPI_ROOT_PATH}" CACHE PATH "Sentech SDK root directory")
+    set(SENTECH_INCLUDE_DIR "${SENTECH_SDK_ROOT}/include")
+    set(SENTECH_LIBRARY_DIR "${SENTECH_SDK_ROOT}/lib")
+else()
+    message(FATAL_ERROR "Only macOS and Linux are configured in this file.")
+endif()
+
+if(NOT EXISTS "${SENTECH_INCLUDE_DIR}/StApi/StApi_TL.h")
+    message(FATAL_ERROR
+        "Sentech SDK not found at '${SENTECH_SDK_ROOT}'. "
+        "Install it, or pass -DSENTECH_SDK_ROOT=<path>.")
+endif()
+
+foreach(lib StApi_TL StApi_IP)
+    find_library(SENTECH_${lib}_LIBRARY ${lib}
+        PATHS "${SENTECH_LIBRARY_DIR}" NO_DEFAULT_PATH REQUIRED)
+endforeach()
+foreach(lib GCBase GenApi)
+    find_library(SENTECH_${lib}_LIBRARY ${lib}
+        PATHS "${SENTECH_LIBRARY_DIR}/GenICam" NO_DEFAULT_PATH REQUIRED)
+endforeach()
+
+add_library(Sentech::StApi INTERFACE IMPORTED)
+target_include_directories(Sentech::StApi INTERFACE
+    "${SENTECH_INCLUDE_DIR}/StApi"
+    "${SENTECH_INCLUDE_DIR}/GenICam")
+target_link_libraries(Sentech::StApi INTERFACE
+    "${SENTECH_StApi_TL_LIBRARY}"
+    "${SENTECH_StApi_IP_LIBRARY}"
+    "${SENTECH_GCBase_LIBRARY}"
+    "${SENTECH_GenApi_LIBRARY}")
+
+find_package(OpenCV REQUIRED COMPONENTS core imgproc)
+find_package(Threads REQUIRED)
+
+add_executable(myOmronApp
+    BasicCamera.cpp
+    Experiments.cpp
+    GigECamera.cpp
+    GigEManager.cpp
+    GigEUtil.cpp
+    ImageProcess.cpp
+    ImageSaverThreadPool.cpp
+    LCP100DC.cpp
+    LCP24100SS.cpp
+    LightFactory.cpp
+    LightManager.cpp
+    Logger.cpp
+    NodeMapUtil.cpp
+    main.cpp
+    # PathToGuiAdapter.cpp is left out: it needs PathQueue.h and the
+    # GUI_ZeroMQ_Sync project, neither of which is in this repository.
+)
+
+target_include_directories(myOmronApp SYSTEM PRIVATE ${OpenCV_INCLUDE_DIRS})
+target_link_libraries(myOmronApp PRIVATE
+    Sentech::StApi
+    ${OpenCV_LIBS}
+    Threads::Threads)
+
+# libStApi_TL carries no search path of its own, so the GenICam libraries it
+# depends on are found through the executable's RPATH.
+set_target_properties(myOmronApp PROPERTIES
+    BUILD_RPATH "${SENTECH_LIBRARY_DIR};${SENTECH_LIBRARY_DIR}/GenICam")
+
+if(UNIX AND NOT APPLE)
+    # RPATH instead of RUNPATH, so the path also applies to the SDK's own
+    # dependencies (same flag as the SDK samples).
+    target_link_options(myOmronApp PRIVATE -Wl,--disable-new-dtags)
+endif()
