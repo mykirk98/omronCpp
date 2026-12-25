@@ -1,19 +1,8 @@
 ﻿#pragma once
-#include <algorithm>
-#include <chrono>
-#include <cstdio>
-#include <cstring>
-#include <string>
-#include <thread>
 
-#ifdef _WIN32
-#include <windows.h>
-#else
-#include <errno.h>
-#include <fcntl.h>
-#include <termios.h>
-#include <unistd.h>
-#endif
+#include <string>
+
+#include "SerialPort.h"
 
 /* @brief RS-232 control class for the LCP100DC light controller */
 class CLCP100DC
@@ -21,13 +10,6 @@ class CLCP100DC
 public:
     /* @brief CLCP100DC constructor */
     explicit CLCP100DC(bool bUseLowercase = false);
-    /* @brief CLCP100DC destructor */
-    ~CLCP100DC();
-
-    CLCP100DC(const CLCP100DC&) = delete;
-    CLCP100DC& operator=(const CLCP100DC&) = delete;
-    CLCP100DC(CLCP100DC&&) = delete;
-    CLCP100DC& operator=(CLCP100DC&&) = delete;
 
     /* @brief Open the serial port
     @param sPort Serial port name
@@ -57,21 +39,9 @@ public:
     bool TriggerMs(char cChannel, double ms);
 
 private:
-#ifdef _WIN32
-    void* m_hSerial; // HANDLE
-#else
-    int m_iFd; // file descriptor
-#endif
-    bool m_bOpen;
+    CSerialPort m_port;
     bool m_bLowercase;
 
-    /* @brief Write to the serial port repeatedly until all the data is written
-    @param pBuffer Data buffer to write
-    @param ulLen Buffer length in bytes */
-    bool WriteAll(const void* pBuffer, unsigned long ulLen);
-    /* @brief Write to the serial port repeatedly until the string data is written
-    @param sBytes String data to write */
-    bool WriteAll(const std::string& sBytes);
     /* @brief Build an 8-byte frame (STX CH CMD DATA(4) ETX)
     @param cChannel Channel ('1'~'2', 'Z'/'z': all)
     @param cCmd Command character ('D'/'d': set brightness)
@@ -81,11 +51,6 @@ private:
     @param cChannel Channel ('1'~'2', 'Z'/'z': all)
     @param cCmd Command character ('O'/'o': ON, 'F'/'f': OFF) */
     std::string MakeFrame4(char cChannel, char cCmd) const;
-#ifndef _WIN32
-    /* @brief Configure POSIX termios
-    @param ulBaud Baud rate */
-    bool SetupTermios(unsigned long ulBaud);
-#endif
 
     static inline char PickCase(char cUpper, char cLower, bool bUseLower)
     {

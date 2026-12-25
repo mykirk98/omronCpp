@@ -29,6 +29,7 @@ A file is named after its class without the `C` prefix: `CLightManager` is in `L
 | `CLightManager` + `ILightController` | Factory-pattern light controller abstraction (built, but not used by the camera code yet) |
 | `CLightFactory` | 런타임 등록 기반 조명 컨트롤러 싱글톤 팩토리 |
 | `CLCP24100SS` / `CLCP100DC` | Concrete light controller implementations |
+| `CSerialPort` | Serial line that both light controllers use: opens, configures, writes, and closes itself |
 | `CLCP24100SSAdapter` / `CLCP100DCAdapter` | `ILightController` 인터페이스로 감싸는 어댑터 |
 | `config.h` | Camera serial→IP/name mapping and GigE Vision protocol constants |
 | `path::ExpandHome` (`HomePath.h`) | Replaces a leading `~` in a configured path with the home directory |

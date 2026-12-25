@@ -1,3 +1,5 @@
+#include "SerialPort.h"
+
 #include <termios.h>
 
 #include <gtest/gtest.h>
@@ -17,7 +19,7 @@ protected:
     Port m_port;
 };
 
-using PortOwners = testing::Types<CLCP100DC, CLCP24100SS>;
+using PortOwners = testing::Types<CSerialPort, CLCP100DC, CLCP24100SS>;
 TYPED_TEST_SUITE(CSerialPortTest, PortOwners);
 
 TYPED_TEST(CSerialPortTest, shouldBeClosedBeforeOpen)

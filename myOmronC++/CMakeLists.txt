@@ -74,6 +74,7 @@ add_library(myOmronCore STATIC
     LightManager.cpp
     Logger.cpp
     NodeMapUtil.cpp
+    SerialPort.cpp
 )
 target_include_directories(myOmronCore PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_include_directories(myOmronCore SYSTEM PUBLIC ${OpenCV_INCLUDE_DIRS})
