@@ -23,10 +23,11 @@ ctest --test-dir build --output-on-failure
 
 The commit gate (format, lint, build, tests) is defined in `.claude/standards/cpp-code-style.md`.
 
-## Development Principles
+## Workflow
 
-Follow @docs/tdd_principles.md for TDD and Tidy First workflow.
-When I say "go", follow the plan.md workflow defined in that document.
+- Integration branch: `macos`
+- Plan files (`plan/`) are not committed
+- The user pushes and opens pull requests; Claude does neither
 
 ## Project Structure
 
