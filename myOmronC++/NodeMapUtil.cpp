@@ -12,7 +12,7 @@ void NodeMapUtil::DisplayNodes(CNodePtr pINode)
             EInterfaceType eInterfaceType = pINode->GetPrincipalInterfaceType();
             if (eInterfaceType == intfICategory)
             {
-                // In the case of Category type, display all of the features that belong to the category.
+                // For a Category node, display every feature that belongs to it.
                 CCategoryPtr pCategory(pINode);
                 FeatureList_t features;
                 pCategory->GetFeatures(features);
@@ -98,7 +98,7 @@ void NodeMapUtil::SetEnumeration(GenApi::INodeMap* pInodeMap, const char* szEnum
         // Get the IEnumEntry interface pointer for the specified value name.
         GenApi::CEnumEntryPtr pIEnumEntry(pIEnumeration->GetEntryByName(szValueName));
 
-        // Get the integer value corresponding to the set value name using the IEnumEntry interface pointer.
+        // Get the integer value of that entry through IEnumEntry.
         // Update the settings using the IEnumeration interface pointer.
         pIEnumeration->SetIntValue(pIEnumEntry->GetValue());
     }

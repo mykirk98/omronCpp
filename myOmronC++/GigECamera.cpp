@@ -161,13 +161,12 @@ void GigECamera::OnCallback(IStCallbackParamBase* pCallbackParam)
         if (pCallbackParam->GetCallbackType() == StCallbackType_GenTLEvent_DataStreamNewBuffer)
         {
             IStCallbackParamGenTLEventNewBuffer* pNewBufferParam = dynamic_cast<IStCallbackParamGenTLEventNewBuffer*>(pCallbackParam);
-            // NOTE: dynamic_cast is used to safely cast the base class pointer to the derived class pointer.
-            // NOTE: static_cast is used when you are sure about the type of the object, while dynamic_cast is used for safe downcasting in class hierarchies.
+            // NOTE: dynamic_cast downcasts the callback parameter safely.
 
             // Get the IStDataStream interface pointer from the received callback parameter.
             IStDataStream* pDataStream = pNewBufferParam->GetIStDataStream();
 
-            // Retrieve the buffer pointer of image data for that callback indicated there is a buffer received.
+            // Retrieve the buffer that the callback reported.
             CIStStreamBufferPtr pStreamBuffer(pDataStream->RetrieveBuffer(0));
 
             // Check if the acquired data contains image data.

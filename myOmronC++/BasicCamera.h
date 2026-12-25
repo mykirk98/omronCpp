@@ -9,7 +9,7 @@
 
 using namespace StApi;
 
-/* @brief This class provides basic camera functionalities such as initialization, image acquisition, and sequential capture. */
+/* @brief Camera with initialization, image acquisition, and sequential capture. */
 class BasicCamera
 {
 public:

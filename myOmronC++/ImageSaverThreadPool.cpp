@@ -38,7 +38,7 @@ void ImageSaverThreadPool::Stop()
     }
 
     m_running = false;
-    // clear the queue to stop processing frames, This will ensure that all threads exit gracefully
+    // Clear the queue so that all threads stop and exit gracefully.
     m_pFrameQueue->Clear();
 
     // iterate through the worker threads and join them

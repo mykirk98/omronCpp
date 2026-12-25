@@ -49,10 +49,7 @@ static std::shared_ptr<ILightController> CreateFakeController(bool /*lowercaseOp
 }
 
 /**
- * @brief Registers a fake model before each test and removes it afterwards.
- *
- * LightFactory is a process-wide singleton, so a model left registered would
- * leak into the next test.
+ * @brief Fixture that registers a fake model for each test. It unregisters the model afterwards because LightFactory is a process-wide singleton.
  */
 class CLightFactoryTest : public testing::Test
 {

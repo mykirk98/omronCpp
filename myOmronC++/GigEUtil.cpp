@@ -60,15 +60,15 @@ void GigEUtil::UpdateDeviceIPAddress(IStInterface* pInterface, uint32_t deviceIn
     // Get the IP address of the host side.
     const uint32_t nInterfaceIPAddress = (uint32_t)pGevInterfaceSubnetIPAddress->GetValue();
 
-    // Ensure that the subnet address of the host and the camera are matched, and that the host and IP address of camera are different.
+    // The camera must be on the host's subnet and must not share the host's IP address.
     if (((nInterfaceIPAddress & nSubnetMask) == (nNewDeviceIPAddress & nSubnetMask)) && (nInterfaceIPAddress != nNewDeviceIPAddress))
     {
-        // Specify the new IP address of the camera. At this point, the camera settings will not be updated.
+        // Set the camera's new IP address; the camera is not updated yet.
         GenApi::CIntegerPtr pGevDeviceForceIPAddress(pINodeMap->GetNode(GEV_DEVICE_FORCE_IP_ADDRESS));
         pGevDeviceForceIPAddress->SetValue(nNewDeviceIPAddress);
         logger->Log("New Device IP Address : " + std::string(pGevDeviceForceIPAddress->ToString()));
 
-        // Specify the new subnet mask of the camera. At this point, the camera settings will not be updated.
+        // Set the camera's new subnet mask; the camera is not updated yet.
         GenApi::CIntegerPtr pGevDeviceForceSubnetMask(pINodeMap->GetNode(GEV_DEVICE_FORCE_SUBNET_MASK));
         pGevDeviceForceSubnetMask->SetValue(nSubnetMask);
         logger->Log("New Device Subnet Mask : " + std::string(pGevDeviceForceSubnetMask->ToString()) + "\n");
@@ -108,10 +108,8 @@ void GigEUtil::UpdateHeartbeatTimeout(GenApi::INodeMap* pINodeMap, GenICam::gcst
     }
 
     // Waiting to enter a new HeartbeatTimeout setting.
-    // std::cout << "Warning: the heartbeat sending interval is fixed when the device is initialized (opened)." << std::endl;
-    // std::cout << "Thus, changing the heartbeat timeout smaller than the current value may cause timeout." << std::endl;
-    // std::cout << "In practical situation, please either set environment variable STGENTL_GIGE_HEARTBEAT before opening the device" << std::endl;
-    // std::cout << "or re-open the device after changing the heartbeat value without setting the environment variable and debugger.";
+    // The heartbeat interval is fixed at device open, so a smaller timeout may expire.
+    // Set STGENTL_GIGE_HEARTBEAT before opening the device, or re-open it after the change.
 
     std::cout << "Current Heartbeat Timeout" << unit << "=" << pDeviceLinkHeartbeatTimeout->ToString() << std::endl;
 
