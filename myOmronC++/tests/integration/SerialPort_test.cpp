@@ -116,6 +116,17 @@ TYPED_TEST(CSerialPortTest, shouldReleaseDeviceWhenReopened)
     EXPECT_EQ(GetNextDescriptor(), iNextDescriptor);
 }
 
+TYPED_TEST(CSerialPortTest, shouldReleaseDeviceWhenSetupFails)
+{
+    const int iNextDescriptor = GetNextDescriptor();
+
+    // `/dev/null` opens like a port but has no line settings, so the setup after opening fails.
+    EXPECT_FALSE(this->m_port.Open("/dev/null", 19200));
+
+    EXPECT_FALSE(this->m_port.IsOpen());
+    EXPECT_EQ(GetNextDescriptor(), iNextDescriptor);
+}
+
 TYPED_TEST(CSerialPortTest, shouldReleaseDeviceWhenDestroyed)
 {
     const int iNextDescriptor = GetNextDescriptor();

@@ -78,6 +78,9 @@ bool CLCP24100SS::Open(const std::string& sPort, unsigned long ulBaud)
     }
     if (!SetupTermios(ulBaud))
     {
+        ::close(m_iFd);
+        m_iFd = -1;
+
         return false;
     }
 #endif
