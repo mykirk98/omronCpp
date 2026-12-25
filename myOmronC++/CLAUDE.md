@@ -46,4 +46,4 @@ replaces its leading `~` with the `HOME` environment variable. The code does not
 
 **Build targets:**
 `main.cpp` is the entry point of the console test harness. Every other source is built
-into the `myOmronCore` library, which both the app and the unit tests link.
+into the `myOmronCore` library, which the app and the tests link.

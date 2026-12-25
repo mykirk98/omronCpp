@@ -102,3 +102,14 @@ add_executable(unit_tests
     tests/unit/LightFactory_test.cpp)
 target_link_libraries(unit_tests PRIVATE myOmronCore GTest::gmock_main)
 gtest_discover_tests(unit_tests)
+
+# These tests talk to a serial device that the operating system simulates.
+add_executable(integration_tests
+    tests/integration/FakeSerialDevice.cpp
+    tests/integration/LCP100DCAdapter_test.cpp
+    tests/integration/LCP100DC_test.cpp
+    tests/integration/LCP24100SSAdapter_test.cpp
+    tests/integration/LCP24100SS_test.cpp
+    tests/integration/SerialPort_test.cpp)
+target_link_libraries(integration_tests PRIVATE myOmronCore GTest::gmock_main)
+gtest_discover_tests(integration_tests)

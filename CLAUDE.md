@@ -34,7 +34,9 @@ The commit gate (format, lint, build, tests) is defined in `.claude/standards/cp
 ```
 myOmronC++/          # C++23 GigE camera control (see myOmronC++/CLAUDE.md)
 ├── CMakeLists.txt
-└── tests/unit/      # GoogleTest unit tests
+└── tests/
+    ├── unit/        # GoogleTest unit tests
+    └── integration/ # GoogleTest tests against a simulated serial device
 ```
 
 ## References
