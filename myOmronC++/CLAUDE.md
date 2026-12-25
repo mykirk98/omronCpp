@@ -45,6 +45,11 @@ Each `CGigECamera` runs a capture thread that pushes `FrameData` into `CThreadSa
 `main.cpp` passes `HOME_PC_DIRECTORY` (`config.h`) to `CGigEManager` after `path::ExpandHome`
 replaces its leading `~` with the `HOME` environment variable. The code does not create the directory.
 
+**Tests without hardware:**
+`tests/unit/FakeCamera.h` simulates a camera behind the SDK interfaces, and
+`tests/integration/FakeSerialDevice.h` simulates the serial device of a light controller.
+No test looks for real cameras or opens a real port.
+
 **Build targets:**
 `main.cpp` is the entry point of the console test harness. Every other source is built
 into the `myOmronCore` library, which the app and the tests link.
