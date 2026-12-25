@@ -145,24 +145,4 @@ void BasicCamera::FreeRunCapture1()
     }
 }
 
-// Example usage of CameraWorker class
-/*
-#include "BasicCamera.h"
-
-int main()
-{
-    int numImages = 100;
-    CStApiAutoInit objStApiAutoInit; // Initialize StApi
-    CIStSystemPtr pSystem(CreateIStSystem());
-
-    BasicCamera camera(HOME_PC_DIRECTORY);
-
-    if (camera.Initialize(pSystem))
-    {
-        camera.StartAcquisition(numImages);
-        camera.FreeRunCapture1();
-
-        camera.StopAcquisition();
-    }
-}
-*/
+// Example usage: FreeRunExperiment() in Experiments.cpp

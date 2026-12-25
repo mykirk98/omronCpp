@@ -216,45 +216,14 @@ void GigECamera::OnCallback(IStCallbackParamBase* pCallbackParam)
 
 // Example usage of GigECamera class
 /*
-#include "GigECamera.h"
-
-int main()
-{
-    std::cout << "========== GigE Camera Example ==========" << std::endl;
-
     CStApiAutoInit stApiAutoInit;
     CIStSystemPtr pSystem(CreateIStSystem(StSystemVendor_Default, StInterfaceType_GigEVision));
-    //CIStSystemPtr pSystem(CreateIStSystem());
 
     GigECamera camera;
     if (camera.Initialize(pSystem->GetIStInterface(1), 0))
     {
         camera.StartAcquisition();
-
-        //camera.FreeRunCapture(); // Capture images sequentially
-        while (true)
-        {
-            std::cout << "Press 0 to trigger an image or 1 to exit: ";
-            int input;
-            std::cin >> input;
-
-            if (input == 0)
-            {
-                std::cout << "Triggering image..." << std::endl;
-                camera.pICommandTriggerSoftware->Execute(); // Execute software trigger
-            }
-            else if (input == 1)
-            {
-                std::cout << "Exiting..." << std::endl;
-                break; // Exit the loop
-            }
-            else
-            {
-                std::cout << "Invalid input. Please enter 0 or 1." << std::endl;
-            }
-        }
-        camera.StopAcquisition(); // Stop acquisition
+        camera.pICommandTriggerSoftware->Execute(); // software trigger, once per image
+        camera.StopAcquisition();
     }
-    return 0;
-}
 */

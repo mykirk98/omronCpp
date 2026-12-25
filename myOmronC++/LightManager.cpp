@@ -132,34 +132,20 @@ std::shared_ptr<ILightController> LightManager::get(const std::string& id)
     return it->second;
 }
 
+// Example usage of LightManager class
 /*
-#include "LightManager.h"
-#include "LCP100DCAdapter.h"
-#include "LCP24100SSAdapter.h"
-
-int main()
-{
-    LightManager mgr;
-
     // Register the models (usually done during program initialization)
     LightFactory::instance().registerModel("LCP100DC",
         [](bool lowercase) { return std::make_shared<LCP100DCAdapter>(lowercase); });
     LightFactory::instance().registerModel("LCP24100SS",
         [](bool) { return std::make_shared<LCP24100SSAdapter>(); });
 
-    // Add the controllers
+    LightManager mgr;
     mgr.addController({ "light1", "LCP100DC", "COM5", 19200, true });
     mgr.addController({ "light2", "LCP24100SS", "COM3", 19200 });
-
-    // Open
     mgr.openAll();
-
-    // Control
     mgr.setBrightness("light1", '1', 80);
     mgr.trigger("light2", '1', 5.0);
     mgr.trigger("light1", '1', 20.0);
-
-    // Close
     mgr.closeAll();
-}
 */

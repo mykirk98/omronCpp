@@ -252,31 +252,15 @@ bool LCP24100SS::setupTermios(unsigned long baud)
 }
 #endif
 
+// Example usage of LCP24100SS class
 /*
-#include "LCP24100SS.h"
-#include <iostream>
-
-int main() {
     LCP24100SS ctrl;
-#ifdef _WIN32
-    if (!ctrl.open("COM3", 19200))
+    if (!ctrl.open("/dev/ttyUSB0", 19200)) // "COM3" on Windows
     {
-        std::cerr << "open fail\n";
         return 1;
     }
-#else
-    if (!ctrl.open("/dev/ttyUSB0", 19200))
-    {
-        std::cerr << "open fail\n";
-        return 1;
-    }
-#endif
-
     ctrl.setBrightness('1', 120);
     ctrl.setStrobeTime_ms('1', 2.00);
     ctrl.trigger('1');
-
     ctrl.close();
-    return 0;
-}
 */

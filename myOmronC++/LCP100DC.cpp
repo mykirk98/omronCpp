@@ -270,34 +270,15 @@ bool LCP100DC::setupTermios(unsigned long baud)
 }
 #endif
 
+// Example usage of LCP100DC class
 /*
-#include "LCP100DC.h"
-#include <iostream>
-
-int main() {
     LCP100DC ctrl;
-
-#ifdef _WIN32
-    if (!ctrl.open("COM5", 19200))
+    if (!ctrl.open("/dev/ttyUSB0", 19200)) // "COM5" on Windows
     {
-        std::cerr << "open fail\n";
         return 1;
     }
-#else
-    if (!ctrl.open("/dev/ttyUSB0", 19200))
-    {
-        std::cerr << "open fail\n";
-        return 1;
-    }
-#endif
-    // Set the brightness to 60%, then trigger for 30 ms
-    ctrl.setBrightness('1', 60);
-    ctrl.trigger_ms('1', 30.0);
-
-    // Turn all channels off
-    ctrl.turnOff('Z');
-
+    ctrl.setBrightness('1', 60); // 60% brightness
+    ctrl.trigger_ms('1', 30.0);  // on for 30 ms
+    ctrl.turnOff('Z');           // all channels off
     ctrl.close();
-    return 0;
-}
 */
