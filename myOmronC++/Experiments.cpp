@@ -16,8 +16,8 @@ void FreeRunPlainExperiment()
     }
 }
 
-/* 프레임 획득->이미지 저장->OpenCV Mat 변환 순서를 직렬로 처리하여
-각 과정이 걸리는 시간을 측정하는 실험*/
+/* Experiment that runs frame acquisition -> image saving -> OpenCV Mat conversion in series
+and measures the time each stage takes */
 void FreeRunExperiment()
 {
     int numImages = 100;

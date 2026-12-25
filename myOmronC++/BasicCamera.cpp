@@ -104,7 +104,7 @@ void BasicCamera::FreeRunCapture1()
 {
     while (m_pDataStream->IsGrabbing())
     {
-        // 프레임 수신 대기 타임스탬프
+        // Timestamp taken before waiting for the frame
         const long long t_before_acq = now_ns();
         // Retrieve the buffer pointer of image data with a timeout of 5000ms.
         CIStStreamBufferPtr pStreamBuffer(m_pDataStream->RetrieveBuffer(5000));

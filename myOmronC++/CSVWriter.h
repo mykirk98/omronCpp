@@ -20,13 +20,13 @@ public:
     void open(const std::string& filename)
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        close(); // 이미 열려 있으면 닫기
+        close(); // Close the file if it is already open
         file_.open(filename, std::ios::out | std::ios::trunc);
         if (file_.is_open())
         {
-            // 헤더 작성
+            // Write the header
             file_ << "frameID,before_frame_acq,after_frame_acq,after_save_img,after_cvt_cv\n";
-            file_.flush(); // flush() : 버퍼에 있는 내용을 즉시 파일에 기록
+            file_.flush(); // flush(): write the buffered content to the file at once
         }
     }
 
@@ -43,26 +43,26 @@ public:
         }
     }
 
-    // ns 단위 정수 그대로 기록 (사후 분석에서 ms 변환)
+    // Record the nanosecond integers as they are (converted to ms in later analysis)
     void WriteRow(uint64_t frameID, long long before_frame_acq, long long after_frame_acq)
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        // 파일이 열려 있지 않으면 아무 작업도 수행하지 않음
+        // Do nothing if the file is not open
         if (!file_.is_open())
             return;
         file_ << frameID << ","
               << before_frame_acq << ","
               << after_frame_acq << "\n";
-        // 필요 시 주기적으로 flush (대용량일 땐 생략/배치 권장)
+        // Flush periodically if needed (for large volumes, skip it or flush in batches)
         // file_.flush();
     }
 
-    // ns 단위 정수 그대로 기록 (사후 분석에서 ms 변환)
+    // Record the nanosecond integers as they are (converted to ms in later analysis)
     void WriteRow(uint64_t frameID, long long before_frame_acq, long long after_frame_acq,
                   long long after_save_img, long long after_cvt_cv)
     {
         std::lock_guard<std::mutex> lock(mutex_);
-        // 파일이 열려 있지 않으면 아무 작업도 수행하지 않음
+        // Do nothing if the file is not open
         if (!file_.is_open())
             return;
         file_ << frameID << ","
@@ -70,7 +70,7 @@ public:
               << after_frame_acq << ","
               << after_save_img << ","
               << after_cvt_cv << "\n";
-        // 필요 시 주기적으로 flush (대용량일 땐 생략/배치 권장)
+        // Flush periodically if needed (for large volumes, skip it or flush in batches)
         // file_.flush();
     }
 
