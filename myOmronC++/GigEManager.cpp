@@ -1,21 +1,21 @@
 ﻿#include "GigEManager.h"
 
-GigEManager::GigEManager(std::string rootDir)
+CGigEManager::CGigEManager(std::string rootDir)
     : m_strRootDir(rootDir),
       m_running(false)
 {
-    m_logger = std::make_shared<Logger>();
-    m_pFrameQueue = std::make_shared<ThreadSafeQueue<FrameData>>();
-    m_pCVMatQueue = std::make_shared<ThreadSafeQueue<cv::Mat>>();
-    m_pImageSaverThreadPool = std::make_shared<ImageSaverThreadPool>(5, m_strRootDir, m_pFrameQueue, m_logger);
+    m_logger = std::make_shared<CLogger>();
+    m_pFrameQueue = std::make_shared<CThreadSafeQueue<FrameData>>();
+    m_pCVMatQueue = std::make_shared<CThreadSafeQueue<cv::Mat>>();
+    m_pImageSaverThreadPool = std::make_shared<CImageSaverThreadPool>(5, m_strRootDir, m_pFrameQueue, m_logger);
 }
 
-GigEManager::~GigEManager()
+CGigEManager::~CGigEManager()
 {
     StopAll();
 }
 
-bool GigEManager::Initialize()
+bool CGigEManager::Initialize()
 {
     try
     {
@@ -30,7 +30,7 @@ bool GigEManager::Initialize()
             m_logger->Log("---------------------------------------------------------------------------------------");
             for (uint32_t deviceIdx = 0; deviceIdx < pInterface->GetDeviceCount(); ++deviceIdx)
             {
-                std::shared_ptr<GigECamera> camera = std::make_shared<GigECamera>(m_strRootDir, m_logger);
+                std::shared_ptr<CGigECamera> camera = std::make_shared<CGigECamera>(m_strRootDir, m_logger);
                 if (camera->Initialize(pInterface, deviceIdx))
                 {
                     const std::string& cameraName = camera->GetUserDefinedName(); // TODO: check how cameraName is determined at this point
@@ -57,15 +57,15 @@ bool GigEManager::Initialize()
     }
 }
 
-void GigEManager::StartAll()
+void CGigEManager::StartAll()
 {
     m_running = true;
-    for (std::shared_ptr<GigECamera>& camera : m_cameras)
+    for (std::shared_ptr<CGigECamera>& camera : m_cameras)
     {
         try
         {
             camera->StartAcquisition();
-            m_threads.emplace_back(&GigEManager::CameraLoop, this, camera);
+            m_threads.emplace_back(&CGigEManager::CameraLoop, this, camera);
         }
         catch (const std::exception& e)
         {
@@ -75,7 +75,7 @@ void GigEManager::StartAll()
     m_logger->Log("[GigEManager] All cameras started successfully.");
 }
 
-void GigEManager::StopAll()
+void CGigEManager::StopAll()
 {
     m_running = false;
     for (std::thread& thread : m_threads)
@@ -85,7 +85,7 @@ void GigEManager::StopAll()
             thread.join();
         }
     }
-    for (std::shared_ptr<GigECamera>& camera : m_cameras)
+    for (std::shared_ptr<CGigECamera>& camera : m_cameras)
     {
         camera->StopAcquisition();
     }
@@ -95,7 +95,7 @@ void GigEManager::StopAll()
     m_threads.clear();
 }
 
-void GigEManager::TriggerSingle(int index)
+void CGigEManager::TriggerSingle(int index)
 {
     if (index >= 0 && index < static_cast<int>(m_cameras.size()))
     {
@@ -107,9 +107,9 @@ void GigEManager::TriggerSingle(int index)
     }
 }
 
-void GigEManager::TriggerSingle(const std::string& cameraName)
+void CGigEManager::TriggerSingle(const std::string& cameraName)
 {
-    std::map<std::string, std::shared_ptr<GigECamera>>::iterator it = m_cameraMap.find(cameraName);
+    std::map<std::string, std::shared_ptr<CGigECamera>>::iterator it = m_cameraMap.find(cameraName);
     if (it != m_cameraMap.end())
     {
         it->second->ExecuteTrigger();
@@ -120,7 +120,7 @@ void GigEManager::TriggerSingle(const std::string& cameraName)
     }
 }
 
-void GigEManager::CameraLoop(std::shared_ptr<GigECamera> camera)
+void CGigEManager::CameraLoop(std::shared_ptr<CGigECamera> camera)
 {
     while (m_running)
     {

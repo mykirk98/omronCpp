@@ -16,11 +16,11 @@
 
 using namespace StApi;
 
-class GigECamera
+class CGigECamera
 {
 public:
-    explicit GigECamera(std::string rootDir, std::shared_ptr<Logger> logger);
-    ~GigECamera();
+    explicit CGigECamera(std::string rootDir, std::shared_ptr<CLogger> logger);
+    ~CGigECamera();
 
     bool Initialize(IStInterface* pInterface, uint32_t iFaceDeviceIdx);
     void StartAcquisition();
@@ -30,9 +30,9 @@ public:
 
     void ExecuteTrigger();
 
-    void SetFrameQueue(std::shared_ptr<ThreadSafeQueue<FrameData>> pFrameQueue);
+    void SetFrameQueue(std::shared_ptr<CThreadSafeQueue<FrameData>> pFrameQueue);
 
-    void SetCVMatQueue(std::shared_ptr<ThreadSafeQueue<cv::Mat>> pCVMatQueue);
+    void SetCVMatQueue(std::shared_ptr<CThreadSafeQueue<cv::Mat>> pCVMatQueue);
 
     const std::string& GetUserDefinedName();
     const std::string& GetSerialNumber();
@@ -46,13 +46,13 @@ private:
     CIStDevicePtr m_pDevice;         // Camera device pointer
     CIStDataStreamPtr m_pDataStream; // Data stream pointer
 
-    GenApi::CCommandPtr pICommandTriggerSoftware;
-    std::shared_ptr<ThreadSafeQueue<FrameData>> m_pFrameQueue;
-    std::shared_ptr<ThreadSafeQueue<cv::Mat>> m_pCVMatQueue;
+    GenApi::CCommandPtr m_pICommandTriggerSoftware;
+    std::shared_ptr<CThreadSafeQueue<FrameData>> m_pFrameQueue;
+    std::shared_ptr<CThreadSafeQueue<cv::Mat>> m_pCVMatQueue;
 
     std::string m_strRootDir;
     std::string m_strSerialNumber;
     std::string m_strUDFName;
 
-    std::shared_ptr<Logger> m_logger; // Logger for logging camera events
+    std::shared_ptr<CLogger> m_logger; // Logger for logging camera events
 };

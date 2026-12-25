@@ -8,36 +8,36 @@ using namespace cv;
 
 struct StApiRaw
 {
-    static constexpr const char* extension = ".StApiRaw";
-    static constexpr EStStillImageFileFormat_t fileFormat = StStillImageFileFormat_StApiRaw;
+    static constexpr const char* EXTENSION = ".StApiRaw";
+    static constexpr EStStillImageFileFormat_t FILE_FORMAT = StStillImageFileFormat_StApiRaw;
 };
 struct BMP
 {
-    static constexpr const char* extension = ".bmp";
-    static constexpr EStStillImageFileFormat_t fileFormat = StStillImageFileFormat_Bitmap;
+    static constexpr const char* EXTENSION = ".bmp";
+    static constexpr EStStillImageFileFormat_t FILE_FORMAT = StStillImageFileFormat_Bitmap;
 };
 struct TIFF
 {
-    static constexpr const char* extension = ".tif";
-    static constexpr EStStillImageFileFormat_t fileFormat = StStillImageFileFormat_TIFF;
+    static constexpr const char* EXTENSION = ".tif";
+    static constexpr EStStillImageFileFormat_t FILE_FORMAT = StStillImageFileFormat_TIFF;
 };
 struct PNG
 {
-    static constexpr const char* extension = ".png";
-    static constexpr EStStillImageFileFormat_t fileFormat = StStillImageFileFormat_PNG;
+    static constexpr const char* EXTENSION = ".png";
+    static constexpr EStStillImageFileFormat_t FILE_FORMAT = StStillImageFileFormat_PNG;
 };
 struct JPEG
 {
-    static constexpr const char* extension = ".jpg";
-    static constexpr EStStillImageFileFormat_t fileFormat = StStillImageFileFormat_JPEG;
+    static constexpr const char* EXTENSION = ".jpg";
+    static constexpr EStStillImageFileFormat_t FILE_FORMAT = StStillImageFileFormat_JPEG;
 };
 struct CSV
 {
-    static constexpr const char* extension = ".csv";
-    static constexpr EStStillImageFileFormat_t fileFormat = StStillImageFileFormat_CSV;
+    static constexpr const char* EXTENSION = ".csv";
+    static constexpr EStStillImageFileFormat_t FILE_FORMAT = StStillImageFileFormat_CSV;
 };
 
-class ImageProcess
+class CImageProcess
 {
 public:
     /*	@brief Print the frame information of the image
@@ -65,10 +65,10 @@ public:
     {
         try
         {
-            dstDir.append(FORMAT::extension);
+            dstDir.append(FORMAT::EXTENSION);
 
             CIStStillImageFilerPtr pStillImageFiler(CreateIStFiler(StFilerType_StillImage));
-            pStillImageFiler->Save(pImageBuffer->GetIStImage(), FORMAT::fileFormat, dstDir);
+            pStillImageFiler->Save(pImageBuffer->GetIStImage(), FORMAT::FILE_FORMAT, dstDir);
         }
         catch (const GenICam::GenericException& e)
         {

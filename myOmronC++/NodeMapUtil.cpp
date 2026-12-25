@@ -1,6 +1,6 @@
 #include "NodeMapUtil.h"
 
-void NodeMapUtil::DisplayNodes(CNodePtr pINode)
+void CNodeMapUtil::DisplayNodes(CNodePtr pINode)
 {
     try
     {
@@ -40,7 +40,7 @@ void NodeMapUtil::DisplayNodes(CNodePtr pINode)
     }
 }
 
-void NodeMapUtil::Save(const CIStDevicePtr& device, const std::string& dstDir)
+void CNodeMapUtil::Save(const CIStDevicePtr& device, const std::string& dstDir)
 {
     try
     {
@@ -64,7 +64,7 @@ void NodeMapUtil::Save(const CIStDevicePtr& device, const std::string& dstDir)
     }
 }
 
-void NodeMapUtil::Load(const CIStDevicePtr& device, const std::string& srcDir)
+void CNodeMapUtil::Load(const CIStDevicePtr& device, const std::string& srcDir)
 {
     try
     {
@@ -88,7 +88,7 @@ void NodeMapUtil::Load(const CIStDevicePtr& device, const std::string& srcDir)
     }
 }
 
-void NodeMapUtil::SetEnumeration(GenApi::INodeMap* pInodeMap, const char* szEnumerationName, const char* szValueName)
+void CNodeMapUtil::SetEnumeration(GenApi::INodeMap* pInodeMap, const char* szEnumerationName, const char* szValueName)
 {
     try
     {
@@ -108,7 +108,7 @@ void NodeMapUtil::SetEnumeration(GenApi::INodeMap* pInodeMap, const char* szEnum
     }
 }
 
-void NodeMapUtil::SetTriggerMode(GenApi::CNodeMapPtr& pINodeMap, const char* triggerSelector, const char* triggerMode, const char* triggerSource)
+void CNodeMapUtil::SetTriggerMode(GenApi::CNodeMapPtr& pINodeMap, const char* triggerSelector, const char* triggerMode, const char* triggerSource)
 {
     try
     {

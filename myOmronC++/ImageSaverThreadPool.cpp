@@ -1,6 +1,6 @@
 #include "ImageSaverThreadPool.h"
 
-ImageSaverThreadPool::ImageSaverThreadPool(size_t threadCount, const std::string& saveRootDir, std::shared_ptr<ThreadSafeQueue<FrameData>> pQueue, std::shared_ptr<Logger> logger)
+CImageSaverThreadPool::CImageSaverThreadPool(size_t threadCount, const std::string& saveRootDir, std::shared_ptr<CThreadSafeQueue<FrameData>> pQueue, std::shared_ptr<CLogger> logger)
     : m_running(false),
       m_strRootDir(saveRootDir),
       m_pFrameQueue(pQueue)
@@ -10,25 +10,25 @@ ImageSaverThreadPool::ImageSaverThreadPool(size_t threadCount, const std::string
     m_logger = logger;
 }
 
-ImageSaverThreadPool::~ImageSaverThreadPool()
+CImageSaverThreadPool::~CImageSaverThreadPool()
 {
     // Ensure all threads are stopped before destruction
     Stop();
 }
 
-void ImageSaverThreadPool::Start()
+void CImageSaverThreadPool::Start()
 {
     m_running = true;
 
     for (size_t i = 0; i < m_workers.capacity(); i++)
     {
         // Create a new thread and add it to the worker pool
-        m_workers.emplace_back(&ImageSaverThreadPool::WorkerLoop, this);
-        // this : pointer to the current instance of ImageSaverThreadPool
+        m_workers.emplace_back(&CImageSaverThreadPool::WorkerLoop, this);
+        // this : pointer to the current instance of CImageSaverThreadPool
     }
 }
 
-void ImageSaverThreadPool::Stop()
+void CImageSaverThreadPool::Stop()
 {
     // Wait until the queue is empty before stopping the threads
     while (!m_pFrameQueue->IsEmpty())
@@ -53,7 +53,7 @@ void ImageSaverThreadPool::Stop()
     m_workers.clear();
 }
 
-void ImageSaverThreadPool::WorkerLoop()
+void CImageSaverThreadPool::WorkerLoop()
 {
     while (m_running)
     {
@@ -63,9 +63,9 @@ void ImageSaverThreadPool::WorkerLoop()
             try
             {
                 CIStImageBufferPtr pBuffer(CreateIStImageBuffer());
-                ImageProcess::ConvertPixelFormat(frame.pImage, frame.isMono, pBuffer);
-                GenICam::gcstring savePath = ImageProcess::SetSavePath(m_strRootDir, frame.cameraName, frame.serialNumber, frame.frameID);
-                ImageProcess::SaveImage<BMP>(pBuffer, savePath);
+                CImageProcess::ConvertPixelFormat(frame.pImage, frame.isMono, pBuffer);
+                GenICam::gcstring savePath = CImageProcess::SetSavePath(m_strRootDir, frame.cameraName, frame.serialNumber, frame.frameID);
+                CImageProcess::SaveImage<BMP>(pBuffer, savePath);
 
                 m_logger->Log("[ThreadPool] Saved: " + std::string(savePath) + "\t after Queue size:" + std::to_string(m_pFrameQueue->Size()));
             }

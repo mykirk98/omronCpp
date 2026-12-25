@@ -19,10 +19,10 @@
 
 using namespace StApi;
 
-class GigEUtil
+class CGigEUtil
 {
 public:
-    static void UpdateDeviceIPAddress(IStInterface* pInterface, uint32_t deviceIndex, std::string& userDefinedName, std::shared_ptr<Logger> logger);
+    static void UpdateDeviceIPAddress(IStInterface* pInterface, uint32_t deviceIndex, std::string& userDefinedName, std::shared_ptr<CLogger> logger);
 
     static void UpdateHeartbeatTimeout(GenApi::INodeMap* pINodeMap, GenICam::gcstring heartBeatTimeOut);
 

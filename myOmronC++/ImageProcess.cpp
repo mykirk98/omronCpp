@@ -1,6 +1,6 @@
 #include "ImageProcess.h"
 
-std::string ImageProcess::PrintFrameInfo(const CIStStreamBufferPtr& pStreamBuffer, std::string userDefinedName)
+std::string CImageProcess::PrintFrameInfo(const CIStStreamBufferPtr& pStreamBuffer, std::string userDefinedName)
 {
     try
     {
@@ -19,7 +19,7 @@ std::string ImageProcess::PrintFrameInfo(const CIStStreamBufferPtr& pStreamBuffe
     return std::string();
 }
 
-GenICam::gcstring ImageProcess::SetSavePath(const std::string& baseDir, const std::string& cameraName, const std::string& serialNumber, const uint64_t frameID)
+GenICam::gcstring CImageProcess::SetSavePath(const std::string& baseDir, const std::string& cameraName, const std::string& serialNumber, const uint64_t frameID)
 {
     try
     {
@@ -41,7 +41,7 @@ GenICam::gcstring ImageProcess::SetSavePath(const std::string& baseDir, const st
     return GenICam::gcstring();
 }
 
-void ImageProcess::ConvertPixelFormat(IStImage* pSrcImage, bool isMono, CIStImageBufferPtr& pDstBuffer)
+void CImageProcess::ConvertPixelFormat(IStImage* pSrcImage, bool isMono, CIStImageBufferPtr& pDstBuffer)
 {
     try
     {
@@ -64,7 +64,7 @@ void ImageProcess::ConvertPixelFormat(IStImage* pSrcImage, bool isMono, CIStImag
     }
 }
 
-Mat ImageProcess::ConvertToMat(IStImage* pImage)
+Mat CImageProcess::ConvertToMat(IStImage* pImage)
 {
     {
         // Check the pixelformat of the input image

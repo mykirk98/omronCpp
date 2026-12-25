@@ -9,7 +9,7 @@
 using namespace StApi;
 using namespace GenApi;
 
-class NodeMapUtil
+class CNodeMapUtil
 {
 public:
     /* @brief Display all nodes in the node map

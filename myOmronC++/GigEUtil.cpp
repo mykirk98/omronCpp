@@ -1,6 +1,6 @@
 ﻿#include "GigEUtil.h"
 
-void GigEUtil::UpdateDeviceIPAddress(IStInterface* pInterface, uint32_t deviceIndex, std::string& userDefinedName, std::shared_ptr<Logger> logger)
+void CGigEUtil::UpdateDeviceIPAddress(IStInterface* pInterface, uint32_t deviceIndex, std::string& userDefinedName, std::shared_ptr<CLogger> logger)
 {
     GenApi::CNodeMapPtr pINodeMap(pInterface->GetIStPort()->GetINodeMap());
     std::string serialNumber = pInterface->GetIStDeviceInfo(deviceIndex)->GetSerialNumber().c_str();
@@ -27,8 +27,8 @@ void GigEUtil::UpdateDeviceIPAddress(IStInterface* pInterface, uint32_t deviceIn
 
     std::string strInput;
 
-    std::unordered_map<std::string, std::pair<std::string, std::string>>::const_iterator it = cameraMap.find(serialNumber.c_str());
-    if (it != cameraMap.end())
+    std::unordered_map<std::string, std::pair<std::string, std::string>>::const_iterator it = CAMERA_MAP.find(serialNumber.c_str());
+    if (it != CAMERA_MAP.end())
     {
         strInput = it->second.first;
         userDefinedName = it->second.second;
@@ -83,7 +83,7 @@ void GigEUtil::UpdateDeviceIPAddress(IStInterface* pInterface, uint32_t deviceIn
     }
 }
 
-void GigEUtil::UpdateHeartbeatTimeout(GenApi::INodeMap* pINodeMap, GenICam::gcstring heartBeatTimeOut)
+void CGigEUtil::UpdateHeartbeatTimeout(GenApi::INodeMap* pINodeMap, GenICam::gcstring heartBeatTimeOut)
 {
     std::string unit;
 
@@ -118,7 +118,7 @@ void GigEUtil::UpdateHeartbeatTimeout(GenApi::INodeMap* pINodeMap, GenICam::gcst
     std::cout << "New Heartbeat Timeout" << unit << "=" << pDeviceLinkHeartbeatTimeout->ToString() << std::endl;
 }
 
-IStDeviceReleasable* GigEUtil::CreateIStDeviceByIPAddress(IStInterface* pIStInterface, const int64_t nDeviceIPAddress)
+IStDeviceReleasable* CGigEUtil::CreateIStDeviceByIPAddress(IStInterface* pIStInterface, const int64_t nDeviceIPAddress)
 {
     pIStInterface->UpdateDeviceList();
 

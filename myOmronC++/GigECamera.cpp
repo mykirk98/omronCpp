@@ -1,27 +1,27 @@
 #include "GigECamera.h"
 
-GigECamera::GigECamera(std::string rootDir, std::shared_ptr<Logger> logger)
+CGigECamera::CGigECamera(std::string rootDir, std::shared_ptr<CLogger> logger)
     : m_pInterface(nullptr),
       m_strRootDir(rootDir),
-      pICommandTriggerSoftware(nullptr),
+      m_pICommandTriggerSoftware(nullptr),
       m_strSerialNumber(""),
       m_strUDFName(""),
       m_logger(logger)
 {
 }
 
-GigECamera::~GigECamera()
+CGigECamera::~CGigECamera()
 {
     StopAcquisition();
 }
 
-bool GigECamera::Initialize(IStInterface* pInterface, uint32_t iFaceDeviceIdx)
+bool CGigECamera::Initialize(IStInterface* pInterface, uint32_t iFaceDeviceIdx)
 {
     try
     {
         m_pInterface = pInterface;
         m_logger->Log("Device " + std::to_string(iFaceDeviceIdx) + " : " + std::string(m_pInterface->GetIStDeviceInfo(iFaceDeviceIdx)->GetDisplayName()) + " connecting...\n");
-        GigEUtil::UpdateDeviceIPAddress(m_pInterface, iFaceDeviceIdx, m_strUDFName, m_logger);
+        CGigEUtil::UpdateDeviceIPAddress(m_pInterface, iFaceDeviceIdx, m_strUDFName, m_logger);
 
         GenApi::CIntegerPtr pGevDeviceForceIPAddress(m_pInterface->GetIStPort()->GetINodeMap()->GetNode(GEV_DEVICE_FORCE_IP_ADDRESS));
         const int64_t nDeviceIPAddress = pGevDeviceForceIPAddress->GetValue();
@@ -33,7 +33,7 @@ bool GigECamera::Initialize(IStInterface* pInterface, uint32_t iFaceDeviceIdx)
 #else
             usleep(1000 * 1000); // 1000 * 1000 us
 #endif
-            IStDeviceReleasable* pDeviceReleasable(GigEUtil::CreateIStDeviceByIPAddress(m_pInterface, nDeviceIPAddress));
+            IStDeviceReleasable* pDeviceReleasable(CGigEUtil::CreateIStDeviceByIPAddress(m_pInterface, nDeviceIPAddress));
             if (pDeviceReleasable != NULL)
             {
                 m_pDevice.Reset(pDeviceReleasable);
@@ -50,13 +50,13 @@ bool GigECamera::Initialize(IStInterface* pInterface, uint32_t iFaceDeviceIdx)
         // Get the INodeMap interface pointer for the camera settings.
         GenApi::CNodeMapPtr pINodeMap(m_pDevice->GetRemoteIStPort()->GetINodeMap());
         // Set the TriggerSelector to FrameStart.
-        NodeMapUtil::SetTriggerMode(pINodeMap, TRIGGER_SELECTOR_FRAME_START, TRIGGER_MODE_ON, TRIGGER_SOURCE_SOFTWARE);
+        CNodeMapUtil::SetTriggerMode(pINodeMap, TRIGGER_SELECTOR_FRAME_START, TRIGGER_MODE_ON, TRIGGER_SOURCE_SOFTWARE);
         // Set the ICommand interface pointer for the TriggerSoftware node.
-        pICommandTriggerSoftware = pINodeMap->GetNode(TRIGGER_SOFTWARE);
+        m_pICommandTriggerSoftware = pINodeMap->GetNode(TRIGGER_SOFTWARE);
 
         m_pDataStream = m_pDevice->CreateIStDataStream(0);
 
-        RegisterCallback(m_pDataStream, &GigECamera::OnStCallbackMethod, this);
+        RegisterCallback(m_pDataStream, &CGigECamera::OnStCallbackMethod, this);
 
         m_logger->Log("[" + m_strUDFName + "] initialized successfully.");
         return true;
@@ -68,7 +68,7 @@ bool GigECamera::Initialize(IStInterface* pInterface, uint32_t iFaceDeviceIdx)
     }
 }
 
-void GigECamera::StartAcquisition()
+void CGigECamera::StartAcquisition()
 {
     try
     {
@@ -84,7 +84,7 @@ void GigECamera::StartAcquisition()
     }
 }
 
-void GigECamera::StopAcquisition()
+void CGigECamera::StopAcquisition()
 {
     try
     {
@@ -100,7 +100,7 @@ void GigECamera::StopAcquisition()
     }
 }
 
-void GigECamera::FreeRunCapture()
+void CGigECamera::FreeRunCapture()
 {
     // A while loop for acquiring data and checking status.
     // Here, the acquisition runs until it reaches the assigned numbers of frames.
@@ -117,42 +117,42 @@ void GigECamera::FreeRunCapture()
     }
 }
 
-void GigECamera::ExecuteTrigger()
+void CGigECamera::ExecuteTrigger()
 {
-    pICommandTriggerSoftware->Execute();
+    m_pICommandTriggerSoftware->Execute();
 }
 
-void GigECamera::SetFrameQueue(std::shared_ptr<ThreadSafeQueue<FrameData>> pFrameQueue)
+void CGigECamera::SetFrameQueue(std::shared_ptr<CThreadSafeQueue<FrameData>> pFrameQueue)
 {
     m_pFrameQueue = pFrameQueue;
 }
 
-void GigECamera::SetCVMatQueue(std::shared_ptr<ThreadSafeQueue<cv::Mat>> pCVMatQueue)
+void CGigECamera::SetCVMatQueue(std::shared_ptr<CThreadSafeQueue<cv::Mat>> pCVMatQueue)
 {
     m_pCVMatQueue = pCVMatQueue;
 }
 
-const std::string& GigECamera::GetUserDefinedName()
+const std::string& CGigECamera::GetUserDefinedName()
 {
     return m_strUDFName;
 }
 
-const std::string& GigECamera::GetSerialNumber()
+const std::string& CGigECamera::GetSerialNumber()
 {
     return m_strSerialNumber;
 }
 
-void GigECamera::OnStCallbackMethod(IStCallbackParamBase* pIStCallbackParamBase, void* pvContext)
+void CGigECamera::OnStCallbackMethod(IStCallbackParamBase* pIStCallbackParamBase, void* pvContext)
 {
     if (pvContext)
     {
-        // pvContext is a pointer to the TriggerCamera instance
-        static_cast<GigECamera*>(pvContext)->OnCallback(pIStCallbackParamBase);
-        // NOTE: static_cast is used here to convert the void pointer back to TriggerCamera pointer
+        // pvContext is a pointer to the CGigECamera instance
+        static_cast<CGigECamera*>(pvContext)->OnCallback(pIStCallbackParamBase);
+        // NOTE: static_cast is used here to convert the void pointer back to CGigECamera pointer
     }
 }
 
-void GigECamera::OnCallback(IStCallbackParamBase* pCallbackParam)
+void CGigECamera::OnCallback(IStCallbackParamBase* pCallbackParam)
 {
     try
     {
@@ -176,7 +176,7 @@ void GigECamera::OnCallback(IStCallbackParamBase* pCallbackParam)
                 const EStPixelFormatNamingConvention_t ePFNC = pImage->GetImagePixelFormat();
                 const IStPixelFormatInfo* const pPixelFormatInfo = GetIStPixelFormatInfo(ePFNC);
 
-                m_logger->Log(ImageProcess::PrintFrameInfo(pStreamBuffer, m_strUDFName));
+                m_logger->Log(CImageProcess::PrintFrameInfo(pStreamBuffer, m_strUDFName));
 
                 FrameData frame;
                 frame.pImage = pImage;
@@ -189,7 +189,7 @@ void GigECamera::OnCallback(IStCallbackParamBase* pCallbackParam)
                 if (m_pFrameQueue)
                     m_pFrameQueue->Push(frame);
 
-                Mat mat = ImageProcess::ConvertToMat(pImage);
+                Mat mat = CImageProcess::ConvertToMat(pImage);
                 if (m_pCVMatQueue)
                     m_pCVMatQueue->Push(mat);
 
@@ -212,16 +212,16 @@ void GigECamera::OnCallback(IStCallbackParamBase* pCallbackParam)
     }
 }
 
-// Example usage of GigECamera class
+// Example usage of CGigECamera class
 /*
     CStApiAutoInit stApiAutoInit;
     CIStSystemPtr pSystem(CreateIStSystem(StSystemVendor_Default, StInterfaceType_GigEVision));
 
-    GigECamera camera;
+    CGigECamera camera;
     if (camera.Initialize(pSystem->GetIStInterface(1), 0))
     {
         camera.StartAcquisition();
-        camera.pICommandTriggerSoftware->Execute(); // software trigger, once per image
+        camera.ExecuteTrigger(); // software trigger, once per image
         camera.StopAcquisition();
     }
 */

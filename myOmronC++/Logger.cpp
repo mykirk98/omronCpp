@@ -1,25 +1,25 @@
 #include "Logger.h"
 
-Logger::Logger()
+CLogger::CLogger()
     : m_running(false)
 {
 }
 
-Logger::~Logger()
+CLogger::~CLogger()
 {
     Stop();
 }
 
-void Logger::Start()
+void CLogger::Start()
 {
     if (m_running)
         return;
 
     m_running = true;
-    m_thread = std::thread(&Logger::Run, this);
+    m_thread = std::thread(&CLogger::Run, this);
 }
 
-void Logger::Stop()
+void CLogger::Stop()
 {
     if (!m_running)
         return;
@@ -34,12 +34,12 @@ void Logger::Stop()
     }
 }
 
-void Logger::Log(const std::string& message)
+void CLogger::Log(const std::string& message)
 {
     m_logQueue.Push(message);
 }
 
-void Logger::Run()
+void CLogger::Run()
 {
     while (m_running)
     {

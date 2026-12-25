@@ -3,7 +3,7 @@
 ## Purpose
 Controls multiple Omron GigE cameras via StApi (Omron camera SDK) and GenICam.
 Real-time image capture runs in per-camera threads; frames flow through
-`ThreadSafeQueue<FrameData>` into `ImageSaverThreadPool` for async disk writes.
+`CThreadSafeQueue<FrameData>` into `CImageSaverThreadPool` for async disk writes.
 
 ## SDKs & Dependencies
 - **Omron StApi SDK** — camera discovery, configuration, frame acquisition
@@ -18,14 +18,14 @@ A file is named after its class without the `C` prefix: `CLightManager` is in `L
 
 | Class | Responsibility |
 |---|---|
-| `GigEManager` | Top-level coordinator: initializes StApi, discovers cameras, manages `GigECamera` instances and their threads |
-| `GigECamera` | Wraps a single camera: configures trigger mode, grabs frames |
-| `ThreadSafeQueue<T>` | Mutex + condition-variable queue used between capture threads and the saver pool |
-| `ImageSaverThreadPool` | Fixed thread pool that dequeues `FrameData` and saves to disk |
-| `Logger` | Dedicated logging thread to avoid blocking hot paths |
-| `ImageProcess` | 프레임 정보 출력, 포맷 변환, 다중 포맷 저장 등 이미지 처리 유틸리티 |
-| `NodeMapUtil` | 카메라 노드맵 조회·저장·로드 및 트리거 모드 설정 유틸리티 |
-| `GigEUtil` | GigE Vision IP 주소 업데이트, 하트비트 타임아웃, 디바이스 생성 유틸리티 |
+| `CGigEManager` | Top-level coordinator: initializes StApi, discovers cameras, manages `CGigECamera` instances and their threads |
+| `CGigECamera` | Wraps a single camera: configures trigger mode, grabs frames |
+| `CThreadSafeQueue<T>` | Mutex + condition-variable queue used between capture threads and the saver pool |
+| `CImageSaverThreadPool` | Fixed thread pool that dequeues `FrameData` and saves to disk |
+| `CLogger` | Dedicated logging thread to avoid blocking hot paths |
+| `CImageProcess` | 프레임 정보 출력, 포맷 변환, 다중 포맷 저장 등 이미지 처리 유틸리티 |
+| `CNodeMapUtil` | 카메라 노드맵 조회·저장·로드 및 트리거 모드 설정 유틸리티 |
+| `CGigEUtil` | GigE Vision IP 주소 업데이트, 하트비트 타임아웃, 디바이스 생성 유틸리티 |
 | `CLightManager` + `ILightController` | Factory-pattern light controller abstraction (built, but not used by the camera code yet) |
 | `CLightFactory` | 런타임 등록 기반 조명 컨트롤러 싱글톤 팩토리 |
 | `CLCP24100SS` / `CLCP100DC` | Concrete light controller implementations |
@@ -36,12 +36,12 @@ A file is named after its class without the `C` prefix: `CLightManager` is in `L
 ## Architecture Notes
 
 **Threading / producer-consumer pattern:**
-Each `GigECamera` runs a capture thread that pushes `FrameData` into `ThreadSafeQueue`.
-`ImageSaverThreadPool` workers pop from the queue and write files asynchronously.
-`Logger` has its own dedicated thread so logging never blocks the capture path.
+Each `CGigECamera` runs a capture thread that pushes `FrameData` into `CThreadSafeQueue`.
+`CImageSaverThreadPool` workers pop from the queue and write files asynchronously.
+`CLogger` has its own dedicated thread so logging never blocks the capture path.
 
 **Save directory:**
-`main.cpp` passes `HOME_PC_DIRECTORY` (`config.h`) to `GigEManager` after `path::ExpandHome`
+`main.cpp` passes `HOME_PC_DIRECTORY` (`config.h`) to `CGigEManager` after `path::ExpandHome`
 replaces its leading `~` with the `HOME` environment variable. The code does not create the directory.
 
 **Build targets:**

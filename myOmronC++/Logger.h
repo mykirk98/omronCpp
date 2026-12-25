@@ -6,11 +6,11 @@
 #include <string>
 #include <thread>
 
-class Logger
+class CLogger
 {
 public:
-    Logger();
-    ~Logger();
+    CLogger();
+    ~CLogger();
 
     void Start();
     void Stop();
@@ -23,5 +23,5 @@ private:
 
     std::atomic<bool> m_running;
     std::thread m_thread;
-    ThreadSafeQueue<std::string> m_logQueue;
+    CThreadSafeQueue<std::string> m_logQueue;
 };

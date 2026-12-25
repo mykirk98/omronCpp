@@ -18,14 +18,14 @@ struct FrameData
 };
 
 template <typename T>
-class ThreadSafeQueue
+class CThreadSafeQueue
 {
 public:
-    ThreadSafeQueue()
+    CThreadSafeQueue()
     {
     }
 
-    ~ThreadSafeQueue()
+    ~CThreadSafeQueue()
     {
     }
 

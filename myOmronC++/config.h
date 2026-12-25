@@ -4,7 +4,7 @@
 
 //---------------------------------------------------------------------------------------------------//
 //----------------------------------------CAMERA CONFIGURATION---------------------------------------//
-const std::unordered_map<std::string, std::pair<std::string, std::string>> cameraMap = {
+const std::unordered_map<std::string, std::pair<std::string, std::string>> CAMERA_MAP = {
     {"25J7712", {"192.168.6.16", "Endoscope_Side_Camera"}},
     {"25A9284", {"192.168.7.17", "Endoscope_Robot_Endoscope_Camera"}},
     {"25G8727", {"192.168.5.15", "Endoscope_Robot_Camera"}},

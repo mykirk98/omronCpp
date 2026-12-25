@@ -9,16 +9,16 @@
 #include <thread>
 #include <vector>
 
-/*  @brief GigEManager class for managing multiple GigE Workers. */
-class GigEManager
+/*  @brief CGigEManager class for managing multiple GigE Workers. */
+class CGigEManager
 {
 public:
-    /*  @brief Constructor for GigEManager. */
-    explicit GigEManager(std::string rootDir);
-    /*  @brief Destructor for GigEManager. */
-    ~GigEManager();
+    /*  @brief Constructor for CGigEManager. */
+    explicit CGigEManager(std::string rootDir);
+    /*  @brief Destructor for CGigEManager. */
+    ~CGigEManager();
 
-    /*  @brief Initialize the GigEManager and its workers. */
+    /*  @brief Initialize the CGigEManager and its workers. */
     bool Initialize();
     /*  @brief Start all GigE Workers. */
     void StartAll();
@@ -34,29 +34,29 @@ public:
 
 protected:
 private:
-    void CameraLoop(std::shared_ptr<GigECamera> camera);
+    void CameraLoop(std::shared_ptr<CGigECamera> camera);
     /*	@brief Initialize StApi */
     CStApiAutoInit m_stApiAutoInit;
     /*  @brief Print the status of all GigE Workers. */
     CIStSystemPtr m_pSystem;
-    /*	@brief vector of GigECamera objects representing the GigE cameras. */
-    std::vector<std::shared_ptr<GigECamera>> m_cameras;
-    /*	@brief Map of GigECamera objects indexed by camera name. */
-    std::map<std::string, std::shared_ptr<GigECamera>> m_cameraMap;
+    /*	@brief vector of CGigECamera objects representing the GigE cameras. */
+    std::vector<std::shared_ptr<CGigECamera>> m_cameras;
+    /*	@brief Map of CGigECamera objects indexed by camera name. */
+    std::map<std::string, std::shared_ptr<CGigECamera>> m_cameraMap;
     /*	@brief Vector of threads for running GigE camera loops.*/
     std::vector<std::thread> m_threads;
 
-    /*	@brief Flag to indicate whether the GigEManager is running. */
+    /*	@brief Flag to indicate whether the CGigEManager is running. */
     std::atomic<bool> m_running;
     /*	@brief Base path to save images. */
     std::string m_strRootDir;
 
     /*	@brief Frame queue for managing image frames. */
-    std::shared_ptr<ThreadSafeQueue<FrameData>> m_pFrameQueue;
+    std::shared_ptr<CThreadSafeQueue<FrameData>> m_pFrameQueue;
     /* @brief CVMat queue for managing OpenCV Mat images. */
-    std::shared_ptr<ThreadSafeQueue<cv::Mat>> m_pCVMatQueue;
+    std::shared_ptr<CThreadSafeQueue<cv::Mat>> m_pCVMatQueue;
     /*	@brief Thread pool for saving images. */
-    std::shared_ptr<ImageSaverThreadPool> m_pImageSaverThreadPool;
+    std::shared_ptr<CImageSaverThreadPool> m_pImageSaverThreadPool;
     /*	@brief Logger thread for logging messages. */
-    std::shared_ptr<Logger> m_logger;
+    std::shared_ptr<CLogger> m_logger;
 };

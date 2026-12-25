@@ -16,7 +16,7 @@ int main()
         return -1;
     }
 
-    GigEManager manager(path::ExpandHome(HOME_PC_DIRECTORY, pszHome));
+    CGigEManager manager(path::ExpandHome(HOME_PC_DIRECTORY, pszHome));
 
     if (!manager.Initialize())
     {
