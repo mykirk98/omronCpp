@@ -75,8 +75,6 @@ add_library(myOmronCore STATIC
     LightManager.cpp
     Logger.cpp
     NodeMapUtil.cpp
-    # PathToGuiAdapter.cpp is left out: it needs PathQueue.h and the
-    # GUI_ZeroMQ_Sync project, neither of which is in this repository.
 )
 target_include_directories(myOmronCore PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_include_directories(myOmronCore SYSTEM PUBLIC ${OpenCV_INCLUDE_DIRS})

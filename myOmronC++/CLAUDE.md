@@ -26,7 +26,6 @@ Versions and install locations are listed in the root `CLAUDE.md`.
 | `ImageProcess` | 프레임 정보 출력, 포맷 변환, 다중 포맷 저장 등 이미지 처리 유틸리티 |
 | `NodeMapUtil` | 카메라 노드맵 조회·저장·로드 및 트리거 모드 설정 유틸리티 |
 | `GigEUtil` | GigE Vision IP 주소 업데이트, 하트비트 타임아웃, 디바이스 생성 유틸리티 |
-| `PathToGuiAdapter` | 경로 메시지를 큐에서 GUI 동기화 매니저로 전달하는 어댑터 스레드 (빌드에서 제외: `PathQueue.h`와 `GUI_ZeroMQ_Sync`가 레포에 없음) |
 | `LightManager` + `ILightController` | Factory-pattern light controller abstraction (built, but not used by the camera code yet) |
 | `LightFactory` | 런타임 등록 기반 조명 컨트롤러 싱글톤 팩토리 |
 | `LCP24100SS` / `LCP100DC` | Concrete light controller implementations |
