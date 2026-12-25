@@ -105,14 +105,6 @@ void GigEManager::StopAll()
     m_threads.clear();
 }
 
-// void GigEManager::TriggerAll()
-//{
-//     for (std::shared_ptr<GigEWorker>& worker : m_workers)
-//     {
-//         worker->Trigger();
-//     }
-// }
-
 void GigEManager::TriggerSingle(int index)
 {
     if (index >= 0 && index < static_cast<int>(m_cameras.size()))

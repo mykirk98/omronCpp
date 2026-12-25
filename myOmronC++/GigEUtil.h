@@ -5,13 +5,6 @@
 #include <StApi_TL.h>
 #include <unordered_map>
 
-// #if defined(_WIN32_WINNT_WIN8) && (_WIN32_WINNT_WIN8 <= WINVER)
-// #include <WinSock2.h>	//AF_INET
-// #include <ws2tcpip.h>	//inet_pton
-// #else
-// #include <WinSock2.h> // For inet_addr
-// #endif
-// #pragma comment(lib, "Ws2_32.lib")
 #ifdef _WIN32
 #include <WinSock2.h>              // AF_INET, inet_addr
 #include <ws2tcpip.h>              // inet_pton, etc.

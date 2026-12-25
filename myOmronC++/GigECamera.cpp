@@ -113,7 +113,6 @@ void GigECamera::FreeRunCapture()
         {
             // If yes, we create a IStImage object for further image handling.
             IStImage* pImage = pStreamBuffer->GetIStImage();
-            // ImageProcess::PrintFrameInfo(pStreamBuffer, m_strUDFName);
         }
     }
 }
@@ -195,7 +194,6 @@ void GigECamera::OnCallback(IStCallbackParamBase* pCallbackParam)
                     m_pCVMatQueue->Push(mat);
 
                 m_logger->Log("[" + m_strUDFName + "] CV::Mat Queue size: " + std::to_string(m_pCVMatQueue->Size()));
-                // m_logger->Log("[" + m_strUDFName + "] Image converted to OpenCV Mat.");
 #ifdef _WIN32
                 Sleep(75);
 #else

@@ -69,7 +69,7 @@ bool LCP100DC::open(const std::string& port, unsigned long baud)
     timeouts.WriteTotalTimeoutMultiplier = 10;
     SetCommTimeouts(hSerial_, &timeouts);
 #else
-    fd_ = ::open(port.c_str(), O_RDWR | O_NOCTTY /* | O_SYNC */);
+    fd_ = ::open(port.c_str(), O_RDWR | O_NOCTTY);
     if (fd_ < 0)
     {
         return false;

@@ -25,8 +25,7 @@ public:
     void StartAll();
     /*  @brief Stop all GigE Workers. */
     void StopAll();
-    /*  @brief Trigger all GigE Workers to capture an image. */
-    // void TriggerAll();		//TODO: Later, PTP support for parallel triggering
+    // TODO: TriggerAll(), later with PTP support for parallel triggering
     /*	@brief Trigger single GigE Worker by index.
     @param index The index of the GigE Worker to trigger. */
     void TriggerSingle(int index);

@@ -1,5 +1,4 @@
 ﻿#include "LightFactory.h"
-// #include <algorithm>
 
 LightFactory& LightFactory::instance()
 {

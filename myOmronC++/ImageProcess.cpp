@@ -73,8 +73,6 @@ Mat ImageProcess::ConvertToMat(IStImage* pImage)
         if (pPixelFormatInfo->IsMono() || pPixelFormatInfo->IsBayer())
         {
             // Check the size of the image
-            // const size_t nImageWidth = pImage->GetImageWidth();
-            // const size_t nImageHeight = pImage->GetImageHeight();
             const int width = static_cast<int>(pImage->GetImageWidth());
             const int height = static_cast<int>(pImage->GetImageHeight());
             int type = CV_8UC1;
@@ -83,7 +81,6 @@ Mat ImageProcess::ConvertToMat(IStImage* pImage)
                 type = CV_16UC1;
             }
 
-            // Mat mat(nImageHeight, nImageWidth, type);
             Mat mat(height, width, type);
             const size_t bufferSize = mat.rows * mat.cols * mat.elemSize() * mat.channels();
             memcpy(mat.ptr(), pImage->GetImageBuffer(), bufferSize);

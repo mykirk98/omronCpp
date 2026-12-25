@@ -52,13 +52,3 @@ private:
     /* @brief Map of model creators */
     std::unordered_map<std::string, Creator> creators_map_;
 };
-
-//// Optional: static registration helper (easy registration through a global or static object)
-// class LightFactoryRegistrar
-//{
-// public:
-//     LightFactoryRegistrar(const std::string& name, LightFactory::Creator creator)
-//     {
-//         LightFactory::instance().registerModel(name, std::move(creator));
-//     }
-// };
