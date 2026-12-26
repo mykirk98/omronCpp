@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include <StApi_IP.h>
 #include <StApi_TL.h>
@@ -25,6 +26,13 @@ struct KnownCamera
  * @return The first camera of the table
  */
 KnownCamera GetKnownCamera();
+
+/**
+ * @brief Read all bytes of an image.
+ * @param image Image to read
+ * @return The bytes, row by row
+ */
+std::vector<uint8_t> GetPixels(const StApi::IStImage& image);
 
 /**
  * @brief Network interface with one camera, simulated in memory. The camera takes over the IP address that the code under test forces on it.
@@ -64,8 +72,8 @@ public:
     bool IsExecuted(const std::string& sName) const;
 
     /**
-     * @brief Deliver an image to the code that registered for new buffers. Its pixels are all zero.
-     * @param frameID Number of the frame
+     * @brief Deliver an image whose bytes all hold the frame number, and overwrite it once its buffer is given back.
+     * @param frameID Number of the frame, below 255
      * @param pixelFormat Format of the image
      */
     void DeliverImage(uint64_t frameID, StApi::EStPixelFormatNamingConvention_t pixelFormat);
@@ -84,6 +92,7 @@ public:
 private:
     GenApi::CNodePtr GetNode(const std::string& sName) const;
     void ConnectMocks();
+    void FillImage(uint8_t value);
     void AnnounceBuffer();
 
     StApi::CStApiAutoInit m_stApi;

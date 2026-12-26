@@ -3,30 +3,51 @@
 #include <StApi_TL.h>
 #include <chrono>
 #include <condition_variable>
+#include <memory>
 #include <mutex>
 #include <queue>
+#include <string>
+#include <utility>
 
 using namespace StApi;
 
+/**
+ * @brief Deleter for an image buffer that the SDK created.
+ */
+struct ImageBufferDeleter
+{
+    /**
+     * @brief Give the buffer back to the SDK.
+     * @param pBuffer Buffer to release
+     */
+    void operator()(IStImageBufferReleasable* pBuffer) const
+    {
+        pBuffer->Release();
+    }
+};
+
+/**
+ * @brief Received image with the details needed to save it.
+ */
 struct FrameData
 {
-    IStImage* pImage = nullptr;
-    std::string sSerialNumber;
-    uint64_t frameID = 0;
-    std::string sCameraName;
-    bool bMono = false;
+    std::unique_ptr<IStImageBufferReleasable, ImageBufferDeleter> pImage; ///< Copy of the received image
+    std::string sSerialNumber;                                            ///< Serial number of the camera
+    uint64_t frameID = 0;                                                 ///< Number that the camera gave the frame
+    std::string sCameraName;                                              ///< Name of the camera
+    bool bMono = false;                                                   ///< Whether the image is monochrome
 };
 
 template <typename T>
 class CThreadSafeQueue
 {
 public:
-    void Push(const T& item)
+    void Push(T item)
     {
         // ensure thread safety when pushing an item into the queue
         std::lock_guard<std::mutex> lock(m_mutex);
-        // copy of the item is pushed into the queue
-        m_queue.push(item);
+        // the queue takes the item over
+        m_queue.push(std::move(item));
         // notify one waiting consumer that a new item is available
         m_cv.notify_one();
     }
@@ -39,7 +60,7 @@ public:
         if (m_cv.wait_for(lock, timeout, [this]() { return !m_queue.empty(); }))
         {
             // retrieve the front item from the queue
-            item = m_queue.front();
+            item = std::move(m_queue.front());
             // remove the front item from the queue
             m_queue.pop();
             return true;

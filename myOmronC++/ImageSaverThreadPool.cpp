@@ -63,7 +63,7 @@ void CImageSaverThreadPool::WorkerLoop()
             try
             {
                 CIStImageBufferPtr pBuffer(CreateIStImageBuffer());
-                CImageProcess::ConvertPixelFormat(frame.pImage, frame.bMono, pBuffer);
+                CImageProcess::ConvertPixelFormat(frame.pImage->GetIStImage(), frame.bMono, pBuffer);
                 GenICam::gcstring savePath = CImageProcess::SetSavePath(m_sRootDir, frame.sCameraName, frame.sSerialNumber, frame.frameID);
                 CImageProcess::SaveImage<BMP>(pBuffer, savePath);
 

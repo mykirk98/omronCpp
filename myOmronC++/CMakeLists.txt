@@ -104,6 +104,7 @@ add_executable(unit_tests
     tests/unit/GigEUtil_test.cpp
     tests/unit/HomePath_test.cpp
     tests/unit/ImageProcess_test.cpp
+    tests/unit/ImageSaverThreadPool_test.cpp
     tests/unit/LightFactory_test.cpp)
 target_link_libraries(unit_tests PRIVATE myOmronCore GTest::gmock_main)
 gtest_discover_tests(unit_tests)
