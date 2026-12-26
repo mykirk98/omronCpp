@@ -4,6 +4,8 @@
 #include <thread>
 #include <utility>
 
+#include "ImageProcess.h"
+
 CGigECamera::CGigECamera(std::string sRootDir, std::shared_ptr<CLogger> pLogger)
     : m_pInterface(nullptr),
       m_sRootDir(sRootDir),
@@ -132,11 +134,6 @@ void CGigECamera::SetFrameQueue(std::shared_ptr<CThreadSafeQueue<FrameData>> pFr
     m_pFrameQueue = pFrameQueue;
 }
 
-void CGigECamera::SetCVMatQueue(std::shared_ptr<CThreadSafeQueue<cv::Mat>> pCVMatQueue)
-{
-    m_pCVMatQueue = pCVMatQueue;
-}
-
 const std::string& CGigECamera::GetUserDefinedName()
 {
     return m_sUDFName;
@@ -199,12 +196,6 @@ void CGigECamera::QueueImage(const CIStStreamBufferPtr& pStreamBuffer)
         frame.sCameraName = GetUserDefinedName();
         frame.bMono = GetIStPixelFormatInfo(pImage->GetImagePixelFormat())->IsMono();
         m_pFrameQueue->Push(std::move(frame));
-    }
-
-    if (m_pCVMatQueue)
-    {
-        m_pCVMatQueue->Push(CImageProcess::ConvertToMat(pImage));
-        m_pLogger->Log("[" + m_sUDFName + "] CV::Mat Queue size: " + std::to_string(m_pCVMatQueue->Size()));
     }
 }
 

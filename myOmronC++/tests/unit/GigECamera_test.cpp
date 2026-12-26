@@ -21,14 +21,12 @@ protected:
     void SetUp() override
     {
         m_camera.SetFrameQueue(m_pFrameQueue);
-        m_camera.SetCVMatQueue(m_pImageQueue);
         ASSERT_TRUE(m_camera.Initialize(m_device.GetInterface(), 0));
     }
 
     const KnownCamera m_known{GetKnownCamera()};
     CFakeCamera m_device{m_known.sSerialNumber, m_known.sHostAddress};
     std::shared_ptr<CThreadSafeQueue<FrameData>> m_pFrameQueue{std::make_shared<CThreadSafeQueue<FrameData>>()};
-    std::shared_ptr<CThreadSafeQueue<cv::Mat>> m_pImageQueue{std::make_shared<CThreadSafeQueue<cv::Mat>>()};
     CGigECamera m_camera{"", std::make_shared<CLogger>()};
 };
 
@@ -87,21 +85,11 @@ TEST_F(CGigECameraTest, shouldMarkColorFrame)
     EXPECT_FALSE(frame.bMono);
 }
 
-TEST_F(CGigECameraTest, shouldQueueConvertedImage)
-{
-    m_device.DeliverImage(1, StApi::StPFNC_BayerRG8);
-
-    cv::Mat image;
-    ASSERT_TRUE(m_pImageQueue->PopWithTimeout(image, std::chrono::milliseconds(0)));
-    EXPECT_EQ(image.type(), CV_8UC3);
-}
-
 TEST_F(CGigECameraTest, shouldIgnoreBufferWithoutImage)
 {
     m_device.DeliverEmptyBuffer();
 
     EXPECT_TRUE(m_pFrameQueue->IsEmpty());
-    EXPECT_TRUE(m_pImageQueue->IsEmpty());
 }
 
 TEST_F(CGigECameraTest, shouldGiveBufferBackAfterEachEvent)
@@ -113,7 +101,7 @@ TEST_F(CGigECameraTest, shouldGiveBufferBackAfterEachEvent)
     EXPECT_EQ(m_device.GetBuffersInUse(), 0);
 }
 
-TEST(GigECameraWithoutQueuesTest, shouldReceiveImage)
+TEST(GigECameraWithoutQueueTest, shouldReceiveImage)
 {
     const KnownCamera known = GetKnownCamera();
     CFakeCamera device{known.sSerialNumber, known.sHostAddress};
