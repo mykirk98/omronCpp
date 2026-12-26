@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <thread>
+#include <utility>
 
 CGigECamera::CGigECamera(std::string sRootDir, std::shared_ptr<CLogger> pLogger)
     : m_pInterface(nullptr),
@@ -187,15 +188,17 @@ void CGigECamera::QueueImage(const CIStStreamBufferPtr& pStreamBuffer)
     IStImage* pImage = pStreamBuffer->GetIStImage();
     m_pLogger->Log(CImageProcess::PrintFrameInfo(pStreamBuffer, m_sUDFName));
 
-    FrameData frame;
-    frame.pImage = pImage;
-    frame.sSerialNumber = GetSerialNumber();
-    frame.frameID = pStreamBuffer->GetIStStreamBufferInfo()->GetFrameID();
-    frame.sCameraName = GetUserDefinedName();
-    frame.bMono = GetIStPixelFormatInfo(pImage->GetImagePixelFormat())->IsMono();
     if (m_pFrameQueue)
     {
-        m_pFrameQueue->Push(frame);
+        FrameData frame;
+        // The SDK writes later frames into the stream buffer as soon as the callback ends.
+        frame.pImage.reset(CreateIStImageBuffer());
+        frame.pImage->CopyImage(pImage);
+        frame.sSerialNumber = GetSerialNumber();
+        frame.frameID = pStreamBuffer->GetIStStreamBufferInfo()->GetFrameID();
+        frame.sCameraName = GetUserDefinedName();
+        frame.bMono = GetIStPixelFormatInfo(pImage->GetImagePixelFormat())->IsMono();
+        m_pFrameQueue->Push(std::move(frame));
     }
 
     if (m_pCVMatQueue)

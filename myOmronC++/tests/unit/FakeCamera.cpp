@@ -4,6 +4,7 @@
 #include <cstring>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 #include <arpa/inet.h>
 #include <gmock/gmock.h>
@@ -76,6 +77,12 @@ KnownCamera GetKnownCamera()
     return {sSerialNumber, assigned.first, assigned.second, ToText(ToNumber(assigned.first) ^ 1U)};
 }
 
+std::vector<uint8_t> GetPixels(const StApi::IStImage& image)
+{
+    const auto* pFirst = static_cast<const uint8_t*>(image.GetImageBuffer());
+    return {pFirst, pFirst + image.GetImageLinePitch() * image.GetImageHeight()};
+}
+
 CFakeCamera::CFakeCamera(const std::string& sSerialNumber, const std::string& sHostAddress)
     : m_pImage(StApi::CreateIStImageBuffer())
 {
@@ -114,7 +121,7 @@ bool CFakeCamera::IsExecuted(const std::string& sName) const
 void CFakeCamera::DeliverImage(uint64_t frameID, StApi::EStPixelFormatNamingConvention_t pixelFormat)
 {
     m_pImage->CreateBuffer(IMAGE_WIDTH, IMAGE_HEIGHT, pixelFormat);
-    std::memset(m_pImage->GetBufferPtr(), 0, m_pImage->GetBufferSize());
+    FillImage(static_cast<uint8_t>(frameID));
     ON_CALL(m_bufferInfo, IsImagePresent).WillByDefault(Return(true));
     ON_CALL(m_bufferInfo, GetFrameID).WillByDefault(Return(frameID));
     AnnounceBuffer();
@@ -172,9 +179,18 @@ void CFakeCamera::ConnectMocks()
         ++m_iBuffersInUse;
         return &m_buffer;
     });
-    ON_CALL(m_buffer, Release).WillByDefault([this] { --m_iBuffersInUse; });
+    ON_CALL(m_buffer, Release).WillByDefault([this] {
+        --m_iBuffersInUse;
+        // The SDK writes later frames into a buffer that it gets back.
+        FillImage(UINT8_MAX);
+    });
     ON_CALL(m_buffer, GetIStStreamBufferInfo).WillByDefault(Return(&m_bufferInfo));
     ON_CALL(m_buffer, GetIStImage).WillByDefault([this] { return m_pImage->GetIStImage(); });
+}
+
+void CFakeCamera::FillImage(uint8_t value)
+{
+    std::memset(m_pImage->GetBufferPtr(), value, m_pImage->GetBufferSize());
 }
 
 void CFakeCamera::AnnounceBuffer()

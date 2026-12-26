@@ -1,12 +1,16 @@
 #include "GigECamera.h"
 
 #include <chrono>
+#include <cstdint>
 #include <memory>
 
+#include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
 #include "FakeCamera.h"
 #include "ThreadSafeQueue.h"
+
+using testing::Each;
 
 /**
  * @brief Fixture with a camera that is connected to a simulated device.
@@ -58,6 +62,20 @@ TEST_F(CGigECameraTest, shouldQueueReceivedFrame)
     EXPECT_EQ(frame.sSerialNumber, m_known.sSerialNumber);
     EXPECT_EQ(frame.sCameraName, m_known.sName);
     EXPECT_TRUE(frame.bMono);
+}
+
+TEST_F(CGigECameraTest, shouldKeepPixelsOfEachFrame)
+{
+    m_device.DeliverImage(1, StApi::StPFNC_Mono8);
+    m_device.DeliverImage(2, StApi::StPFNC_Mono8);
+
+    for (const uint64_t frameID : {1, 2})
+    {
+        FrameData frame;
+        ASSERT_TRUE(m_pFrameQueue->PopWithTimeout(frame, std::chrono::milliseconds(0)));
+        EXPECT_EQ(frame.frameID, frameID);
+        EXPECT_THAT(GetPixels(*frame.pImage->GetIStImage()), Each(frameID));
+    }
 }
 
 TEST_F(CGigECameraTest, shouldMarkColorFrame)
