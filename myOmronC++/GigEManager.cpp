@@ -6,7 +6,6 @@ CGigEManager::CGigEManager(std::string sRootDir)
 {
     m_pLogger = std::make_shared<CLogger>();
     m_pFrameQueue = std::make_shared<CThreadSafeQueue<FrameData>>();
-    m_pCVMatQueue = std::make_shared<CThreadSafeQueue<cv::Mat>>();
     m_pImageSaverThreadPool = std::make_shared<CImageSaverThreadPool>(5, m_sRootDir, m_pFrameQueue, m_pLogger);
 }
 
@@ -35,8 +34,6 @@ bool CGigEManager::Initialize()
                 {
                     const std::string& sCameraName = pCamera->GetUserDefinedName(); // TODO: check how sCameraName is determined at this point
                     pCamera->SetFrameQueue(m_pFrameQueue);
-                    // TODO: set up the OpenCV Mat queue
-                    pCamera->SetCVMatQueue(m_pCVMatQueue);
                     m_cameras.push_back(pCamera);
                     m_cameraMap[sCameraName] = pCamera;
                 }
