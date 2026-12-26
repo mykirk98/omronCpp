@@ -3,7 +3,6 @@
 #include <StApi_TL.h>
 
 #include "GigEUtil.h"
-#include "ImageProcess.h"
 #include "Logger.h"
 #include "NodeMapUtil.h"
 #include "ThreadSafeQueue.h"
@@ -32,8 +31,6 @@ public:
 
     void SetFrameQueue(std::shared_ptr<CThreadSafeQueue<FrameData>> pFrameQueue);
 
-    void SetCVMatQueue(std::shared_ptr<CThreadSafeQueue<cv::Mat>> pCVMatQueue);
-
     const std::string& GetUserDefinedName();
     const std::string& GetSerialNumber();
 
@@ -51,7 +48,6 @@ private:
 
     GenApi::CCommandPtr m_pICommandTriggerSoftware;
     std::shared_ptr<CThreadSafeQueue<FrameData>> m_pFrameQueue;
-    std::shared_ptr<CThreadSafeQueue<cv::Mat>> m_pCVMatQueue;
 
     std::string m_sRootDir;
     std::string m_sSerialNumber;

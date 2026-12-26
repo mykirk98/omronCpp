@@ -58,8 +58,6 @@ private:
 
     /*	@brief Frame queue for managing image frames. */
     std::shared_ptr<CThreadSafeQueue<FrameData>> m_pFrameQueue;
-    /* @brief CVMat queue for managing OpenCV Mat images. */
-    std::shared_ptr<CThreadSafeQueue<cv::Mat>> m_pCVMatQueue;
     /*	@brief Thread pool for saving images. */
     std::shared_ptr<CImageSaverThreadPool> m_pImageSaverThreadPool;
     /*	@brief Logger thread for logging messages. */
