@@ -137,7 +137,7 @@ Item {
                 {
                     "tag": "not judged",
                     "index": 2,
-                    "text": "good/001.png · 판정 안 함"
+                    "text": "bent/000.png · 판정 안 함"
                 }
             ];
         }

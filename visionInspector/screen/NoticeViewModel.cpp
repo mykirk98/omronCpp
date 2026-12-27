@@ -102,6 +102,23 @@ void CNoticeViewModel::Clear()
     emit Changed();
 }
 
+void CNoticeViewModel::ClearResultNotSaved()
+{
+    if (m_notice.has_value() && std::holds_alternative<ResultNotSaved>(*m_notice))
+    {
+        Clear();
+    }
+}
+
+void CNoticeViewModel::ClearReferenceUnreadable(Mode mode)
+{
+    const ReferenceUnreadable* const pUnreadable = m_notice.has_value() ? std::get_if<ReferenceUnreadable>(&*m_notice) : nullptr;
+    if (pUnreadable != nullptr && pUnreadable->mode == mode)
+    {
+        Clear();
+    }
+}
+
 void CNoticeViewModel::InvokeAction()
 {
     if (!m_notice.has_value())

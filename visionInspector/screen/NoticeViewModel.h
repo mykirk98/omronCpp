@@ -6,6 +6,7 @@
 #include <QString>
 #include <QtQml/qqmlregistration.h>
 
+#include "Mode.h"
 #include "Notice.h"
 
 /**
@@ -46,6 +47,17 @@ public:
      * @brief Remove the notice, if there is one.
      */
     void Clear();
+
+    /**
+     * @brief Remove the notice that the results were not saved, and leave any other one.
+     */
+    void ClearResultNotSaved();
+
+    /**
+     * @brief Remove the notice that the reference of a mode could not be read, and leave any other one.
+     * @param mode Mode that has a reference again.
+     */
+    void ClearReferenceUnreadable(Mode mode);
 
     /**
      * @brief Remove the notice and ask for what its button says, if there is a notice.

@@ -21,7 +21,7 @@ enum class Truth
  */
 enum class Mismatch
 {
-    Missed,    ///< A defective part that is OK or was not judged
+    Missed,    ///< A defective part that is OK or could not be compared with the reference
     FalseAlarm ///< A good part that is NG
 };
 
@@ -40,7 +40,7 @@ struct InspectionItem
 /**
  * @brief Compare the verdict of an image with what the part really is.
  * @param item Line of the list.
- * @return How the verdict is wrong, or nothing in every other case.
+ * @return How the verdict is wrong, or nothing in every other case, such as without a reference.
  */
 [[nodiscard]] std::optional<Mismatch> GetMismatch(const InspectionItem& item) noexcept;
 

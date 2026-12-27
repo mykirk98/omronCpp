@@ -13,12 +13,16 @@ TEST(InspectionItemTest, shouldBeMissedWhenADefectIsOk)
     EXPECT_EQ(GetMismatch(MakeItem(Truth::Defect, OK)), Mismatch::Missed);
 }
 
-TEST(InspectionItemTest, shouldBeMissedWhenADefectIsNotJudged)
+TEST(InspectionItemTest, shouldBeMissedWhenADefectCouldNotBeJudged)
 {
-    for (const CInspectionResult& result : {NO_REFERENCE, SIZE_DIFFERS, PART_NOT_FOUND})
-    {
-        EXPECT_EQ(GetMismatch(MakeItem(Truth::Defect, result)), Mismatch::Missed);
-    }
+    EXPECT_EQ(GetMismatch(MakeItem(Truth::Defect, SIZE_DIFFERS)), Mismatch::Missed);
+    EXPECT_EQ(GetMismatch(MakeItem(Truth::Defect, PART_NOT_FOUND)), Mismatch::Missed);
+}
+
+TEST(InspectionItemTest, shouldHaveNoMismatchWithoutAReference)
+{
+    EXPECT_EQ(GetMismatch(MakeItem(Truth::Defect, NO_REFERENCE)), std::nullopt);
+    EXPECT_EQ(GetMismatch(MakeItem(Truth::Good, NO_REFERENCE)), std::nullopt);
 }
 
 TEST(InspectionItemTest, shouldBeAFalseAlarmWhenAGoodPartIsNg)

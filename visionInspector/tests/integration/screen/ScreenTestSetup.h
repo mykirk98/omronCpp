@@ -75,7 +75,7 @@ public:
     [[nodiscard]] QString GetScreenshotFolder() const;
 
     /**
-     * @brief Show nine images: NG with seven regions, OK, without a reference, unreadable, not inspected, a missed defect, a false alarm, without a part, and a broken one that is not inspected.
+     * @brief Show nine images: NG with seven regions, OK, a defect without a reference, unreadable, not inspected, a missed defect, a false alarm, without a part, and a broken one that is not inspected.
      */
     Q_INVOKABLE void ShowExamples();
 
