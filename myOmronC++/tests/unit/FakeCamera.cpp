@@ -115,6 +115,11 @@ bool CFakeCamera::IsConnected() const noexcept
     return m_bConnected;
 }
 
+int CFakeCamera::GetStartCount() const noexcept
+{
+    return m_iStartCount;
+}
+
 std::string CFakeCamera::GetSetting(const std::string& sName) const
 {
     return GenApi::CValuePtr{GetNode(sName)}->ToString().c_str();
@@ -186,6 +191,7 @@ void CFakeCamera::ConnectMocks()
     ON_CALL(m_device, GetIStDeviceInfo).WillByDefault(Return(&m_deviceInfo));
     ON_CALL(m_device, GetRemoteIStPort).WillByDefault(Return(&m_cameraPort));
     ON_CALL(m_device, CreateIStDataStream).WillByDefault(Return(&m_dataStream));
+    ON_CALL(m_device, AcquisitionStart).WillByDefault([this] { ++m_iStartCount; });
     ON_CALL(m_device, Release).WillByDefault([this] { m_bConnected = false; });
 
     ConnectStreamMocks();

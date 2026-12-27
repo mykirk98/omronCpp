@@ -70,6 +70,12 @@ public:
     bool IsConnected() const noexcept;
 
     /**
+     * @brief Get how often the camera was told to start capturing.
+     * @return Number of starts
+     */
+    int GetStartCount() const noexcept;
+
+    /**
      * @brief Read a setting of the network interface or of the camera.
      * @param sName Name of the node
      * @return Its value as text, such as `On` or `192.168.0.1`
@@ -124,5 +130,6 @@ private:
     StApi::IStCallback* m_pCallback{nullptr};
     bool m_bPluggedIn{true};
     bool m_bConnected{false};
+    int m_iStartCount{0};
     int m_iBuffersInUse{0};
 };

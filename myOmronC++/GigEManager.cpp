@@ -18,8 +18,8 @@ bool CGigEManager::Initialize()
 {
     try
     {
+        DisconnectAll();
         m_pLogger->Start();
-        m_pImageSaverThreadPool->Start();
 
         m_pSystem = CreateIStSystem(StSystemVendor_Default, StInterfaceType_GigEVision);
         for (uint32_t ifaceIdx = 0; ifaceIdx < m_pSystem->GetInterfaceCount(); ++ifaceIdx)
@@ -56,7 +56,13 @@ bool CGigEManager::Initialize()
 
 void CGigEManager::StartAll()
 {
-    m_running = true;
+    if (m_running.exchange(true))
+    {
+        return;
+    }
+
+    m_pLogger->Start();
+    m_pImageSaverThreadPool->Start();
     for (std::shared_ptr<CGigECamera>& pCamera : m_cameras)
     {
         try
@@ -74,7 +80,11 @@ void CGigEManager::StartAll()
 
 void CGigEManager::StopAll()
 {
-    m_running = false;
+    if (!m_running.exchange(false))
+    {
+        return;
+    }
+
     for (std::thread& thread : m_threads)
     {
         if (thread.joinable())
@@ -90,6 +100,15 @@ void CGigEManager::StopAll()
     m_pLogger->Log("[GigEManager] All cameras stopped successfully.");
     m_pLogger->Stop();
     m_threads.clear();
+}
+
+void CGigEManager::DisconnectAll()
+{
+    StopAll();
+    // A camera must not outlive its system.
+    m_cameraMap.clear();
+    m_cameras.clear();
+    m_pSystem.Reset();
 }
 
 void CGigEManager::TriggerSingle(int iIndex)

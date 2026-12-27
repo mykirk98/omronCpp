@@ -23,9 +23,9 @@ public:
     CGigEManager(CGigEManager&&) = delete;
     CGigEManager& operator=(CGigEManager&&) = delete;
 
-    /*  @brief Initialize the CGigEManager and its workers. */
+    /*  @brief Find the cameras and connect to them, after stopping and disconnecting those found before. */
     bool Initialize();
-    /*  @brief Start all GigE Workers. */
+    /*  @brief Start all GigE Workers, unless they are running. */
     void StartAll();
     /*  @brief Stop all GigE Workers. */
     void StopAll();
@@ -40,6 +40,7 @@ public:
 protected:
 private:
     void CameraLoop(std::shared_ptr<CGigECamera> pCamera);
+    void DisconnectAll();
     /*	@brief Initialize StApi */
     CStApiAutoInit m_stApiAutoInit;
     /*  @brief Print the status of all GigE Workers. */

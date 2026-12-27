@@ -24,9 +24,9 @@ public:
     CImageSaverThreadPool(CImageSaverThreadPool&&) = delete;
     CImageSaverThreadPool& operator=(CImageSaverThreadPool&&) = delete;
 
-    /* @brief Start the thread pool */
+    /* @brief Start the thread pool, unless it is running */
     void Start();
-    /* @brief Stop the thread pool */
+    /* @brief Save the frames that are still waiting, then stop the thread pool */
     void Stop();
 
 protected:
@@ -34,6 +34,8 @@ private:
     /* @brief WorkerLoop function */
     void WorkerLoop();
 
+    /* @brief Number of threads in the pool */
+    size_t m_threadCount;
     /* @brief Thread pool for saving images */
     std::vector<std::thread> m_workers;
     /* @brief FrameQueue object for managing image frames */
