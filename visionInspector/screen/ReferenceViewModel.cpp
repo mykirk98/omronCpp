@@ -19,6 +19,7 @@
 #include "JobThread.h"
 #include "LocalTime.h"
 #include "Mode.h"
+#include "PathText.h"
 #include "Progress.h"
 #include "ReferenceCreation.h"
 #include "ReferenceInfo.h"
@@ -29,12 +30,6 @@ using namespace Qt::StringLiterals;
 static std::filesystem::path GetPath(const QUrl& folder)
 {
     return folder.toLocalFile().toStdString();
-}
-
-/** @brief Write a path for a person to read. */
-static QString GetPathText(const std::filesystem::path& path)
-{
-    return QString::fromStdString(path.string());
 }
 
 /** @brief Write a time for a person to read, without the seconds. */

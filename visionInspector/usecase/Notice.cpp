@@ -8,18 +8,10 @@
 #include "ILogger.h"
 #include "LogEvent.h"
 #include "Mode.h"
+#include "Overloaded.h"
 
 namespace
 {
-/**
- * @brief One function for each type of notice. A type without its function does not compile.
- */
-template <typename... Functions>
-struct Overloaded : Functions...
-{
-    using Functions::operator()...;
-};
-
 /**
  * @brief What every notice of one type has in common.
  */
@@ -52,12 +44,6 @@ static NoticeKind GetKind(const Notice& notice) noexcept
         notice);
 }
 
-/** @brief Name a mode the way the settings file does. */
-static std::string GetModeName(Mode mode)
-{
-    return mode == Mode::Live ? "live" : "dataset";
-}
-
 /** @brief Read the values of a notice under their names in the log. */
 static std::vector<LogField> GetFields(const Notice& notice)
 {
@@ -76,7 +62,7 @@ static std::vector<LogField> GetFields(const Notice& notice)
                                                               {.key = "inspected_count", .sValue = std::to_string(value.inspectedCount)}}; },
             [](const FolderHasNoImages&) { return Fields{}; },
             [](const LastFolderMissing& value) { return Fields{{.key = "folder", .sValue = value.folder.string()}}; },
-            [](const ReferenceUnreadable& value) { return Fields{{.key = "mode", .sValue = GetModeName(value.mode)}}; },
+            [](const ReferenceUnreadable& value) { return Fields{{.key = "mode", .sValue = std::string{GetModeName(value.mode)}}}; },
             [](const SettingsUnreadable&) { return Fields{}; },
             [](const UnexpectedError& value) { return Fields{{.key = "log_file", .sValue = value.logFile.string()}}; },
         },

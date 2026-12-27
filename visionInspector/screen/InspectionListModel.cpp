@@ -47,12 +47,6 @@ struct Badge
 };
 } // namespace
 
-/** @brief Tell whether an image was inspected but its file could not be read. */
-static bool IsUnreadable(const InspectionItem& item) noexcept
-{
-    return item.result && item.result->GetVerdict() == Verdict::Unreadable;
-}
-
 /** @brief Look up the badge of a result, which is empty for an image that was not inspected or could not be read. */
 static Badge GetBadge(const std::optional<CInspectionResult>& result)
 {

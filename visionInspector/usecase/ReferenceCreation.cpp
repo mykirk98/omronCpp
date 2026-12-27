@@ -178,12 +178,6 @@ static TooFewImages ReportTooFewImages(ILogger& logger, size_t usableCount, cons
     return TooFewImages{.usableCount = usableCount};
 }
 
-/** @brief Name a mode the way the settings file does. */
-static std::string GetModeName(Mode mode)
-{
-    return mode == Mode::Live ? "live" : "dataset";
-}
-
 CReferenceCreation::CReferenceCreation(const IImageFolder& lister, const IImageReader& reader, CReferenceShelf& references, const IClock& clock, ILogger& logger)
     : m_lister{lister},
       m_reader{reader},
@@ -249,14 +243,14 @@ std::expected<ReferenceCreated, ReferenceCreationFailure> CReferenceCreation::Sa
 {
     if (const std::expected<void, std::string> saved = m_references.Replace(mode, std::move(reference)); !saved)
     {
-        LogEvent(m_logger, LogLevel::Error, "reference_not_saved", {{.key = "mode", .sValue = GetModeName(mode)}, {.key = "cause", .sValue = saved.error()}});
+        LogEvent(m_logger, LogLevel::Error, "reference_not_saved", {{.key = "mode", .sValue = std::string{GetModeName(mode)}}, {.key = "cause", .sValue = saved.error()}});
         return std::unexpected{ReferenceNotSaved{}};
     }
 
     const ReferenceInfo info = m_references.GetInfo(mode).value();
     const size_t excludedCount = usedCount - static_cast<size_t>(info.iImageCount);
     LogEvent(m_logger, LogLevel::Info, "reference_created",
-             {{.key = "mode", .sValue = GetModeName(mode)},
+             {{.key = "mode", .sValue = std::string{GetModeName(mode)}},
               {.key = "reference", .sValue = info.sName},
               {.key = "image_count", .sValue = std::to_string(info.iImageCount)},
               {.key = "excluded_count", .sValue = std::to_string(excludedCount)}});

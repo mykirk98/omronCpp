@@ -43,3 +43,9 @@ struct InspectionItem
  * @return How the verdict is wrong, or nothing in every other case.
  */
 [[nodiscard]] std::optional<Mismatch> GetMismatch(const InspectionItem& item) noexcept;
+
+/**
+ * @brief Tell whether an image was inspected but its file could not be read.
+ * @param item Line of the list.
+ */
+[[nodiscard]] bool IsUnreadable(const InspectionItem& item) noexcept;

@@ -27,6 +27,7 @@
 #include "Mode.h"
 #include "Notice.h"
 #include "NoticeViewModel.h"
+#include "PathText.h"
 #include "Progress.h"
 #include "ReferenceViewModel.h"
 #include "Reinspection.h"
@@ -38,12 +39,6 @@
 #include "Summary.h"
 
 using namespace Qt::StringLiterals;
-
-/** @brief Write a path for a person to read. */
-static QString GetPathText(const std::filesystem::path& path)
-{
-    return QString::fromStdString(path.string());
-}
 
 /** @brief Write a rate as whole percent and with its numbers, or an empty text when there is none. */
 static QString GetRateText(const std::optional<Rate>& rate)

@@ -153,7 +153,7 @@ void CSelectionViewModel::FollowLatest()
 void CSelectionViewModel::SelectFirstUnreadable()
 {
     const std::vector<InspectionItem>& items = m_pList->GetItems();
-    const auto unreadable = std::ranges::find_if(items, [](const InspectionItem& item) { return item.result && item.result->GetVerdict() == Verdict::Unreadable; });
+    const auto unreadable = std::ranges::find_if(items, IsUnreadable);
     if (unreadable != items.end())
     {
         Select(static_cast<int>(std::ranges::distance(items.begin(), unreadable)));
