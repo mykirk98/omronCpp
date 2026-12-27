@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -43,8 +44,9 @@ public:
     /**
      * @param sSerialNumber Serial number the camera reports
      * @param sHostAddress IP address of the computer, whose subnet has 24 bits
+     * @param missingNode Name of a node that the camera does not have, if one is missing
      */
-    CFakeCamera(const std::string& sSerialNumber, const std::string& sHostAddress);
+    CFakeCamera(const std::string& sSerialNumber, const std::string& sHostAddress, const std::optional<std::string>& missingNode = std::nullopt);
     ~CFakeCamera();
 
     CFakeCamera(const CFakeCamera&) = delete;
@@ -97,6 +99,12 @@ public:
      * @param sCause Description of the failure
      */
     void FailToStopReceivingOnce(const std::string& sCause);
+
+    /**
+     * @brief Make a setting of the network interface or of the camera read-only.
+     * @param sName Name of the node
+     */
+    void LockSetting(const std::string& sName);
 
     /**
      * @brief Read a setting of the network interface or of the camera.

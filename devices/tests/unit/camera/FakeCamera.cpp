@@ -2,6 +2,8 @@
 
 #include <cstdint>
 #include <cstring>
+#include <optional>
+#include <regex>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -66,6 +68,13 @@ static constexpr const char* CAMERA_NODES = R"(
   <Command Name="TriggerSoftware"><pValue>TriggerSoftwareDone</pValue><CommandValue>1</CommandValue></Command>
   <Integer Name="TriggerSoftwareDone"><Value>0</Value></Integer>)";
 
+static std::string GetCameraDocument(const std::optional<std::string>& missingNode)
+{
+    // Renamed instead of cut out, because the category of the saved settings refers to nodes by name.
+    const std::string sNodes = missingNode.has_value() ? std::regex_replace(CAMERA_NODES, std::regex{*missingNode}, "Other$&") : CAMERA_NODES;
+    return DOCUMENT_START + sNodes + DOCUMENT_END;
+}
+
 static uint32_t ToNumber(const std::string& sAddress)
 {
     return ntohl(inet_addr(sAddress.c_str()));
@@ -88,11 +97,11 @@ std::vector<uint8_t> GetPixels(const StApi::IStImage& image)
     return {pFirst, pFirst + image.GetImageLinePitch() * image.GetImageHeight()};
 }
 
-CFakeCamera::CFakeCamera(const std::string& sSerialNumber, const std::string& sHostAddress)
+CFakeCamera::CFakeCamera(const std::string& sSerialNumber, const std::string& sHostAddress, const std::optional<std::string>& missingNode)
     : m_pImage(StApi::CreateIStImageBuffer())
 {
     m_interfaceNodes._LoadXMLFromString((std::string{DOCUMENT_START} + INTERFACE_NODES + DOCUMENT_END).c_str());
-    m_cameraNodes._LoadXMLFromString((std::string{DOCUMENT_START} + CAMERA_NODES + DOCUMENT_END).c_str());
+    m_cameraNodes._LoadXMLFromString(GetCameraDocument(missingNode).c_str());
     GenApi::CIntegerPtr{GetNode(GEV_INTERFACE_SUBNET_IP_ADDRESS)}->SetValue(ToNumber(sHostAddress));
 
     ON_CALL(m_deviceInfo, GetSerialNumber).WillByDefault(Return(sSerialNumber.c_str()));
@@ -143,6 +152,11 @@ void CFakeCamera::RefuseToStop(const std::string& sCause)
 void CFakeCamera::FailToStopReceivingOnce(const std::string& sCause)
 {
     m_sStopReceivingFailure = sCause;
+}
+
+void CFakeCamera::LockSetting(const std::string& sName)
+{
+    GetNode(sName)->ImposeAccessMode(GenApi::RO);
 }
 
 std::string CFakeCamera::GetSetting(const std::string& sName) const
