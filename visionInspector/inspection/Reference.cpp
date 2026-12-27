@@ -110,25 +110,31 @@ static void DetachMaps(ReferenceData& data)
     }
 }
 
-static std::vector<LightnessRange> FindLightnessRanges(const std::vector<cv::Mat>& shapes, int iSymmetry)
+/** @brief Make the rules for every other shape, in every position in which it looks the same. */
+static std::vector<CComparison> MakeOtherComparisons(const ReferenceData& data, const CComparison& usual)
 {
-    std::vector<LightnessRange> ranges;
-    for (const cv::Mat& shape : shapes)
+    std::vector<CComparison> comparisons;
+    for (const cv::Mat& shape : data.otherShapes)
     {
-        for (const cv::Mat& turned : part::RotateBySymmetry(shape, iSymmetry))
+        for (const cv::Mat& turned : part::RotateBySymmetry(shape, data.iSymmetry))
         {
-            ranges.push_back(comparison::FindLightnessRange(turned));
+            cv::Mat mean = data.mean.clone();
+            cv::insertChannel(turned, mean, 0);
+            // Where the shape differs, the part may be missing, and the colors of the background tell nothing about the part.
+            cv::Mat open = data.open.clone();
+            open.setTo(0, usual.CompareLightness(mean, usual.GetLightnessRange()) > data.limits[0]);
+            comparisons.push_back(CComparison::Create(mean, data.spread, comparison::FindInside(open)));
         }
     }
-    return ranges;
+    return comparisons;
 }
 
-CReference::CReference(ReferenceData data, part::CReferenceShape shape, cv::Mat inside, CComparison comparison, std::vector<LightnessRange> otherLightnessRanges) noexcept
+CReference::CReference(ReferenceData data, part::CReferenceShape shape, cv::Mat inside, CComparison comparison, std::vector<CComparison> otherComparisons) noexcept
     : m_data{std::move(data)},
       m_shape{std::move(shape)},
       m_inside{std::move(inside)},
       m_comparison{std::move(comparison)},
-      m_otherLightnessRanges{std::move(otherLightnessRanges)}
+      m_otherComparisons{std::move(otherComparisons)}
 {
 }
 
@@ -143,8 +149,8 @@ std::expected<CReference, std::string> CReference::Create(ReferenceData data)
     part::CReferenceShape shape = part::CReferenceShape::Create(data.solid);
     cv::Mat inside = comparison::FindInside(data.open);
     CComparison comparison = CComparison::Create(data.mean, data.spread, inside);
-    std::vector<LightnessRange> otherLightnessRanges = FindLightnessRanges(data.otherShapes, data.iSymmetry);
-    return CReference{std::move(data), std::move(shape), std::move(inside), std::move(comparison), std::move(otherLightnessRanges)};
+    std::vector<CComparison> otherComparisons = MakeOtherComparisons(data, comparison);
+    return CReference{std::move(data), std::move(shape), std::move(inside), std::move(comparison), std::move(otherComparisons)};
 }
 
 const ReferenceData& CReference::GetData() const noexcept
@@ -167,7 +173,7 @@ const CComparison& CReference::GetComparison() const noexcept
     return m_comparison;
 }
 
-const std::vector<LightnessRange>& CReference::GetOtherLightnessRanges() const noexcept
+const std::vector<CComparison>& CReference::GetOtherComparisons() const noexcept
 {
-    return m_otherLightnessRanges;
+    return m_otherComparisons;
 }

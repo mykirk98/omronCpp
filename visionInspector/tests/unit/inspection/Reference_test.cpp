@@ -101,7 +101,7 @@ TEST(ReferenceTest, shouldNotChangeWhenTheMapsOfTheCallerChange)
     EXPECT_TRUE(AreSame(reference->GetShape().GetSolid(), untouched.GetShape().GetSolid()));
     EXPECT_TRUE(AreSame(reference->GetInside(), untouched.GetInside()));
     EXPECT_TRUE(AreSame(reference->GetComparison().GetLightnessRange().highest, untouched.GetComparison().GetLightnessRange().highest));
-    EXPECT_TRUE(AreSame(reference->GetOtherLightnessRanges().at(0).highest, untouched.GetOtherLightnessRanges().at(0).highest));
+    EXPECT_TRUE(AreSame(reference->GetOtherComparisons().at(0).GetLightnessRange().highest, untouched.GetOtherComparisons().at(0).GetLightnessRange().highest));
 }
 
 TEST(ReferenceTest, shouldRejectAnEmptyName)
@@ -370,8 +370,9 @@ TEST(ReferenceTest, shouldKnowTheLightnessRangeOfOtherShapesInEveryPosition)
     ASSERT_TRUE(reference.has_value()) << reference.error();
     std::vector<cv::Point> placesOfHighest;
     std::vector<cv::Point> placesOfLowest;
-    for (const LightnessRange& range : reference->GetOtherLightnessRanges())
+    for (const CComparison& comparison : reference->GetOtherComparisons())
     {
+        const LightnessRange& range = comparison.GetLightnessRange();
         placesOfHighest.push_back(FindBrightPlace(range.highest));
         placesOfLowest.push_back(FindBrightPlace(range.lowest));
         // The highest lightness spreads the square by two cells, and the lowest leaves only the middle of it.
@@ -384,15 +385,84 @@ TEST(ReferenceTest, shouldKnowTheLightnessRangeOfOtherShapesInEveryPosition)
     EXPECT_THAT(placesOfLowest, testing::UnorderedElementsAreArray(places));
 }
 
-TEST(ReferenceTest, shouldHaveOneRangeForEachOtherShapeWithoutSymmetry)
+/** @brief Make values of a part that is the same everywhere, and of another shape that is dark in one place. */
+static ReferenceData MakeDataWithDarkPlace(const cv::Rect& place)
+{
+    ReferenceData data = MakeSampleReferenceData("nut");
+    data.open.setTo(255);
+    data.mean.setTo(cv::Scalar{50.0, 1.0, 0.0});
+    data.spread.setTo(cv::Scalar::all(0.5));
+    data.otherShapes = {MakeLightness(50.0F)};
+    data.otherShapes[0](place).setTo(10.0F);
+    return data;
+}
+
+/** @brief Compare a map without color with another shape, and give the map of the rule for the red. */
+static cv::Mat CompareRedWith(const CComparison& otherShape)
+{
+    return otherShape.Compare(cv::Mat{MAP_SIZE, MAP_SIZE, CV_32FC3, cv::Scalar{50.0, 0.0, 0.0}})[1];
+}
+
+TEST(ReferenceTest, shouldCompareTheColorsOnlyInsideTheOtherShape)
+{
+    ReferenceData data = MakeDataWithDarkPlace({150, 150, 40, 40});
+    data.iSymmetry = 1;
+
+    const std::expected<CReference, std::string> reference = CReference::Create(data);
+
+    ASSERT_TRUE(reference.has_value()) << reference.error();
+    const cv::Mat red = CompareRedWith(reference->GetOtherComparisons().at(0));
+    // The dark place differs by more than the limit up to one cell around it, and the inside begins nine cells farther.
+    EXPECT_EQ(red.at<float>(170, 140), 0.0F);
+    EXPECT_GT(red.at<float>(170, 139), 0.0F);
+    EXPECT_EQ(red.at<float>(170, 199), 0.0F);
+    EXPECT_GT(red.at<float>(170, 200), 0.0F);
+    EXPECT_NEAR(red.at<float>(170, 50), 1.0 / (0.5 + 0.014) / 1.15, 1e-4);
+    // The usual shape has the part there.
+    EXPECT_GT(CompareRedWith(reference->GetComparison()).at<float>(170, 170), 1.0F);
+}
+
+TEST(ReferenceTest, shouldCompareTheColorsWhereTheOtherShapeStaysWithinTheLimit)
+{
+    ReferenceData data = MakeDataWithDarkPlace({150, 150, 40, 40});
+    // The dark place is 40 darker, and the spread allows for 2.
+    data.limits[0] = 40.0 / 2.0 + 0.1;
+
+    const std::expected<CReference, std::string> reference = CReference::Create(data);
+
+    ASSERT_TRUE(reference.has_value()) << reference.error();
+    EXPECT_GT(CompareRedWith(reference->GetOtherComparisons().at(0)).at<float>(170, 170), 1.0F);
+}
+
+TEST(ReferenceTest, shouldTurnTheInsideOfAnOtherShapeWithIt)
+{
+    ReferenceData data = MakeDataWithDarkPlace({50, 150, 40, 40});
+    data.iSymmetry = 4;
+
+    const std::expected<CReference, std::string> reference = CReference::Create(data);
+
+    ASSERT_TRUE(reference.has_value()) << reference.error();
+    ASSERT_EQ(reference->GetOtherComparisons().size(), 4U);
+    for (const CComparison& comparison : reference->GetOtherComparisons())
+    {
+        const cv::Mat dark = comparison.GetLightnessRange().highest < 30.0;
+        const cv::Mat leftOut = CompareRedWith(comparison) == 0.0;
+        EXPECT_GT(cv::countNonZero(dark), 1000);
+        EXPECT_EQ(cv::countNonZero(dark & leftOut), cv::countNonZero(dark));
+        // One place with ten cells around it, away from the edge of the map.
+        EXPECT_LE(cv::countNonZero(leftOut(cv::Rect{30, 30, 290, 290})), 60 * 60);
+    }
+}
+
+TEST(ReferenceTest, shouldCompareWithEachOtherShapeOnceWithoutSymmetry)
 {
     ReferenceData data = MakeSampleReferenceData("nut");
     data.iSymmetry = 1;
     data.otherShapes = {MakeLightness(50.0F), MakeLightness(60.0F)};
-    EXPECT_EQ(CReference::Create(data).value().GetOtherLightnessRanges().size(), 2U);
+    EXPECT_EQ(CReference::Create(data).value().GetOtherComparisons().size(), 2U);
 
     data.otherShapes.clear();
-    EXPECT_TRUE(CReference::Create(data).value().GetOtherLightnessRanges().empty());
+    EXPECT_TRUE(CReference::Create(data).value().GetOtherComparisons().empty());
 }
 
 TEST(SampleReferenceTest, shouldHaveTheGivenName)
