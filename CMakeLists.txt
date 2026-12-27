@@ -18,6 +18,8 @@ option(WITHOUT_CAMERA_SDK "Build as if the camera SDK were not installed" OFF)
 
 enable_testing()
 include(cmake/GoogleTest.cmake)
+# Here as well, because devices/ needs it only where the camera SDK is installed.
+include(cmake/Spdlog.cmake)
 
 add_subdirectory(devices)
 add_subdirectory(visionInspector)
