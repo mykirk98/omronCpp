@@ -26,7 +26,15 @@ ctest --test-dir build --output-on-failure
 - On a computer without the camera SDK, CMake says so and skips the camera code, its tests and `captureConsole`; everything else is built and tested. `-DWITHOUT_CAMERA_SDK=ON` does the same where the SDK is installed
 - `devices/` also builds on its own, with the same commands run from `devices/`; there the build type has no default
 
-The commit gate (format, lint, build, tests) is defined in `.claude/standards/cpp-code-style.md`.
+The commit gate (format, lint, build, tests) is defined in `.claude/standards/cpp-code-style.md`. For QML files it has two more commands, run in the same place after the same configure command:
+
+```bash
+git ls-files -z '*.qml' | xargs -0 -n 1 sh -c 'qmlformat "$0" | diff -q - "$0"'
+cmake --build build --target all_qmllint
+```
+
+- Whoever writes a QML file first runs `qmlformat -i <paths>` with only the files they changed
+- The QML tests save pictures of the window in `build/screenshots/`, to compare with `docs/inspection/mockup.html`
 
 ## Workflow
 

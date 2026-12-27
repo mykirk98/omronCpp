@@ -4,7 +4,7 @@
 # Each folder below is one target, and the folder is that target's include path.
 # A folder collects its own source files, so adding a file changes no CMake file.
 find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs)
-find_package(Qt6 REQUIRED COMPONENTS Core Quick)
+find_package(Qt6 REQUIRED COMPONENTS Core Quick QuickTest)
 
 add_subdirectory(inspection)
 add_subdirectory(usecase)
@@ -21,3 +21,4 @@ qt_standard_project_setup(REQUIRES 6.8)
 set(QT_QML_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/qml")
 add_subdirectory(screen)
 add_subdirectory(tests/unit/screen)
+add_subdirectory(tests/integration/screen)

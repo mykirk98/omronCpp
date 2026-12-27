@@ -1,0 +1,34 @@
+pragma Singleton
+
+import QtQuick
+
+// The colors of the verdicts, and the colors and fonts that several files use. They come from docs/inspection/mockup.html.
+QtObject {
+    readonly property color accent: "#2563eb"
+    readonly property color faintLine: "#eef0f3"
+    readonly property color ink: "#1b2230"
+    readonly property color line: "#d3d7de"
+    readonly property color muted: "#5d6878"
+    readonly property color ng: "#cf362b"
+    readonly property color ngBackground: "#fde9e7"
+    readonly property color notJudged: "#667085"
+    readonly property color notJudgedBackground: "#eceef2"
+    readonly property color ok: "#1c8a4a"
+    readonly property color okBackground: "#e3f4ea"
+    readonly property color panel: "#ffffff"
+    readonly property color view: "#14171c"
+    readonly property color viewText: "#aab2bd"
+
+    readonly property string fixedWidthFont: Qt.platform.os === "osx" ? "Menlo" : "monospace"
+    readonly property int smallText: 12
+    readonly property int text: 13
+
+    // The colors of a verdict: `ok`, `ng`, or any other kind, which is no judgement.
+    function getVerdictColor(kind: string): color {
+        return kind === "ok" ? ok : kind === "ng" ? ng : notJudged;
+    }
+
+    function getVerdictBackground(kind: string): color {
+        return kind === "ok" ? okBackground : kind === "ng" ? ngBackground : notJudgedBackground;
+    }
+}
