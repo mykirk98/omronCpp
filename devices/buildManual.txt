@@ -1,9 +1,7 @@
-1. CMakeLists.txt파일을 만들기
-2. mkdir build
-3. cd build
-4. cmake ..
-5. make
-6. ./captureConsole
+레포 루트에서 실행하기
+1. cmake -S . -B build
+2. cmake --build build
+3. ./build/devices/captureConsole (카메라 SDK가 있어야 만들어짐)
 
 우분투에서 ttyUSB* 포트가 통신이 안될 때 확인해야할 것
 1. ls -l /dev/ttyUSB* -> 내가 포트 번호 재대로 기입했는지 확인하기

@@ -23,6 +23,8 @@ Versions and install locations are listed in the root `CLAUDE.md`.
 
 A folder is the only include path of its library, so the light code cannot include the camera code.
 
+Without the SDK, or with `-DWITHOUT_CAMERA_SDK=ON`, `deviceCamera` and `captureConsole` are not built, and `unit_tests` holds only the tests of `light/` and `app/`.
+
 ## Key Classes
 
 A file is named after its class without the `C` prefix: `CLightManager` is in `LightManager.h`.
