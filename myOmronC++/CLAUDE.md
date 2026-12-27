@@ -47,6 +47,7 @@ replaces its leading `~` with the `HOME` environment variable. The SDK creates m
 
 **Tests without hardware:**
 `tests/unit/FakeCamera.h` simulates a camera behind the SDK interfaces, and
+`tests/unit/FakeSystem.h` makes `CGigEManager` find it instead of searching the network.
 `tests/integration/FakeSerialDevice.h` simulates the serial device of a light controller.
 No test looks for real cameras or opens a real port.
 

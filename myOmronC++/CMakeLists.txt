@@ -100,9 +100,12 @@ include(GoogleTest)
 
 add_executable(unit_tests
     tests/unit/FakeCamera.cpp
+    tests/unit/FakeSystem.cpp
     tests/unit/GigECamera_test.cpp
+    tests/unit/GigEManager_test.cpp
     tests/unit/GigEUtil_test.cpp
     tests/unit/HomePath_test.cpp
+    tests/unit/ImageFolder.cpp
     tests/unit/ImageProcess_test.cpp
     tests/unit/ImageSaverThreadPool_test.cpp
     tests/unit/LightFactory_test.cpp)

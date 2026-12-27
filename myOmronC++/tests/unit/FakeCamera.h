@@ -59,6 +59,17 @@ public:
     StApi::IStInterface* GetInterface() noexcept;
 
     /**
+     * @brief Plug the camera in or unplug it, which the next search for cameras notices.
+     * @param bPluggedIn Whether a search finds the camera
+     */
+    void SetPluggedIn(bool bPluggedIn) noexcept;
+
+    /**
+     * @brief Tell whether the code under test is connected to the camera.
+     */
+    bool IsConnected() const noexcept;
+
+    /**
      * @brief Read a setting of the network interface or of the camera.
      * @param sName Name of the node
      * @return Its value as text, such as `On` or `192.168.0.1`
@@ -92,6 +103,8 @@ public:
 private:
     GenApi::CNodePtr GetNode(const std::string& sName) const;
     void ConnectMocks();
+    void ConnectStreamMocks();
+    void DestroyCallback();
     void FillImage(uint8_t value);
     void AnnounceBuffer();
 
@@ -101,6 +114,7 @@ private:
     GenApi::CNodeMapRef m_cameraNodes;
     testing::NiceMock<CMockPort> m_interfacePort;
     testing::NiceMock<CMockPort> m_cameraPort;
+    testing::NiceMock<CMockInterfaceInfo> m_interfaceInfo;
     testing::NiceMock<CMockDeviceInfo> m_deviceInfo;
     testing::NiceMock<CMockInterface> m_interface;
     testing::NiceMock<CMockDevice> m_device;
@@ -108,5 +122,7 @@ private:
     testing::NiceMock<CMockStreamBufferInfo> m_bufferInfo;
     testing::NiceMock<CMockStreamBuffer> m_buffer;
     StApi::IStCallback* m_pCallback{nullptr};
+    bool m_bPluggedIn{true};
+    bool m_bConnected{false};
     int m_iBuffersInUse{0};
 };
