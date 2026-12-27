@@ -54,7 +54,23 @@ TEST(SummaryTest, shouldCountTheImagesOfEachVerdict)
     EXPECT_EQ(summary.okCount, 4U);
     EXPECT_EQ(summary.ngCount, 3U);
     EXPECT_EQ(summary.notJudgedCount, 2U);
+    EXPECT_EQ(summary.withoutReferenceCount, 0U);
     EXPECT_EQ(summary.unreadableCount, 1U);
+}
+
+TEST(SummaryTest, shouldCountTheImagesWithoutAReferenceAmongThoseThatWereNotJudged)
+{
+    const std::vector<InspectionItem> items{
+        MakeItem(Truth::Defect, NO_REFERENCE),
+        MakeItem(std::nullopt, NO_REFERENCE),
+        MakeItem(Truth::Good, SIZE_DIFFERS),
+        MakeItem(Truth::Good, UNREADABLE),
+        MakeItem(Truth::Good, std::nullopt)};
+
+    const Summary summary = Summarize(items);
+
+    EXPECT_EQ(summary.withoutReferenceCount, 2U);
+    EXPECT_EQ(summary.notJudgedCount, 3U);
 }
 
 TEST(SummaryTest, shouldDivideTheCaughtDefectsByTheDefectsThatCouldBeRead)
@@ -166,6 +182,7 @@ TEST(SummaryCounterTest, shouldForgetARemovedLine)
     const Summary summary = counter.GetSummary();
     EXPECT_EQ(summary.imageCount, 1U);
     EXPECT_EQ(summary.notJudgedCount, 0U);
+    EXPECT_EQ(summary.withoutReferenceCount, 0U);
     EXPECT_THAT(summary.caught, IsRate(1, 1));
 }
 

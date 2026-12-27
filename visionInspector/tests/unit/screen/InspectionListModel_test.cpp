@@ -160,12 +160,12 @@ TEST(InspectionListModelTest, shouldShowEveryVerdictAsTheDesignSays)
 TEST(InspectionListModelTest, shouldMarkOnlyTheWrongVerdicts)
 {
     EXPECT_EQ(ShowMismatch(Truth::Defect, OK), "놓침");
-    EXPECT_EQ(ShowMismatch(Truth::Defect, NO_REFERENCE), "놓침");
     EXPECT_EQ(ShowMismatch(Truth::Defect, SIZE_DIFFERS), "놓침");
     EXPECT_EQ(ShowMismatch(Truth::Defect, PART_NOT_FOUND), "놓침");
     EXPECT_EQ(ShowMismatch(Truth::Good, NG), "잘못 봄");
 
     EXPECT_EQ(ShowMismatch(Truth::Defect, NG), "");
+    EXPECT_EQ(ShowMismatch(Truth::Defect, NO_REFERENCE), "");
     EXPECT_EQ(ShowMismatch(Truth::Defect, UNREADABLE), "");
     EXPECT_EQ(ShowMismatch(Truth::Good, OK), "");
     EXPECT_EQ(ShowMismatch(Truth::Good, PART_NOT_FOUND), "");

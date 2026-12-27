@@ -727,9 +727,8 @@ TEST(SelectionViewModelTest, shouldCompareTheVerdictWithTheTruthLikeTheMockup)
     EXPECT_EQ(ShowTruth("scratch/deep/000.png", Truth::Defect, OK), "정답: 불량 (scratch 폴더) | 불량을 놓쳤습니다 | miss");
 }
 
-TEST(SelectionViewModelTest, shouldSayThatADefectWasMissedWhenItWasNotJudged)
+TEST(SelectionViewModelTest, shouldSayThatADefectWasMissedWhenItCouldNotBeJudged)
 {
-    EXPECT_EQ(ShowTruth("bent/000.png", Truth::Defect, NO_REFERENCE), "정답: 불량 (bent 폴더) | 불량을 놓쳤습니다 | miss");
     EXPECT_EQ(ShowTruth("bent/000.png", Truth::Defect, SIZE_DIFFERS), "정답: 불량 (bent 폴더) | 불량을 놓쳤습니다 | miss");
     EXPECT_EQ(ShowTruth("bent/000.png", Truth::Defect, PART_NOT_FOUND), "정답: 불량 (bent 폴더) | 불량을 놓쳤습니다 | miss");
 }
@@ -739,6 +738,8 @@ TEST(SelectionViewModelTest, shouldCompareNothingWithoutATruthOrAVerdict)
     EXPECT_EQ(ShowTruth("bent/000.png", std::nullopt, OK), " |  | ");
     EXPECT_EQ(ShowTruth("bent/000.png", std::nullopt, NG), " |  | ");
     EXPECT_EQ(ShowTruth("bent/000.png", Truth::Defect, std::nullopt), " |  | ");
+    EXPECT_EQ(ShowTruth("bent/000.png", Truth::Defect, NO_REFERENCE), " |  | ");
+    EXPECT_EQ(ShowTruth("good/000.png", Truth::Good, NO_REFERENCE), " |  | ");
     EXPECT_EQ(ShowTruth("bent/000.png", Truth::Defect, UNREADABLE), " |  | ");
     EXPECT_EQ(ShowTruth("good/000.png", Truth::Good, UNREADABLE), " |  | ");
     EXPECT_EQ(ShowTruth("good/000.png", Truth::Good, PART_NOT_FOUND), " |  | ");
@@ -830,7 +831,7 @@ TEST(SelectionViewModelTest, shouldBeATypeThatQmlReceivesAndFollows)
     EXPECT_EQ(viewModel.GetIndex(), 1);
     session.SetResult(1, NO_REFERENCE);
     QCoreApplication::processEvents();
-    EXPECT_THAT(show(), HasSubstr("none\n판정 안 함\n검사 기준 없음\ntrue\n\n\n정답: 불량 (bent 폴더) / 불량을 놓쳤습니다 / miss"));
+    EXPECT_THAT(show(), HasSubstr("none\n판정 안 함\n검사 기준 없음\ntrue\n\n\n /  / "));
 }
 
 TEST(SelectionViewModelTest, shouldNotBeMadeInQml)

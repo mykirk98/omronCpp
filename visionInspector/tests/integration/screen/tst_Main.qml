@@ -238,7 +238,10 @@ Item {
             verify(shows("검사 기준이 없어 비율을 계산하지 않습니다"));
             verify(!shows("불량을 잡은 비율"));
             verify(!shows("정상을 불량으로 잘못 본 비율"));
+            // A defect that nobody judged was not missed.
             root.window.selection.Select(0);
+            verify(!shows("놓침"));
+            verify(!shows("불량을 놓쳤습니다"));
             save("no-reference");
         }
 
@@ -256,6 +259,7 @@ Item {
             compare(find("level").text, "10");
             mouseClick(slider, 1);
             compare(root.window.inspector.sensitivity, 1);
+            verify(shows("민감도 1 · 「다시 검사」를 누르면 지금 목록을 판정합니다."));
 
             click("reinspectButton");
             waitFor(() => shows("4장을 다시 검사했습니다 · 민감도 1"));
@@ -464,6 +468,32 @@ Item {
             setup.Continue();
             waitFor(() => !root.window.visible);
             compare(root.window.inspector.progressText, "4 / 17");
+        }
+
+        function test_shouldCancelAReferenceWithoutAskingBeforeItCloses() {
+            const normalFolder = getAddress("/images/너트 #1/good");
+            setup.AddNuts(normalFolder, 20);
+            start(root.folder, "금속 너트");
+            const dialog = findChild(root.window, "referenceDialog");
+            click("createButton");
+            tryVerify(() => dialog.opened);
+            findChild(dialog, "nameField").text = "새 검사 기준";
+            dialog.selectFolder(normalFolder);
+            setup.HoldAfterReads(10);
+            // The window behind has a button with this name too.
+            waitForPolish(root.window);
+            mouseClick(setup.FindItems(dialog, "createButton")[0]);
+            waitFor(() => setup.IsWaiting());
+
+            root.window.close();
+            verify(root.window.visible);
+            verify(root.window.reference.creating);
+            verify(!findChild(root.window, "quitDialog").visible);
+
+            setup.Continue();
+            waitFor(() => !root.window.visible);
+            verify(!root.window.reference.creating);
+            compare(root.window.reference.name, "금속 너트");
         }
     }
 }

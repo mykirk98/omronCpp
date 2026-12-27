@@ -23,14 +23,15 @@ struct Rate
  */
 struct Summary
 {
-    size_t imageCount = 0;          ///< Every image of the list
-    size_t inspectedCount = 0;      ///< Images with a verdict, including the unreadable ones
-    size_t okCount = 0;             ///< Images that are OK
-    size_t ngCount = 0;             ///< Images that are NG
-    size_t notJudgedCount = 0;      ///< Images that could be read but not judged
-    size_t unreadableCount = 0;     ///< Images that could not be read
-    std::optional<Rate> caught;     ///< Defective parts that are NG, among those that were inspected and could be read
-    std::optional<Rate> falseAlarm; ///< Good parts that are NG, among those that were inspected and could be read
+    size_t imageCount = 0;            ///< Every image of the list
+    size_t inspectedCount = 0;        ///< Images with a verdict, including the unreadable ones
+    size_t okCount = 0;               ///< Images that are OK
+    size_t ngCount = 0;               ///< Images that are NG
+    size_t notJudgedCount = 0;        ///< Images that could be read but not judged
+    size_t withoutReferenceCount = 0; ///< Images in `notJudgedCount` that were inspected without a reference
+    size_t unreadableCount = 0;       ///< Images that could not be read
+    std::optional<Rate> caught;       ///< Defective parts that are NG, among those that were inspected and could be read
+    std::optional<Rate> falseAlarm;   ///< Good parts that are NG, among those that were inspected and could be read
 };
 
 /**
