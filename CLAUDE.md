@@ -1,12 +1,13 @@
 # Vision Inspection Automation - Project Guide
 
 ## Project Overview
-A machine vision system that manages multiple GigE cameras for real-time control and image capture.
+A machine vision system that manages multiple GigE cameras for real-time control and image capture, and VisionInspector, a desktop program that finds defects of parts in images. VisionInspector inspects the image files of a folder; it cannot use the cameras yet.
 
 ## Tech Stack
 - **C++23**, built with CMake 3.25+ and Apple clang on macOS
 - **Omron Sentech SDK 2.0.1** (StApi + GenICam), installed at `/Library/Frameworks/SentechSDK.framework`
 - **OpenCV 5**, installed with Homebrew
+- **Qt 6.8 or later** (Qt Quick), installed with Homebrew, for the window of VisionInspector
 - **spdlog**, downloaded by CMake at the version pinned in `cmake/Spdlog.cmake`
 - **GoogleTest**, downloaded by CMake at the version pinned in `cmake/GoogleTest.cmake`
 
@@ -25,6 +26,16 @@ ctest --test-dir build --output-on-failure
 - The build type is `RelWithDebInfo` unless `-DCMAKE_BUILD_TYPE=<type>` is given
 - On a computer without the camera SDK, CMake says so and skips the camera code, its tests and `captureConsole`; everything else is built and tested. `-DWITHOUT_CAMERA_SDK=ON` does the same where the SDK is installed
 - `devices/` also builds on its own, with the same commands run from `devices/`; there the build type has no default
+- The tests that inspect the metal nut of the MVTec AD dataset are skipped unless the environment variable `MVTEC_AD_DIR` names the folder of the dataset
+
+Start VisionInspector:
+
+```bash
+open build/visionInspector/app/VisionInspector.app   # macOS
+build/visionInspector/app/VisionInspector            # Linux
+```
+
+It keeps its settings, references, results and logs in `~/Documents/VisionInspector/`. To try it without touching these, start the executable in the bundle (`Contents/MacOS/VisionInspector`) with `HOME` set to another folder, and with `QT_QPA_PLATFORM=offscreen` when no window should open.
 
 The commit gate (format, lint, build, tests) is defined in `.claude/standards/cpp-code-style.md`. For QML files it has two more commands, run in the same place after the same configure command:
 
@@ -56,6 +67,17 @@ devices/             # C++23 camera and light control (see devices/CLAUDE.md)
 └── tests/
     ├── unit/        # GoogleTest unit tests
     └── integration/ # GoogleTest tests against a simulated serial device
+visionInspector/     # C++23 inspection program; each folder is one CMake target
+├── inspection/      # Judgement and references, calculated with OpenCV
+├── usecase/         # What the program does, and the interfaces (`I*.h`) to everything outside it
+├── storage/         # Image, reference, settings and result files
+├── system/          # Clock, folders, log file
+├── screen/          # View models, and the window in QML (qml/)
+├── app/             # main.cpp, which puts the parts together
+└── tests/
+    ├── support/     # Fakes of the interfaces, and drawn test images
+    ├── unit/        # GoogleTest unit tests, in the folders of the sources
+    └── integration/ # Several parts together: files, the window, the started program
 ```
 
 ## References
