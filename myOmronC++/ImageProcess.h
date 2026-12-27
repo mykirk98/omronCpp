@@ -54,26 +54,21 @@ public:
     /*	@brief Convert pixel format of the image to the buffer
     @param pSrcImage : Source image pointer to be converted
     @param bMono : Flag indicating if the image is monochrome
-    @param pDstBuffer : buffer to store the converted image	*/
+    @param pDstBuffer : buffer to store the converted image
+    @throws GenICam::GenericException : The SDK cannot convert the image	*/
     static void ConvertPixelFormat(IStImage* pSrcImage, bool bMono, CIStImageBufferPtr& pDstBuffer);
 
     /* @brief Save the image in the specified format
     @param pImageBuffer : Image buffer containing the image data
-    @param dstDir : Destination directory where the image will be saved */
+    @param dstDir : Destination directory where the image will be saved
+    @throws GenICam::GenericException : The file cannot be written */
     template <typename FORMAT>
     static void SaveImage(CIStImageBufferPtr& pImageBuffer, GenICam::gcstring& dstDir)
     {
-        try
-        {
-            dstDir.append(FORMAT::EXTENSION);
+        dstDir.append(FORMAT::EXTENSION);
 
-            CIStStillImageFilerPtr pStillImageFiler(CreateIStFiler(StFilerType_StillImage));
-            pStillImageFiler->Save(pImageBuffer->GetIStImage(), FORMAT::FILE_FORMAT, dstDir);
-        }
-        catch (const GenICam::GenericException& e)
-        {
-            std::cerr << "[ImageSaverThreadPool] Saving image error: " << e.GetDescription() << std::endl;
-        }
+        CIStStillImageFilerPtr pStillImageFiler(CreateIStFiler(StFilerType_StillImage));
+        pStillImageFiler->Save(pImageBuffer->GetIStImage(), FORMAT::FILE_FORMAT, dstDir);
     }
     /* @brief Convert IStImage to cv::Mat
     @param pImage : Pointer to the IStImage to be converted
