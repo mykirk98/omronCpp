@@ -1,5 +1,6 @@
 #include "ImageFolder.h"
 
+#include <algorithm>
 #include <string>
 
 #include <StApi_IP.h>
@@ -7,9 +8,8 @@
 #include <gtest/gtest.h>
 #include <unistd.h>
 
-CImageFolder::CImageFolder(const KnownCamera& camera)
-    : m_camera(camera),
-      m_path(std::filesystem::path{testing::TempDir()} / ("omron-images-" + std::to_string(getpid()))) // ctest runs tests at the same time
+CImageFolder::CImageFolder()
+    : m_path(std::filesystem::path{testing::TempDir()} / ("omron-images-" + std::to_string(getpid()))) // ctest runs tests at the same time
 {
 }
 
@@ -23,15 +23,26 @@ const std::filesystem::path& CImageFolder::GetPath() const noexcept
     return m_path;
 }
 
-std::filesystem::path CImageFolder::GetFile(uint64_t frameID) const
+std::vector<std::filesystem::path> CImageFolder::GetCaptures() const
 {
-    return m_path / m_camera.sName / (m_camera.sSerialNumber + "-" + std::to_string(frameID) + ".bmp");
+    std::vector<std::filesystem::path> captures;
+    for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator{m_path})
+    {
+        captures.push_back(entry.path());
+    }
+    std::ranges::sort(captures);
+    return captures;
 }
 
-std::vector<uint8_t> CImageFolder::LoadPixels(uint64_t frameID) const
+std::filesystem::path GetImageFile(const std::filesystem::path& folder, const KnownCamera& camera, uint64_t frameID)
+{
+    return folder / camera.sName / (camera.sSerialNumber + "-" + std::to_string(frameID) + ".bmp");
+}
+
+std::vector<uint8_t> LoadPixels(const std::filesystem::path& file)
 {
     const StApi::CIStImageBufferPtr pImage(StApi::CreateIStImageBuffer());
     const StApi::CIStStillImageFilerPtr pFiler(StApi::CreateIStFiler(StApi::StFilerType_StillImage));
-    pFiler->Load(pImage, GetFile(frameID).c_str());
+    pFiler->Load(pImage, file.c_str());
     return GetPixels(*pImage->GetIStImage());
 }

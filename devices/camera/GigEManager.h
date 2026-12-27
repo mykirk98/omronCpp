@@ -18,7 +18,7 @@ class CGigEManager
 {
 public:
     /**
-     * @param sRootDir Folder for the images of all cameras
+     * @param sRootDir Folder in which each capture gets its own folder for the images of all cameras
      * @param pLogger Logger for the cameras and the image saving, never null
      */
     CGigEManager(std::string sRootDir, std::shared_ptr<spdlog::logger> pLogger);
@@ -32,7 +32,7 @@ public:
 
     /*  @brief Find the cameras and connect to them, after stopping and disconnecting those found before. */
     bool Initialize();
-    /*  @brief Start all GigE Workers, unless they are running. */
+    /*  @brief Start all GigE Workers and save their images in a new folder, unless they are running. */
     void StartAll();
     /*  @brief Stop all GigE Workers. */
     void StopAll();
@@ -48,6 +48,7 @@ protected:
 private:
     void CameraLoop(std::shared_ptr<CGigECamera> pCamera);
     void DisconnectAll();
+    void StartImageSaver();
     /*	@brief Initialize StApi */
     CStApiAutoInit m_stApiAutoInit;
     /*  @brief Print the status of all GigE Workers. */
@@ -61,12 +62,12 @@ private:
 
     /*	@brief Flag to indicate whether the CGigEManager is running. */
     std::atomic<bool> m_running;
-    /*	@brief Base path to save images. */
+    /*	@brief Folder that holds the folder of each capture. */
     std::string m_sRootDir;
 
     /*	@brief Frame queue for managing image frames. */
     std::shared_ptr<CThreadSafeQueue<FrameData>> m_pFrameQueue;
-    /*	@brief Thread pool for saving images. */
+    /*	@brief Thread pool for saving the images of the capture that was started last, null before the first one. */
     std::shared_ptr<CImageSaverThreadPool> m_pImageSaverThreadPool;
     /*	@brief Logger shared with the cameras and the thread pool. */
     std::shared_ptr<spdlog::logger> m_pLogger;

@@ -1,11 +1,55 @@
 ﻿#include "GigEManager.h"
 
+#include <ctime>
 #include <expected>
+#include <filesystem>
+#include <iomanip>
+#include <sstream>
+#include <system_error>
 #include <utility>
 
 #include <spdlog/logger.h>
 
 #include "CameraFailure.h"
+
+static std::string GetLocalTime()
+{
+    const std::time_t now = std::time(nullptr);
+    std::tm local{};
+    localtime_r(&now, &local);
+    std::ostringstream text;
+    text << std::put_time(&local, "%Y-%m-%d_%H-%M-%S");
+    return text.str();
+}
+
+static void LogMissingFolder(spdlog::logger& logger, const std::filesystem::path& folder, const std::error_code& error)
+{
+    logger.error("[GigEManager] Failed to create folder {}: {}", folder.string(), error.message());
+}
+
+static std::filesystem::path CreateCaptureFolder(const std::filesystem::path& rootDir, spdlog::logger& logger)
+{
+    const std::string sTime = GetLocalTime();
+    std::filesystem::path folder = rootDir / sTime;
+
+    std::error_code error;
+    std::filesystem::create_directories(rootDir, error);
+    if (error)
+    {
+        LogMissingFolder(logger, rootDir, error);
+        return folder;
+    }
+
+    for (int iNumber = 2; !std::filesystem::create_directory(folder, error) && !error; ++iNumber)
+    {
+        folder = rootDir / (sTime + "-" + std::to_string(iNumber));
+    }
+    if (error)
+    {
+        LogMissingFolder(logger, folder, error);
+    }
+    return folder;
+}
 
 CGigEManager::CGigEManager(std::string sRootDir, std::shared_ptr<spdlog::logger> pLogger)
     : m_sRootDir(sRootDir),
@@ -13,7 +57,6 @@ CGigEManager::CGigEManager(std::string sRootDir, std::shared_ptr<spdlog::logger>
       m_pLogger(std::move(pLogger))
 {
     m_pFrameQueue = std::make_shared<CThreadSafeQueue<FrameData>>();
-    m_pImageSaverThreadPool = std::make_shared<CImageSaverThreadPool>(5, m_sRootDir, m_pFrameQueue, m_pLogger);
 }
 
 CGigEManager::~CGigEManager()
@@ -65,7 +108,7 @@ void CGigEManager::StartAll()
         return;
     }
 
-    m_pImageSaverThreadPool->Start();
+    StartImageSaver();
     bool bAllStarted = true;
     for (std::shared_ptr<CGigECamera>& pCamera : m_cameras)
     {
@@ -89,6 +132,20 @@ void CGigEManager::StartAll()
     {
         m_pLogger->info("[GigEManager] All cameras started successfully.");
     }
+}
+
+void CGigEManager::StartImageSaver()
+{
+    // Images that a camera delivered although it was stopped belong to the capture before this one.
+    if (!m_pFrameQueue->IsEmpty())
+    {
+        m_pImageSaverThreadPool->Start();
+        m_pImageSaverThreadPool->Stop();
+    }
+
+    const std::filesystem::path folder = CreateCaptureFolder(m_sRootDir, *m_pLogger);
+    m_pImageSaverThreadPool = std::make_shared<CImageSaverThreadPool>(5, folder.string(), m_pFrameQueue, m_pLogger);
+    m_pImageSaverThreadPool->Start();
 }
 
 void CGigEManager::StopAll()

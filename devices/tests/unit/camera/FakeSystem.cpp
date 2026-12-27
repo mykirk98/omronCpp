@@ -1,5 +1,7 @@
 #include "FakeSystem.h"
 
+#include <cstddef>
+#include <cstdint>
 #include <stdexcept>
 
 #include <StApi_TL.h>
@@ -20,12 +22,16 @@ StApi::IStSystemReleasable* StApi::CreateIStSystem(EStSystemVendor_t /*vendor*/,
     return g_pSystem->Open();
 }
 
-CFakeSystem::CFakeSystem(CFakeCamera& camera)
+CFakeSystem::CFakeSystem(std::initializer_list<std::reference_wrapper<CFakeCamera>> cameras)
+    : m_cameras(cameras)
 {
-    ON_CALL(m_system, GetInterfaceCount).WillByDefault(Return(1));
-    ON_CALL(m_system, GetIStInterface).WillByDefault(Return(camera.GetInterface()));
-    ON_CALL(m_system, Release).WillByDefault([this, &camera] {
-        EXPECT_FALSE(camera.IsConnected()) << "The system was released before its camera.";
+    ON_CALL(m_system, GetInterfaceCount).WillByDefault(Return(static_cast<uint32_t>(m_cameras.size())));
+    ON_CALL(m_system, GetIStInterface).WillByDefault([this](size_t index) { return m_cameras.at(index).get().GetInterface(); });
+    ON_CALL(m_system, Release).WillByDefault([this] {
+        for (const CFakeCamera& camera : m_cameras)
+        {
+            EXPECT_FALSE(camera.IsConnected()) << "The system was released before its camera.";
+        }
         m_bOpen = false;
     });
     g_pSystem = this;
