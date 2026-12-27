@@ -23,7 +23,7 @@
 #include "ReferenceInfo.h"
 #include "ReferenceShelf.h"
 #include "SampleReference.h"
-#include "Sensitivity.h"
+#include "SampleSettings.h"
 #include "Settings.h"
 #include "SettingsKeeper.h"
 
@@ -39,13 +39,7 @@ static const std::filesystem::path FOLDER = "/datasets/metal_nut";
 /** @brief Make settings of which every value differs from the initial one, except the mode. */
 static Settings MakeUsedSettings(Mode mode)
 {
-    return Settings{.mode = mode, .datasetFolder = FOLDER, .cameraSerial = "SERIAL_A", .sensitivity = CSensitivity::FromLevel(8).value()};
-}
-
-/** @brief Match settings by all their values; a new value in `Settings` breaks the build here. */
-static testing::Matcher<const Settings&> Equals(const Settings& expected)
-{
-    return FieldsAre(expected.mode, expected.datasetFolder, expected.cameraSerial, expected.sensitivity);
+    return Settings{.mode = mode, .datasetFolder = FOLDER, .cameraSerial = "SERIAL_A", .sensitivity = MakeSensitivity(8)};
 }
 
 static testing::Matcher<const Notice&> IsLastFolderMissing()
@@ -156,7 +150,7 @@ TEST_F(CStartupTest, shouldStartWithTheInitialStateWhenNothingWasSaved)
     const std::optional<StartupOutcome> outcome = Run(true);
 
     ASSERT_TRUE(outcome);
-    const Settings initial{.mode = Mode::Dataset, .datasetFolder = std::nullopt, .cameraSerial = std::nullopt, .sensitivity = CSensitivity::FromLevel(5).value()};
+    const Settings initial{.mode = Mode::Dataset, .datasetFolder = std::nullopt, .cameraSerial = std::nullopt, .sensitivity = MakeSensitivity(5)};
     EXPECT_THAT(outcome->settings, Equals(initial));
     EXPECT_FALSE(outcome->datasetReference);
     EXPECT_FALSE(outcome->liveReference);

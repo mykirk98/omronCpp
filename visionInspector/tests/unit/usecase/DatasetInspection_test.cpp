@@ -26,7 +26,9 @@
 #include "NutImage.h"
 #include "NutReference.h"
 #include "ReferenceShelf.h"
+#include "SampleItems.h"
 #include "SampleReference.h"
+#include "SampleResults.h"
 #include "Sensitivity.h"
 #include "SettingsKeeper.h"
 #include "VerdictBasis.h"
@@ -48,27 +50,6 @@ static const std::filesystem::path SECOND = "/images/c.png";
 static const std::filesystem::path THIRD = "/images/a.png";
 static const std::vector<std::filesystem::path> FILES{FIRST, SECOND, THIRD};
 
-/** @brief Give every image of the list a size of its own, so that a result shows which image it belongs to. */
-static cv::Size GetSize(size_t index)
-{
-    return {static_cast<int>(index) + 1, 1};
-}
-
-static CInspectionResult WithoutReference(size_t index)
-{
-    return CInspectionResult::NotJudged(NotJudgedReason::NoReference, GetSize(index));
-}
-
-static CInspectionResult WithOtherSize(size_t index)
-{
-    return CInspectionResult::NotJudged(NotJudgedReason::SizeDiffers, GetSize(index));
-}
-
-static InspectionItem MakeItem(const std::filesystem::path& file)
-{
-    return InspectionItem{.file = file, .sName = file.filename().string(), .truth = std::nullopt, .capturedAt = std::nullopt, .result = std::nullopt};
-}
-
 static testing::Matcher<const std::optional<Notice>&> IsImagesUnreadable(size_t unreadableCount, size_t inspectedCount)
 {
     return Optional(VariantWith<ImagesUnreadable>(AllOf(Field(&ImagesUnreadable::unreadableCount, unreadableCount), Field(&ImagesUnreadable::inspectedCount, inspectedCount))));
@@ -84,7 +65,7 @@ protected:
         for (size_t index = 0; index < FILES.size(); ++index)
         {
             m_reader.SetImage(FILES[index], cv::Mat::zeros(GetSize(index), CV_8UC3));
-            items.push_back(MakeItem(FILES[index]));
+            items.push_back(MakeItemFor(FILES[index]));
         }
 
         m_session.Replace(items);
@@ -123,20 +104,14 @@ protected:
         const cv::Mat image = DrawNutImage(nut);
         m_reader.SetImage(FIRST, image);
         m_reader.SetImage(SECOND, image);
-        m_session.Replace({MakeItem(FIRST), MakeItem(SECOND)});
+        m_session.Replace({MakeItemFor(FIRST), MakeItemFor(SECOND)});
         EXPECT_TRUE(m_references.Replace(Mode::Dataset, MakeNutReference()).has_value());
         return image.size();
     }
 
     [[nodiscard]] std::vector<std::optional<CInspectionResult>> GetResults() const
     {
-        std::vector<std::optional<CInspectionResult>> results;
-        for (const InspectionItem& item : m_session.GetItems())
-        {
-            results.push_back(item.result);
-        }
-
-        return results;
+        return ::GetResults(m_session.GetItems());
     }
 
     CFakeImageReader m_reader;

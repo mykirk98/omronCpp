@@ -18,6 +18,7 @@
 
 #include "Comparison.h"
 #include "LocalTime.h"
+#include "MapCompare.h"
 #include "NutImage.h"
 #include "PartGeometry.h"
 #include "Reference.h"
@@ -92,18 +93,6 @@ static size_t CountUsable(const std::vector<cv::Mat>& images)
     EXPECT_FALSE(result.has_value());
     EXPECT_EQ(result.error().error, ReferenceBuildError::TooFewImages);
     return result.error().usableCount;
-}
-
-static bool AreSame(const cv::Mat& left, const cv::Mat& right)
-{
-    return left.size() == right.size() && left.type() == right.type() && cv::norm(left, right, cv::NORM_INF) == 0.0;
-}
-
-static cv::Mat GetChannel(const cv::Mat& map, int iChannel)
-{
-    cv::Mat channel;
-    cv::extractChannel(map, channel, iChannel);
-    return channel;
 }
 
 TEST(ReferenceBuilderTest, shouldNotTakeAnImageOfAnotherSize)

@@ -1,14 +1,13 @@
 #include "FileNames.h"
 
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <string>
 
 #include <gtest/gtest.h>
-#include <unistd.h>
 
 #include "LocalTime.h"
+#include "TempFolder.h"
 
 TEST(FormatTimeName, shouldJoinTheDateAndTheTime)
 {
@@ -23,26 +22,14 @@ TEST(FormatTimeName, shouldGiveEveryNumberItsFullWidth)
 class CFindFreePathTest : public testing::Test
 {
 protected:
-    void SetUp() override
-    {
-        // ctest runs tests at the same time, so each gets a folder of its own.
-        std::string sFolder = std::filesystem::path{testing::TempDir()} / "vision-file-names-XXXXXX";
-        ASSERT_NE(mkdtemp(sFolder.data()), nullptr);
-        m_folder = sFolder;
-    }
-
-    void TearDown() override
-    {
-        std::filesystem::remove_all(m_folder);
-    }
-
     void MakeFile(const std::string& sName) const
     {
         std::ofstream{m_folder / sName} << "a file";
         ASSERT_TRUE(std::filesystem::exists(m_folder / sName));
     }
 
-    std::filesystem::path m_folder;
+    const CTempFolder m_tempFolder;
+    const std::filesystem::path m_folder = m_tempFolder.GetPath();
 };
 
 TEST_F(CFindFreePathTest, shouldKeepTheNameWhenItIsFree)

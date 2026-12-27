@@ -5,7 +5,6 @@
 #include <optional>
 #include <stdexcept>
 #include <stop_token>
-#include <string>
 #include <vector>
 
 #include <gmock/gmock.h>
@@ -26,7 +25,9 @@
 #include "NutReference.h"
 #include "Progress.h"
 #include "ReferenceShelf.h"
+#include "SampleItems.h"
 #include "SampleReference.h"
+#include "SampleResults.h"
 #include "Sensitivity.h"
 #include "SettingsKeeper.h"
 #include "VerdictBasis.h"
@@ -58,27 +59,6 @@ struct ProgressCall
 };
 } // namespace
 
-/** @brief Give every image of the list a size of its own, so that a result shows which image it belongs to. */
-static cv::Size GetSize(size_t index)
-{
-    return {static_cast<int>(index) + 1, 1};
-}
-
-static CInspectionResult WithoutReference(size_t index)
-{
-    return CInspectionResult::NotJudged(NotJudgedReason::NoReference, GetSize(index));
-}
-
-static CInspectionResult WithOtherSize(size_t index)
-{
-    return CInspectionResult::NotJudged(NotJudgedReason::SizeDiffers, GetSize(index));
-}
-
-static InspectionItem MakeItem(const std::filesystem::path& file)
-{
-    return InspectionItem{.file = file, .sName = file.filename().string(), .truth = std::nullopt, .capturedAt = std::nullopt, .result = std::nullopt};
-}
-
 /** @brief Draw a nut that is NG at the highest sensitivity and OK at the lowest. */
 static cv::Mat DrawSpottedNut()
 {
@@ -98,7 +78,7 @@ protected:
         for (size_t index = 0; index < FILES.size(); ++index)
         {
             m_reader.SetImage(FILES[index], cv::Mat::zeros(GetSize(index), CV_8UC3));
-            items.push_back(MakeItem(FILES[index]));
+            items.push_back(MakeItemFor(FILES[index]));
         }
 
         m_session.Replace(items);
@@ -150,13 +130,7 @@ protected:
 
     [[nodiscard]] Results GetResults() const
     {
-        Results results;
-        for (const InspectionItem& item : m_session.GetItems())
-        {
-            results.push_back(item.result);
-        }
-
-        return results;
+        return ::GetResults(m_session.GetItems());
     }
 
     void ExpectNothingChanged() const
@@ -196,7 +170,7 @@ TEST_F(CReinspectionTest, shouldJudgeOnlyTheInspectedImagesAgain)
 TEST_F(CReinspectionTest, shouldJudgeWithTheReferenceAndTheSensitivityOfNow)
 {
     m_reader.SetImage(FIRST, DrawSpottedNut());
-    m_session.Replace({MakeItem(FIRST)});
+    m_session.Replace({MakeItemFor(FIRST)});
     m_session.SetResult(0, WithoutReference(0));
     ASSERT_TRUE(m_references.Replace(Mode::Dataset, MakeNutReference()).has_value());
 
@@ -266,7 +240,7 @@ TEST_F(CReinspectionTest, shouldReadNothingWhenStoppedBeforeTheFirstImage)
 
 TEST_F(CReinspectionTest, shouldChangeNothingWhenNoImageWasInspected)
 {
-    m_session.Replace({MakeItem(FIRST)});
+    m_session.Replace({MakeItemFor(FIRST)});
     const size_t oldCallCount = m_observer.GetCalls().size();
 
     EXPECT_TRUE(Run());
