@@ -3,7 +3,7 @@
 3. cd build
 4. cmake ..
 5. make
-6. ./myOmronApp
+6. ./captureConsole
 
 우분투에서 ttyUSB* 포트가 통신이 안될 때 확인해야할 것
 1. ls -l /dev/ttyUSB* -> 내가 포트 번호 재대로 기입했는지 확인하기

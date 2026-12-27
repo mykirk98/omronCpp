@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(myOmronApp LANGUAGES CXX)
+project(devices LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -60,31 +60,37 @@ set(CMAKE_BUILD_RPATH "${SENTECH_LIBRARY_DIR};${SENTECH_LIBRARY_DIR}/GenICam")
 find_package(OpenCV REQUIRED COMPONENTS core imgproc)
 find_package(Threads REQUIRED)
 
-# Everything except main.cpp, so the tests link the same code as the app.
-add_library(myOmronCore STATIC
-    GigECamera.cpp
-    GigEManager.cpp
-    GigEUtil.cpp
-    HomePath.cpp
-    ImageProcess.cpp
-    ImageSaverThreadPool.cpp
-    LCP100DC.cpp
-    LCP24100SS.cpp
-    LightFactory.cpp
-    LightManager.cpp
-    Logger.cpp
-    NodeMapUtil.cpp
-    SerialPort.cpp
+# One library per folder. The folder is also the include path of its library, so
+# the light code cannot include the camera code.
+add_library(deviceCamera STATIC
+    camera/GigECamera.cpp
+    camera/GigEManager.cpp
+    camera/GigEUtil.cpp
+    camera/ImageProcess.cpp
+    camera/ImageSaverThreadPool.cpp
+    camera/Logger.cpp
+    camera/NodeMapUtil.cpp
 )
-target_include_directories(myOmronCore PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_include_directories(myOmronCore SYSTEM PUBLIC ${OpenCV_INCLUDE_DIRS})
-target_link_libraries(myOmronCore PUBLIC
+target_include_directories(deviceCamera PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/camera")
+target_include_directories(deviceCamera SYSTEM PUBLIC ${OpenCV_INCLUDE_DIRS})
+target_link_libraries(deviceCamera PUBLIC
     Sentech::StApi
     ${OpenCV_LIBS}
     Threads::Threads)
 
-add_executable(myOmronApp main.cpp)
-target_link_libraries(myOmronApp PRIVATE myOmronCore)
+add_library(deviceLight STATIC
+    light/LCP100DC.cpp
+    light/LCP24100SS.cpp
+    light/LightFactory.cpp
+    light/LightManager.cpp
+    light/SerialPort.cpp
+)
+target_include_directories(deviceLight PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/light")
+
+add_executable(captureConsole
+    app/HomePath.cpp
+    app/main.cpp)
+target_link_libraries(captureConsole PRIVATE deviceCamera)
 
 # Tests: GoogleTest, run through CTest.
 include(FetchContent)
@@ -99,27 +105,29 @@ enable_testing()
 include(GoogleTest)
 
 add_executable(unit_tests
-    tests/unit/CapturedLog.cpp
-    tests/unit/FakeCamera.cpp
-    tests/unit/FakeSystem.cpp
-    tests/unit/GigECamera_test.cpp
-    tests/unit/GigEManager_test.cpp
-    tests/unit/GigEUtil_test.cpp
-    tests/unit/HomePath_test.cpp
-    tests/unit/ImageFolder.cpp
-    tests/unit/ImageProcess_test.cpp
-    tests/unit/ImageSaverThreadPool_test.cpp
-    tests/unit/LightFactory_test.cpp)
-target_link_libraries(unit_tests PRIVATE myOmronCore GTest::gmock_main)
+    app/HomePath.cpp
+    tests/unit/app/HomePath_test.cpp
+    tests/unit/camera/CapturedLog.cpp
+    tests/unit/camera/FakeCamera.cpp
+    tests/unit/camera/FakeSystem.cpp
+    tests/unit/camera/GigECamera_test.cpp
+    tests/unit/camera/GigEManager_test.cpp
+    tests/unit/camera/GigEUtil_test.cpp
+    tests/unit/camera/ImageFolder.cpp
+    tests/unit/camera/ImageProcess_test.cpp
+    tests/unit/camera/ImageSaverThreadPool_test.cpp
+    tests/unit/light/LightFactory_test.cpp)
+target_include_directories(unit_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/app")
+target_link_libraries(unit_tests PRIVATE deviceCamera deviceLight GTest::gmock_main)
 gtest_discover_tests(unit_tests PROPERTIES TIMEOUT 30)
 
 # These tests talk to a serial device that the operating system simulates.
 add_executable(integration_tests
-    tests/integration/FakeSerialDevice.cpp
-    tests/integration/LCP100DCAdapter_test.cpp
-    tests/integration/LCP100DC_test.cpp
-    tests/integration/LCP24100SSAdapter_test.cpp
-    tests/integration/LCP24100SS_test.cpp
-    tests/integration/SerialPort_test.cpp)
-target_link_libraries(integration_tests PRIVATE myOmronCore GTest::gmock_main)
+    tests/integration/light/FakeSerialDevice.cpp
+    tests/integration/light/LCP100DCAdapter_test.cpp
+    tests/integration/light/LCP100DC_test.cpp
+    tests/integration/light/LCP24100SSAdapter_test.cpp
+    tests/integration/light/LCP24100SS_test.cpp
+    tests/integration/light/SerialPort_test.cpp)
+target_link_libraries(integration_tests PRIVATE deviceLight GTest::gmock_main)
 gtest_discover_tests(integration_tests PROPERTIES TIMEOUT 30)
