@@ -76,17 +76,17 @@ public:
     [[nodiscard]] const CComparison& GetComparison() const noexcept;
 
     /**
-     * @brief Read the lightness that is normal for the parts of another shape.
-     * @return Range for every position in which each other shape looks the same, in no particular order; empty without other shapes.
+     * @brief Read the rules that compare an image with the normal parts of another shape, whose colors count only inside that shape.
+     * @return Rules for every position in which each other shape looks the same, in no particular order; empty without other shapes.
      */
-    [[nodiscard]] const std::vector<LightnessRange>& GetOtherLightnessRanges() const noexcept;
+    [[nodiscard]] const std::vector<CComparison>& GetOtherComparisons() const noexcept;
 
 private:
-    CReference(ReferenceData data, part::CReferenceShape shape, cv::Mat inside, CComparison comparison, std::vector<LightnessRange> otherLightnessRanges) noexcept;
+    CReference(ReferenceData data, part::CReferenceShape shape, cv::Mat inside, CComparison comparison, std::vector<CComparison> otherComparisons) noexcept;
 
     ReferenceData m_data;
     part::CReferenceShape m_shape;
     cv::Mat m_inside;
     CComparison m_comparison;
-    std::vector<LightnessRange> m_otherLightnessRanges;
+    std::vector<CComparison> m_otherComparisons;
 };
