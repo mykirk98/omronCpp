@@ -20,3 +20,4 @@ enable_testing()
 include(cmake/GoogleTest.cmake)
 
 add_subdirectory(devices)
+add_subdirectory(visionInspector)
