@@ -6,8 +6,11 @@
 
 #include <StApi_IP.h>
 #include <StApi_TL.h>
+#include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <opencv2/core.hpp>
+
+#include "StApiMocks.h"
 
 TEST(ImageProcessTest, shouldSaveImageInFolderOfItsCamera)
 {
@@ -21,6 +24,15 @@ TEST(ImageProcessTest, shouldAcceptBaseFolderWithoutTrailingSlash)
     const GenICam::gcstring savePath = CImageProcess::SetSavePath("/images", "5MP_1", "25C7667", 12);
 
     EXPECT_STREQ(savePath.c_str(), "/images/5MP_1/25C7667-12");
+}
+
+TEST(ImageProcessTest, shouldFailForUnreadableFrame)
+{
+    testing::NiceMock<CMockStreamBuffer> buffer;
+    ON_CALL(buffer, GetIStStreamBufferInfo).WillByDefault([]() -> const IStStreamBufferInfo* { throw RUNTIME_EXCEPTION("the frame is damaged"); });
+    const CIStStreamBufferPtr pBuffer{&buffer};
+
+    EXPECT_THROW(CImageProcess::PrintFrameInfo(pBuffer, "5MP_1"), GenICam::GenericException);
 }
 
 /**

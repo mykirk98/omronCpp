@@ -2,15 +2,25 @@
 
 #include <chrono>
 #include <cstdint>
+#include <expected>
 #include <memory>
+#include <string>
+#include <vector>
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
+#include "CameraFailure.h"
+#include "CapturedLog.h"
 #include "FakeCamera.h"
 #include "ThreadSafeQueue.h"
 
+using testing::AllOf;
+using testing::Contains;
 using testing::Each;
+using testing::HasSubstr;
+using testing::Not;
+using testing::StartsWith;
 
 /**
  * @brief Fixture with a camera that is connected to a simulated device.
@@ -24,10 +34,11 @@ protected:
         ASSERT_TRUE(m_camera.Initialize(m_device.GetInterface(), 0));
     }
 
+    const CCapturedLog m_log;
     const KnownCamera m_known{GetKnownCamera()};
     CFakeCamera m_device{m_known.sSerialNumber, m_known.sHostAddress};
     std::shared_ptr<CThreadSafeQueue<FrameData>> m_pFrameQueue{std::make_shared<CThreadSafeQueue<FrameData>>()};
-    CGigECamera m_camera{"", std::make_shared<CLogger>()};
+    CGigECamera m_camera{"", m_log.GetLogger()};
 };
 
 TEST_F(CGigECameraTest, shouldIdentifyConnectedCamera)
@@ -101,14 +112,205 @@ TEST_F(CGigECameraTest, shouldGiveBufferBackAfterEachEvent)
     EXPECT_EQ(m_device.GetBuffersInUse(), 0);
 }
 
+TEST_F(CGigECameraTest, shouldLogConnectionAndCaptureAsInfo)
+{
+    ASSERT_TRUE(m_camera.StartAcquisition());
+    m_camera.StopAcquisition();
+
+    const std::vector<std::string> lines = m_log.GetLines();
+    EXPECT_THAT(lines, Each(StartsWith("[info] ")));
+    EXPECT_THAT(lines, Contains("[info] Device 0 : Fake camera connecting..."));
+    EXPECT_THAT(lines, Contains("[info] [" + m_known.sName + "] initialized successfully."));
+    EXPECT_THAT(lines, Contains("[info] [" + m_known.sName + "] Acquisition started successfully."));
+    EXPECT_THAT(lines, Contains("[info] [" + m_known.sName + "] Acquisition stopped successfully."));
+}
+
+TEST_F(CGigECameraTest, shouldReportFailedConnectionOnlyToCaller)
+{
+    {
+        CGigECamera secondCamera{"", m_log.GetLogger()};
+
+        const std::expected<void, CameraFailure> connected = secondCamera.Initialize(m_device.GetInterface(), 0);
+
+        ASSERT_FALSE(connected);
+        EXPECT_EQ(connected.error().kind, CameraFailureKind::Failed);
+        EXPECT_THAT(connected.error().sCause, HasSubstr("only one connection"));
+    }
+
+    EXPECT_THAT(m_log.GetLines(), Each(StartsWith("[info] ")));
+}
+
+TEST_F(CGigECameraTest, shouldReportFailedStartOnlyToCaller)
+{
+    m_device.RefuseToStart("the camera is asleep");
+
+    const std::expected<void, std::string> started = m_camera.StartAcquisition();
+
+    ASSERT_FALSE(started);
+    EXPECT_THAT(started.error(), HasSubstr("the camera is asleep"));
+    EXPECT_THAT(m_log.GetLines(), Each(StartsWith("[info] ")));
+}
+
+TEST_F(CGigECameraTest, shouldStopReceivingWhenCameraCannotStart)
+{
+    m_device.RefuseToStart("the camera is asleep");
+    m_device.RefuseToStop("the camera is asleep");
+
+    EXPECT_FALSE(m_camera.StartAcquisition());
+    EXPECT_FALSE(m_device.IsReceiving());
+
+    m_camera.StopAcquisition();
+    EXPECT_THAT(m_log.GetLines(), Each(StartsWith("[info] ")));
+}
+
+TEST_F(CGigECameraTest, shouldKeepCapturingWhenStartedAgain)
+{
+    ASSERT_TRUE(m_camera.StartAcquisition());
+
+    EXPECT_FALSE(m_camera.StartAcquisition());
+
+    EXPECT_TRUE(m_device.IsReceiving());
+}
+
+TEST_F(CGigECameraTest, shouldCaptureAgainAfterStop)
+{
+    for (int i = 0; i < 2; ++i)
+    {
+        ASSERT_TRUE(m_camera.StartAcquisition());
+        EXPECT_TRUE(m_device.IsReceiving());
+        m_camera.StopAcquisition();
+        EXPECT_FALSE(m_device.IsReceiving());
+    }
+
+    EXPECT_THAT(m_log.GetLines(), Contains(HasSubstr("Acquisition stopped")).Times(2));
+    EXPECT_THAT(m_log.GetLines(), Each(StartsWith("[info] ")));
+}
+
+TEST_F(CGigECameraTest, shouldStopReceivingAtSecondAttempt)
+{
+    ASSERT_TRUE(m_camera.StartAcquisition());
+    m_device.FailToStopReceivingOnce("the network is down");
+
+    m_camera.StopAcquisition();
+    EXPECT_TRUE(m_device.IsReceiving());
+    EXPECT_THAT(m_log.GetLines(), Contains(AllOf(StartsWith("[warning] "), HasSubstr("the network is down"))).Times(1));
+    EXPECT_THAT(m_log.GetLines(), Not(Contains(HasSubstr("Acquisition stopped"))));
+
+    m_camera.StopAcquisition();
+    EXPECT_FALSE(m_device.IsReceiving());
+    EXPECT_THAT(m_log.GetLines(), Contains(HasSubstr("Acquisition stopped")).Times(1));
+    EXPECT_TRUE(m_camera.StartAcquisition());
+}
+
+TEST_F(CGigECameraTest, shouldNotStopCameraThatIsNotCapturing)
+{
+    const std::vector<std::string> linesBefore = m_log.GetLines();
+
+    m_camera.StopAcquisition();
+
+    EXPECT_EQ(m_log.GetLines(), linesBefore);
+}
+
+TEST_F(CGigECameraTest, shouldWarnWhenCaptureCannotBeStopped)
+{
+    ASSERT_TRUE(m_camera.StartAcquisition());
+    m_device.RefuseToStop("the camera is asleep");
+
+    m_camera.StopAcquisition();
+
+    EXPECT_THAT(m_log.GetLines(), Contains(AllOf(StartsWith("[warning] "), HasSubstr("the camera is asleep"))).Times(1));
+    EXPECT_THAT(m_log.GetLines(), Not(Contains(HasSubstr("Acquisition stopped"))));
+    EXPECT_FALSE(m_device.IsReceiving());
+}
+
+TEST_F(CGigECameraTest, shouldWarnAboutBufferWithoutImage)
+{
+    m_device.DeliverEmptyBuffer();
+
+    EXPECT_THAT(m_log.GetLines(), Contains("[warning] [" + m_known.sName + "] No image present in the buffer."));
+}
+
+TEST_F(CGigECameraTest, shouldLogFrameDetailsForDebugging)
+{
+    m_device.DeliverImage(7, StApi::StPFNC_Mono8);
+
+    EXPECT_THAT(m_log.GetLines(), Contains(StartsWith("[debug] [" + m_known.sName + "] Block ID: 7")));
+}
+
+TEST_F(CGigECameraTest, shouldLogUnreadableImageOnce)
+{
+    m_device.DeliverUnreadableImage("the image is damaged");
+
+    EXPECT_THAT(m_log.GetLines(), Contains(HasSubstr("the image is damaged")).Times(1));
+    EXPECT_THAT(m_log.GetLines(), Contains(StartsWith("[error] ")).Times(1));
+    EXPECT_TRUE(m_pFrameQueue->IsEmpty());
+}
+
+TEST_F(CGigECameraTest, shouldQueueImageWhoseDetailsCannotBeRead)
+{
+    m_device.DeliverImage(1, StApi::StPFNC_CJpeg); // the SDK does not know the size of a compressed image
+
+    EXPECT_EQ(m_pFrameQueue->Size(), 1U);
+    EXPECT_THAT(m_log.GetLines(), Contains(StartsWith("[error] ")).Times(1));
+}
+
 TEST(GigECameraWithoutQueueTest, shouldReceiveImage)
 {
+    const CCapturedLog log;
     const KnownCamera known = GetKnownCamera();
     CFakeCamera device{known.sSerialNumber, known.sHostAddress};
-    CGigECamera camera{"", std::make_shared<CLogger>()};
+    CGigECamera camera{"", log.GetLogger()};
     ASSERT_TRUE(camera.Initialize(device.GetInterface(), 0));
 
     device.DeliverImage(1, StApi::StPFNC_Mono8);
 
     EXPECT_EQ(device.GetBuffersInUse(), 0);
+}
+
+/**
+ * @brief Capture with a camera and destroy it, without stopping it unless told to.
+ * @param device Simulated device of the camera
+ * @param log Receives what the camera logs
+ * @param bStop Whether to stop the camera before it is destroyed
+ */
+static void CaptureAndDestroy(CFakeCamera& device, const CCapturedLog& log, bool bStop)
+{
+    CGigECamera camera{"", log.GetLogger()};
+    ASSERT_TRUE(camera.Initialize(device.GetInterface(), 0));
+    ASSERT_TRUE(camera.StartAcquisition());
+    if (bStop)
+    {
+        camera.StopAcquisition();
+    }
+}
+
+class CGigECameraDestructionTest : public testing::TestWithParam<bool>
+{
+};
+
+TEST_P(CGigECameraDestructionTest, shouldStopExactlyOnce)
+{
+    const CCapturedLog log;
+    const KnownCamera known = GetKnownCamera();
+    CFakeCamera device{known.sSerialNumber, known.sHostAddress};
+
+    CaptureAndDestroy(device, log, GetParam());
+
+    EXPECT_FALSE(device.IsReceiving());
+    EXPECT_THAT(log.GetLines(), Contains(HasSubstr("Acquisition stopped")).Times(1));
+    EXPECT_THAT(log.GetLines(), Each(StartsWith("[info] ")));
+}
+
+INSTANTIATE_TEST_SUITE_P(StoppedOrNot, CGigECameraDestructionTest, testing::Bool());
+
+TEST(GigECameraFailedStopTest, shouldStopReceivingWhenDestroyed)
+{
+    const CCapturedLog log;
+    const KnownCamera known = GetKnownCamera();
+    CFakeCamera device{known.sSerialNumber, known.sHostAddress};
+    device.FailToStopReceivingOnce("the network is down");
+
+    CaptureAndDestroy(device, log, true);
+
+    EXPECT_FALSE(device.IsReceiving());
 }

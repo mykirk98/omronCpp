@@ -4,6 +4,7 @@
 #include <cstring>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <arpa/inet.h>
@@ -25,13 +26,13 @@ static constexpr const char* DOCUMENT_START = R"(<?xml version="1.0" encoding="u
     ProductGuid="11111111-1111-1111-1111-111111111111" VersionGuid="22222222-2222-2222-2222-222222222222"
     xmlns="http://www.genicam.org/GenApi/Version_1_1"
     xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-    xsi:schemaLocation="http://www.genicam.org/GenApi/Version_1_1 http://www.genicam.org/GenApi/GenApiSchema_Version_1_1.xsd">
-  <Category Name="Root"/>)";
+    xsi:schemaLocation="http://www.genicam.org/GenApi/Version_1_1 http://www.genicam.org/GenApi/GenApiSchema_Version_1_1.xsd">)";
 
 static constexpr const char* DOCUMENT_END = "</RegisterDescription>";
 
 // A command writes 1 into the node named after it with `Done` at the end.
 static constexpr const char* INTERFACE_NODES = R"(
+  <Category Name="Root"/>
   <Integer Name="GevInterfaceSubnetIPAddress"><Value>0</Value><Representation>IPV4Address</Representation></Integer>
   <Integer Name="GevInterfaceSubnetMask"><Value>0xFFFFFF00</Value><Representation>IPV4Address</Representation></Integer>
   <Integer Name="DeviceSelector"><Value>0</Value><Min>0</Min><Max>3</Max></Integer>
@@ -42,13 +43,16 @@ static constexpr const char* INTERFACE_NODES = R"(
   <Command Name="GevDeviceForceIP"><pValue>GevDeviceForceIPDone</pValue><CommandValue>1</CommandValue></Command>
   <Integer Name="GevDeviceForceIPDone"><Value>0</Value></Integer>)";
 
+// Only settings below `Root` that are streamable can be saved in a file.
 static constexpr const char* CAMERA_NODES = R"(
+  <Category Name="Root"><pFeature>TriggerMode</pFeature></Category>
   <Enumeration Name="TriggerSelector">
     <EnumEntry Name="ExposureStart"><Value>0</Value></EnumEntry>
     <EnumEntry Name="FrameStart"><Value>1</Value></EnumEntry>
     <Value>0</Value>
   </Enumeration>
   <Enumeration Name="TriggerMode">
+    <Streamable>Yes</Streamable>
     <EnumEntry Name="Off"><Value>0</Value></EnumEntry>
     <EnumEntry Name="On"><Value>1</Value></EnumEntry>
     <Value>0</Value>
@@ -58,6 +62,7 @@ static constexpr const char* CAMERA_NODES = R"(
     <EnumEntry Name="Software"><Value>1</Value></EnumEntry>
     <Value>0</Value>
   </Enumeration>
+  <Integer Name="GevHeartbeatTimeout"><Value>3000</Value></Integer>
   <Command Name="TriggerSoftware"><pValue>TriggerSoftwareDone</pValue><CommandValue>1</CommandValue></Command>
   <Integer Name="TriggerSoftwareDone"><Value>0</Value></Integer>)";
 
@@ -120,6 +125,26 @@ int CFakeCamera::GetStartCount() const noexcept
     return m_iStartCount;
 }
 
+bool CFakeCamera::IsReceiving() const noexcept
+{
+    return m_bReceiving;
+}
+
+void CFakeCamera::RefuseToStart(const std::string& sCause)
+{
+    ON_CALL(m_device, AcquisitionStart).WillByDefault([sCause] { throw RUNTIME_EXCEPTION(sCause); });
+}
+
+void CFakeCamera::RefuseToStop(const std::string& sCause)
+{
+    ON_CALL(m_device, AcquisitionStop).WillByDefault([sCause] { throw RUNTIME_EXCEPTION(sCause); });
+}
+
+void CFakeCamera::FailToStopReceivingOnce(const std::string& sCause)
+{
+    m_sStopReceivingFailure = sCause;
+}
+
 std::string CFakeCamera::GetSetting(const std::string& sName) const
 {
     return GenApi::CValuePtr{GetNode(sName)}->ToString().c_str();
@@ -142,6 +167,13 @@ void CFakeCamera::DeliverImage(uint64_t frameID, StApi::EStPixelFormatNamingConv
 void CFakeCamera::DeliverEmptyBuffer()
 {
     ON_CALL(m_bufferInfo, IsImagePresent).WillByDefault(Return(false));
+    AnnounceBuffer();
+}
+
+void CFakeCamera::DeliverUnreadableImage(const std::string& sCause)
+{
+    ON_CALL(m_bufferInfo, IsImagePresent).WillByDefault(Return(true));
+    ON_CALL(m_buffer, GetIStImage).WillByDefault([sCause]() -> StApi::IStImage* { throw RUNTIME_EXCEPTION(sCause); });
     AnnounceBuffer();
 }
 
@@ -204,6 +236,24 @@ void CFakeCamera::ConnectStreamMocks()
         return pCallback;
     });
     ON_CALL(m_dataStream, Release).WillByDefault([this] { DestroyCallback(); });
+    ON_CALL(m_dataStream, StartAcquisition).WillByDefault([this] {
+        if (m_bReceiving)
+        {
+            throw RUNTIME_EXCEPTION("The stream has already been started.");
+        }
+        m_bReceiving = true;
+    });
+    ON_CALL(m_dataStream, StopAcquisition).WillByDefault([this] {
+        if (!m_bReceiving)
+        {
+            throw RUNTIME_EXCEPTION("The stream has not been started.");
+        }
+        if (!m_sStopReceivingFailure.empty())
+        {
+            throw RUNTIME_EXCEPTION(std::exchange(m_sStopReceivingFailure, {}));
+        }
+        m_bReceiving = false;
+    });
     ON_CALL(m_dataStream, RetrieveBuffer).WillByDefault([this] {
         ++m_iBuffersInUse;
         return &m_buffer;

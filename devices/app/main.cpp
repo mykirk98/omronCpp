@@ -1,11 +1,29 @@
 ﻿#include <chrono>
 #include <cstdlib>
 #include <iostream>
+#include <memory>
 #include <thread>
+#include <utility>
+
+#include <spdlog/async_logger.h>
+#include <spdlog/details/thread_pool.h>
+#include <spdlog/sinks/stdout_sinks.h>
 
 #include "GigEManager.h"
 #include "HomePath.h"
 #include "config.h"
+
+/**
+ * @brief Create the logger that shows every message down to the details of each frame on the standard output.
+ * @param pLogThread Thread that writes the messages, which must outlive the logger
+ * @return Logger that never makes the caller wait, not even a callback of the SDK
+ */
+static std::shared_ptr<spdlog::logger> CreateConsoleLogger(std::shared_ptr<spdlog::details::thread_pool> pLogThread)
+{
+    auto pLogger = std::make_shared<spdlog::async_logger>("captureConsole", std::make_shared<spdlog::sinks::stdout_sink_mt>(), std::move(pLogThread), spdlog::async_overflow_policy::overrun_oldest);
+    pLogger->set_level(spdlog::level::debug);
+    return pLogger;
+}
 
 int main()
 {
@@ -16,7 +34,9 @@ int main()
         return -1;
     }
 
-    CGigEManager manager(path::ExpandHome(HOME_PC_DIRECTORY, pszHome));
+    constexpr size_t QUEUED_MESSAGES = 8192;
+    const auto pLogThread = std::make_shared<spdlog::details::thread_pool>(QUEUED_MESSAGES, 1);
+    CGigEManager manager{path::ExpandHome(HOME_PC_DIRECTORY, pszHome), CreateConsoleLogger(pLogThread)};
 
     if (!manager.Initialize())
     {

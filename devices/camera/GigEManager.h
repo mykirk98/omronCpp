@@ -1,20 +1,27 @@
 #pragma once
 
-#include "GigECamera.h"
-#include "ImageSaverThreadPool.h"
-#include "Logger.h"
-#include "ThreadSafeQueue.h"
+#include <atomic>
 #include <map>
 #include <memory>
+#include <string>
 #include <thread>
 #include <vector>
+
+#include <spdlog/fwd.h>
+
+#include "GigECamera.h"
+#include "ImageSaverThreadPool.h"
+#include "ThreadSafeQueue.h"
 
 /*  @brief CGigEManager class for managing multiple GigE Workers. */
 class CGigEManager
 {
 public:
-    /*  @brief Constructor for CGigEManager. */
-    explicit CGigEManager(std::string sRootDir);
+    /**
+     * @param sRootDir Folder for the images of all cameras
+     * @param pLogger Logger for the cameras and the image saving, never null
+     */
+    CGigEManager(std::string sRootDir, std::shared_ptr<spdlog::logger> pLogger);
     /*  @brief Destructor for CGigEManager. */
     ~CGigEManager();
 
@@ -61,6 +68,6 @@ private:
     std::shared_ptr<CThreadSafeQueue<FrameData>> m_pFrameQueue;
     /*	@brief Thread pool for saving images. */
     std::shared_ptr<CImageSaverThreadPool> m_pImageSaverThreadPool;
-    /*	@brief Logger thread for logging messages. */
-    std::shared_ptr<CLogger> m_pLogger;
+    /*	@brief Logger shared with the cameras and the thread pool. */
+    std::shared_ptr<spdlog::logger> m_pLogger;
 };

@@ -42,49 +42,31 @@ void CNodeMapUtil::DisplayNodes(CNodePtr pINode)
 
 void CNodeMapUtil::Save(const CIStDevicePtr& pDevice, const std::string& sDstDir)
 {
-    try
-    {
-        GenICam::gcstring filePath = GenICam::gcstring(sDstDir.c_str());
-        // Use INodeMap object to access current settings of the camera.
-        CNodeMapPtr pNodeMap(pDevice->GetRemoteIStPort()->GetINodeMap());
-        // Create a FeatureBag object for acquiring/saving camera settings.
-        CIStFeatureBagPtr pFeatureBag(CreateIStFeatureBag());
-        // Acquire and save all current settings from INodeMap object to FeatureBag.
-        pFeatureBag->StoreNodeMapToBag(pNodeMap);
-
-        // Display all settings.
-        std::wcout << std::endl
-                   << L"Saving " << filePath.c_str() << L"... ";
-        pFeatureBag->SaveToFile(filePath);
-        std::cout << "done" << std::endl;
-    }
-    catch (const GenICam::GenericException& e)
-    {
-        std::cerr << "Saving configuration failed: " << e.GetDescription() << std::endl;
-    }
+    GenICam::gcstring filePath = GenICam::gcstring(sDstDir.c_str());
+    // Use INodeMap object to access current settings of the camera.
+    CNodeMapPtr pNodeMap(pDevice->GetRemoteIStPort()->GetINodeMap());
+    // Create a FeatureBag object for acquiring/saving camera settings.
+    CIStFeatureBagPtr pFeatureBag(CreateIStFeatureBag());
+    // Acquire and save all current settings from INodeMap object to FeatureBag.
+    pFeatureBag->StoreNodeMapToBag(pNodeMap);
+    pFeatureBag->SaveToFile(filePath);
 }
 
 void CNodeMapUtil::Load(const CIStDevicePtr& pDevice, const std::string& sSrcDir)
 {
-    try
+    GenICam::gcstring filePath = GenICam::gcstring(sSrcDir.c_str());
+    // Use INodeMap object to access current settings of the camera.
+    CNodeMapPtr pNodeMap(pDevice->GetRemoteIStPort()->GetINodeMap());
+    // Create a FeatureBag object for loading settings from file.
+    CIStFeatureBagPtr pFeatureBag(CreateIStFeatureBag());
+    // Load the settings from file to the FeatureBag.
+    pFeatureBag->StoreFileToBag(filePath);
+    // Load the settings from the FeatureBag to the camera
+    // The SDK returns the settings that the camera rejects instead of throwing an exception.
+    GenICam::gcstring_vector errors;
+    if (!pFeatureBag->Load(pNodeMap, true, &errors))
     {
-        GenICam::gcstring filePath = GenICam::gcstring(sSrcDir.c_str());
-        // Use INodeMap object to access current settings of the camera.
-        CNodeMapPtr pNodeMap(pDevice->GetRemoteIStPort()->GetINodeMap());
-        // Create a FeatureBag object for loading settings from file.
-        CIStFeatureBagPtr pFeatureBag(CreateIStFeatureBag());
-        // Load the settings from file to the FeatureBag.
-        pFeatureBag->StoreFileToBag(filePath);
-
-        // Load the settings from the FeatureBag to the camera
-        std::wcout << std::endl
-                   << L"Loading " << filePath.c_str() << L"... ";
-        pFeatureBag->Load(pNodeMap);
-        std::cout << "done" << std::endl;
-    }
-    catch (const GenICam::GenericException& e)
-    {
-        std::cerr << "Loading configuration failed: " << e.GetDescription() << std::endl;
+        throw RUNTIME_EXCEPTION("%zu settings were not loaded, the first because: %s", errors.size(), errors.at(0).c_str());
     }
 }
 

@@ -1,10 +1,17 @@
 ﻿#include "GigEManager.h"
 
-CGigEManager::CGigEManager(std::string sRootDir)
+#include <expected>
+#include <utility>
+
+#include <spdlog/logger.h>
+
+#include "CameraFailure.h"
+
+CGigEManager::CGigEManager(std::string sRootDir, std::shared_ptr<spdlog::logger> pLogger)
     : m_sRootDir(sRootDir),
-      m_running(false)
+      m_running(false),
+      m_pLogger(std::move(pLogger))
 {
-    m_pLogger = std::make_shared<CLogger>();
     m_pFrameQueue = std::make_shared<CThreadSafeQueue<FrameData>>();
     m_pImageSaverThreadPool = std::make_shared<CImageSaverThreadPool>(5, m_sRootDir, m_pFrameQueue, m_pLogger);
 }
@@ -19,18 +26,16 @@ bool CGigEManager::Initialize()
     try
     {
         DisconnectAll();
-        m_pLogger->Start();
 
         m_pSystem = CreateIStSystem(StSystemVendor_Default, StInterfaceType_GigEVision);
         for (uint32_t ifaceIdx = 0; ifaceIdx < m_pSystem->GetInterfaceCount(); ++ifaceIdx)
         {
             IStInterface* pInterface = m_pSystem->GetIStInterface(ifaceIdx);
-            m_pLogger->Log("Interface " + std::to_string(ifaceIdx) + "(" + std::string(pInterface->GetIStInterfaceInfo()->GetDisplayName()) + ")" + " initialized, " + std::to_string(pInterface->GetDeviceCount()) + " devices detected.");
-            m_pLogger->Log("---------------------------------------------------------------------------------------");
+            m_pLogger->info("Interface {}({}) initialized, {} devices detected.", ifaceIdx, pInterface->GetIStInterfaceInfo()->GetDisplayName().c_str(), pInterface->GetDeviceCount());
             for (uint32_t deviceIdx = 0; deviceIdx < pInterface->GetDeviceCount(); ++deviceIdx)
             {
                 std::shared_ptr<CGigECamera> pCamera = std::make_shared<CGigECamera>(m_sRootDir, m_pLogger);
-                if (pCamera->Initialize(pInterface, deviceIdx))
+                if (const std::expected<void, CameraFailure> connected = pCamera->Initialize(pInterface, deviceIdx))
                 {
                     const std::string& sCameraName = pCamera->GetUserDefinedName(); // TODO: check how sCameraName is determined at this point
                     pCamera->SetFrameQueue(m_pFrameQueue);
@@ -39,17 +44,16 @@ bool CGigEManager::Initialize()
                 }
                 else
                 {
-                    m_pLogger->Log("[GigEManager] Failed to initialize camera " + std::to_string(deviceIdx));
+                    m_pLogger->error("[GigEManager] Failed to initialize camera \"{}\" (interface {}, device {}): {}", pCamera->GetUserDefinedName(), ifaceIdx, deviceIdx, connected.error().sCause);
                 }
-                m_pLogger->Log("---------------------------------------------------------------------------------------");
             }
         }
-        m_pLogger->Log("[GigEManager] Total " + std::to_string(m_cameras.size()) + " cameras initialized.");
+        m_pLogger->info("[GigEManager] Total {} cameras initialized.", m_cameras.size());
         return !m_cameras.empty();
     }
     catch (const GenICam::GenericException& e)
     {
-        m_pLogger->Log("[GigEManager] Initialization error: " + std::string(e.GetDescription()));
+        m_pLogger->error("[GigEManager] Initialization error: {}", e.GetDescription());
         return false;
     }
 }
@@ -61,21 +65,30 @@ void CGigEManager::StartAll()
         return;
     }
 
-    m_pLogger->Start();
     m_pImageSaverThreadPool->Start();
+    bool bAllStarted = true;
     for (std::shared_ptr<CGigECamera>& pCamera : m_cameras)
     {
         try
         {
-            pCamera->StartAcquisition();
+            if (const std::expected<void, std::string> started = pCamera->StartAcquisition(); !started)
+            {
+                m_pLogger->error("[GigEManager] Failed to start camera \"{}\" ({}): {}", pCamera->GetUserDefinedName(), pCamera->GetSerialNumber(), started.error());
+                bAllStarted = false;
+                continue;
+            }
             m_threads.emplace_back(&CGigEManager::CameraLoop, this, pCamera);
         }
         catch (const std::exception& e)
         {
-            m_pLogger->Log("[GigEManager] Worker failed to start: " + std::string(e.what()));
+            m_pLogger->error("[GigEManager] Worker failed to start: {}", e.what());
+            bAllStarted = false;
         }
     }
-    m_pLogger->Log("[GigEManager] All cameras started successfully.");
+    if (bAllStarted)
+    {
+        m_pLogger->info("[GigEManager] All cameras started successfully.");
+    }
 }
 
 void CGigEManager::StopAll()
@@ -97,8 +110,7 @@ void CGigEManager::StopAll()
         pCamera->StopAcquisition();
     }
     m_pImageSaverThreadPool->Stop();
-    m_pLogger->Log("[GigEManager] All cameras stopped successfully.");
-    m_pLogger->Stop();
+    m_pLogger->info("[GigEManager] Capture ended.");
     m_threads.clear();
 }
 
@@ -119,7 +131,7 @@ void CGigEManager::TriggerSingle(int iIndex)
     }
     else
     {
-        m_pLogger->Log("[GigEManager] Invalid worker index: " + std::to_string(iIndex));
+        m_pLogger->warn("[GigEManager] Invalid worker index: {}", iIndex);
     }
 }
 
@@ -132,7 +144,7 @@ void CGigEManager::TriggerSingle(const std::string& sCameraName)
     }
     else
     {
-        m_pLogger->Log("[GigEManager] Camera not found: " + sCameraName);
+        m_pLogger->warn("[GigEManager] Camera not found: {}", sCameraName);
     }
 }
 
