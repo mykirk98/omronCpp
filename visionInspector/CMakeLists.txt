@@ -12,6 +12,7 @@ add_subdirectory(storage)
 add_subdirectory(system)
 add_subdirectory(tests/support)
 add_subdirectory(tests/unit)
+add_subdirectory(tests/integration)
 
 # This turns on Qt's code generators for every folder that follows, so the
 # folders that do not use them stay above.

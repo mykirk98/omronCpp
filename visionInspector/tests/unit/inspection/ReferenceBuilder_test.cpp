@@ -72,7 +72,8 @@ static CReferenceBuilder Survey(const std::vector<cv::Mat>& images)
 static CReferenceBuilder ReadTwice(const std::vector<cv::Mat>& images)
 {
     CReferenceBuilder builder = Survey(images);
-    for (const size_t index : builder.FindParts({}).value())
+    const std::vector<size_t> found = builder.FindParts({}).value();
+    for (const size_t index : found)
     {
         builder.Add(index, images[index]);
     }
