@@ -20,6 +20,7 @@
 #include <QQmlEngine>
 #include <QString>
 #include <QVariant>
+#include <Qt>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <opencv2/core.hpp>
@@ -526,6 +527,39 @@ TEST_F(CInspectorViewModelTest, shouldFinishTheImageAtAStopAndGoOnAfterIt)
     // All images have a verdict now, so the next start begins with the first one.
     InspectAll();
     EXPECT_THAT(m_reader.GetReadFiles(), SizeIs(6));
+}
+
+TEST_F(CInspectorViewModelTest, shouldHearAStopAlthoughManyImagesEndedBeforeTheWindowGotToShowThem)
+{
+    constexpr size_t IMAGE_COUNT = 3000;
+    std::vector<std::filesystem::path> names;
+    for (size_t index = 0; index < IMAGE_COUNT; ++index)
+    {
+        names.emplace_back(std::format("{:04}.png", index));
+    }
+    StartUpWithImages(names);
+    CGate gate;
+    HoldAt("2000.png", gate);
+    m_viewModel.Start();
+    gate.WaitForJob();
+    std::vector<std::string> steps;
+    QObject::connect(&m_viewModel, &CInspectorViewModel::Changed, [this, &steps] { steps.push_back(GetProgress()); });
+    const auto press = [this, &steps] {
+        steps.emplace_back("stop pressed");
+        m_viewModel.Stop();
+    };
+    QMetaObject::invokeMethod(&m_viewModel, press, Qt::QueuedConnection);
+
+    QCoreApplication::processEvents();
+
+    // One step for all images, so the stop does not wait for the window to show each of them.
+    EXPECT_THAT(steps, ElementsAre("2000 / 3000", "stop pressed"));
+    gate.Open();
+    FinishJobs();
+    EXPECT_FALSE(m_viewModel.IsInspecting());
+    EXPECT_EQ(GetStatus(), STOPPED);
+    EXPECT_EQ(GetProgress(), "2001 / 3000");
+    EXPECT_EQ(m_selection.GetIndex(), 2000);
 }
 
 TEST_F(CInspectorViewModelTest, shouldHearAStopRightAfterTheStart)

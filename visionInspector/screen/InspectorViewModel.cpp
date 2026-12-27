@@ -74,7 +74,7 @@ CInspectorViewModel::CInspectorViewModel(CJobThread& jobThread, const InspectorU
       m_logFile{std::move(logFile)}
 {
     connect(&m_parts.datasetList, &CInspectionListModel::ListReplaced, this, &CInspectorViewModel::Changed);
-    connect(&m_parts.datasetList, &CInspectionListModel::ItemJudged, this, &CInspectorViewModel::Changed);
+    connect(&m_parts.datasetList, &CInspectionListModel::ItemsJudged, this, &CInspectorViewModel::Changed);
     connect(&m_parts.reference, &CReferenceViewModel::InfoChanged, this, &CInspectorViewModel::Changed);
     connect(&m_parts.reference, &CReferenceViewModel::CreatingChanged, this, &CInspectorViewModel::OnCreatingChanged);
     connect(&m_parts.reference, &CReferenceViewModel::Created, this, &CInspectorViewModel::OnReferenceCreated);
