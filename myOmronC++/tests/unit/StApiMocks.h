@@ -41,6 +41,37 @@ public:
 };
 
 /**
+ * @brief Mock of the information a network interface reports about itself.
+ */
+class CMockInterfaceInfo : public StApi::IStInterfaceInfo
+{
+public:
+    MOCK_METHOD(GenICam::gcstring, GetID, (), (const, override));
+    MOCK_METHOD(GenICam::gcstring, GetDisplayName, (), (const, override));
+    MOCK_METHOD(GenICam::gcstring, GetTLType, (), (const, override));
+};
+
+/**
+ * @brief Mock of the system, through which the SDK lists the network interfaces.
+ */
+class CMockSystem : public StApi::IStSystemReleasable
+{
+public:
+    MOCK_METHOD(void, Release, (), (override));
+    MOCK_METHOD(StApi::StApiCallbackHandle_t, RegisterCallback, (StApi::IStCallback*), (override));
+    MOCK_METHOD(void, DeregisterCallback, (StApi::StApiCallbackHandle_t), (override));
+    MOCK_METHOD(void, StartEventAcquisitionThread, (), (override));
+    MOCK_METHOD(void, StopEventAcquisitionThread, (), (override));
+    MOCK_METHOD(StApi::EStSystemVendor_t, GetStSystemVendor, (), (const, override));
+    MOCK_METHOD(StApi::IStPort*, GetIStPort, (), (override));
+    MOCK_METHOD(const StApi::IStSystemInfo*, GetIStSystemInfo, (), (const, override));
+    MOCK_METHOD(bool, UpdateInterfaceList, (), (override));
+    MOCK_METHOD(uint32_t, GetInterfaceCount, (), (const, override));
+    MOCK_METHOD(StApi::IStInterface*, GetIStInterface, (size_t), (override));
+    MOCK_METHOD(StApi::IStDeviceReleasable*, CreateFirstIStDevice, (STGENTL_NAMESPACE::DEVICE_ACCESS_FLAGS), (override));
+};
+
+/**
  * @brief Mock of the network interface that cameras are connected to.
  */
 class CMockInterface : public StApi::IStInterface

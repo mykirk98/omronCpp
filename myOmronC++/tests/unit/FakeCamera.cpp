@@ -97,15 +97,22 @@ CFakeCamera::CFakeCamera(const std::string& sSerialNumber, const std::string& sH
 
 CFakeCamera::~CFakeCamera()
 {
-    if (m_pCallback != nullptr)
-    {
-        m_pCallback->Destroy();
-    }
+    DestroyCallback();
 }
 
 StApi::IStInterface* CFakeCamera::GetInterface() noexcept
 {
     return &m_interface;
+}
+
+void CFakeCamera::SetPluggedIn(bool bPluggedIn) noexcept
+{
+    m_bPluggedIn = bPluggedIn;
+}
+
+bool CFakeCamera::IsConnected() const noexcept
+{
+    return m_bConnected;
 }
 
 std::string CFakeCamera::GetSetting(const std::string& sName) const
@@ -156,8 +163,17 @@ void CFakeCamera::ConnectMocks()
     ON_CALL(m_cameraPort, GetINodeMap).WillByDefault(Return(m_cameraNodes._Ptr));
 
     ON_CALL(m_interface, GetIStPort).WillByDefault(Return(&m_interfacePort));
+    ON_CALL(m_interface, GetIStInterfaceInfo).WillByDefault(Return(&m_interfaceInfo));
+    ON_CALL(m_interface, GetDeviceCount).WillByDefault([this] { return m_bPluggedIn ? 1U : 0U; });
     ON_CALL(m_interface, GetIStDeviceInfo).WillByDefault(Return(&m_deviceInfo));
-    ON_CALL(m_interface, CreateIStDevice(An<size_t>(), _)).WillByDefault(Return(&m_device));
+    ON_CALL(m_interface, CreateIStDevice(An<size_t>(), _)).WillByDefault([this] {
+        if (m_bConnected)
+        {
+            throw RUNTIME_EXCEPTION("The camera accepts only one connection at a time.");
+        }
+        m_bConnected = true;
+        return &m_device;
+    });
     ON_CALL(m_interface, UpdateDeviceList).WillByDefault([this] {
         if (IsExecuted(GEV_DEVICE_FORCE_IP))
         {
@@ -170,11 +186,18 @@ void CFakeCamera::ConnectMocks()
     ON_CALL(m_device, GetIStDeviceInfo).WillByDefault(Return(&m_deviceInfo));
     ON_CALL(m_device, GetRemoteIStPort).WillByDefault(Return(&m_cameraPort));
     ON_CALL(m_device, CreateIStDataStream).WillByDefault(Return(&m_dataStream));
+    ON_CALL(m_device, Release).WillByDefault([this] { m_bConnected = false; });
 
+    ConnectStreamMocks();
+}
+
+void CFakeCamera::ConnectStreamMocks()
+{
     ON_CALL(m_dataStream, RegisterCallback).WillByDefault([this](StApi::IStCallback* pCallback) {
         m_pCallback = pCallback;
         return pCallback;
     });
+    ON_CALL(m_dataStream, Release).WillByDefault([this] { DestroyCallback(); });
     ON_CALL(m_dataStream, RetrieveBuffer).WillByDefault([this] {
         ++m_iBuffersInUse;
         return &m_buffer;
@@ -186,6 +209,15 @@ void CFakeCamera::ConnectMocks()
     });
     ON_CALL(m_buffer, GetIStStreamBufferInfo).WillByDefault(Return(&m_bufferInfo));
     ON_CALL(m_buffer, GetIStImage).WillByDefault([this] { return m_pImage->GetIStImage(); });
+}
+
+void CFakeCamera::DestroyCallback()
+{
+    if (m_pCallback != nullptr)
+    {
+        m_pCallback->Destroy();
+        m_pCallback = nullptr;
+    }
 }
 
 void CFakeCamera::FillImage(uint8_t value)
