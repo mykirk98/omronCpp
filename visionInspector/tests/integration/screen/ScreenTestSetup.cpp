@@ -5,9 +5,11 @@
 #include <cstddef>
 #include <filesystem>
 #include <format>
+#include <limits>
 #include <memory>
 #include <numbers>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <utility>
@@ -16,6 +18,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QEvent>
+#include <QInputMethodEvent>
 #include <QList>
 #include <QObject>
 #include <QQmlContext>
@@ -27,6 +30,7 @@
 #include <QStringList>
 #include <QTextDocument>
 #include <QTextDocumentFragment>
+#include <QUrl>
 #include <QVariant>
 #include <Qt>
 #include <QtEnvironmentVariables>
@@ -38,10 +42,16 @@
 #include "InspectionItem.h"
 #include "InspectionListModel.h"
 #include "InspectionResult.h"
+#include "LocalTime.h"
+#include "Mode.h"
 #include "NutImage.h"
+#include "NutReference.h"
+#include "ReferenceInfo.h"
+#include "ReferenceViewModel.h"
 #include "SelectionViewModel.h"
 #include "Summary.h"
 
+static constexpr LocalTime NOW{.iYear = 2026, .iMonth = 12, .iDay = 27, .iHour = 12, .iMinute = 40, .iUtcOffsetMinutes = 540};
 static const cv::Size NUT_IMAGE_SIZE = NutImage{}.size;
 static const CInspectionResult OK = CInspectionResult::Ok(NUT_IMAGE_SIZE);
 
@@ -87,6 +97,31 @@ static CInspectionResult MakeNg(const NutImage& nut)
     return CInspectionResult::Ng(nut.size, std::move(regions));
 }
 
+/** @brief List the files of a folder of images that are numbered from 1. */
+static std::vector<std::filesystem::path> MakeFileNames(int iCount)
+{
+    std::vector<std::filesystem::path> names;
+    for (int iNumber = 1; iNumber <= iCount; ++iNumber)
+    {
+        names.emplace_back(std::format("{:03}.png", iNumber));
+    }
+
+    return names;
+}
+
+/** @brief Read which folder an address leads to. */
+static std::filesystem::path GetPath(const QUrl& folder)
+{
+    return folder.toLocalFile().toStdString();
+}
+
+/** @brief Find the item that holds what a part of the window shows. A dialog is no item itself. */
+static const QQuickItem& GetItem(const QObject& part)
+{
+    const QQuickItem* const pItem = qobject_cast<const QQuickItem*>(&part);
+    return pItem != nullptr ? *pItem : *part.property("contentItem").value<QQuickItem*>();
+}
+
 /** @brief Collect the visible items with a name in an item, from the back to the front. */
 static void CollectItems(const QQuickItem& item, const QString& name, QList<QObject*>& items)
 {
@@ -125,7 +160,8 @@ static void CollectTexts(const QQuickItem& item, QStringList& texts)
         }
 
         const QString text = ReadText(*pChild);
-        if (!text.isEmpty())
+        // A button has another item in it that draws its text.
+        if (!text.isEmpty() && !pChild->inherits("QQuickAbstractButton"))
         {
             texts.append(text);
         }
@@ -135,11 +171,27 @@ static void CollectTexts(const QQuickItem& item, QStringList& texts)
 }
 
 CScreenTestSetup::CScreenTestSetup()
+    : m_clock{NOW}
 {
     // Qt reads this when it makes the application, right after this object. Set here and not in CMake, so that no window opens when this program is started by hand either.
     qputenv("QT_QPA_PLATFORM", "offscreen");
 
     m_reader.SetOnRead([this](const std::filesystem::path&) { std::this_thread::sleep_for(std::chrono::milliseconds{m_readDelay}); });
+    m_normalReader.SetOnRead([this](const std::filesystem::path&) {
+        if (m_normalReader.GetReadFiles().size() > m_unheldReads)
+        {
+            WaitWhileHeld();
+        }
+    });
+    // The program asks for the time right before the last calculation.
+    m_clock.SetOnNow([this] { WaitWhileHeld(); });
+}
+
+CScreenTestSetup::~CScreenTestSetup()
+{
+    // The jobs use the other members, so they end first, as in the program.
+    Continue();
+    m_jobThread.Shutdown();
 }
 
 CInspectionListModel* CScreenTestSetup::GetList() noexcept
@@ -150,6 +202,11 @@ CInspectionListModel* CScreenTestSetup::GetList() noexcept
 CSelectionViewModel* CScreenTestSetup::GetSelection() noexcept
 {
     return &m_selection;
+}
+
+CReferenceViewModel* CScreenTestSetup::GetReference() noexcept
+{
+    return &m_reference;
 }
 
 QString CScreenTestSetup::GetScreenshotFolder() const
@@ -264,17 +321,67 @@ int CScreenTestSetup::CountReads() const
     return static_cast<int>(m_reader.GetReadFiles().size());
 }
 
-QStringList CScreenTestSetup::GetTexts(QQuickItem* pItem) const
+void CScreenTestSetup::ShowReference(const QString& name)
+{
+    const std::optional<ReferenceInfo> info = name.isEmpty() ? std::nullopt : std::optional{ReferenceInfo{.sName = name.toStdString(), .iImageCount = 220, .createdAt = NOW}};
+    m_reference.SetInfo(Mode::Dataset, info);
+}
+
+void CScreenTestSetup::AddNuts(const QUrl& folder, int iCount)
+{
+    AddBrokenImages(folder, iCount);
+    const cv::Mat image = DrawNutImage(DescribeNut());
+    for (const std::filesystem::path& name : MakeFileNames(iCount))
+    {
+        m_normalReader.SetImage(GetPath(folder) / name, image);
+    }
+}
+
+void CScreenTestSetup::AddBrokenImages(const QUrl& folder, int iCount)
+{
+    m_normalFolders.SetFiles(GetPath(folder), MakeFileNames(iCount));
+}
+
+void CScreenTestSetup::HoldAfterReads(int iReadCount)
+{
+    m_unheldReads = m_normalReader.GetReadFiles().size() + static_cast<size_t>(iReadCount);
+    m_bHeld = true;
+}
+
+void CScreenTestSetup::HoldBeforeCalculation()
+{
+    HoldAfterReads(std::numeric_limits<int>::max());
+}
+
+void CScreenTestSetup::Continue()
+{
+    m_bHeld = false;
+    m_bHeld.notify_all();
+}
+
+void CScreenTestSetup::Fail()
+{
+    m_bFailing = true;
+    Continue();
+}
+
+void CScreenTestSetup::Compose(QQuickItem* pField, const QString& letter)
+{
+    QInputMethodEvent event{letter, {}};
+    QCoreApplication::sendEvent(pField, &event);
+}
+
+QStringList CScreenTestSetup::GetTexts(QObject* pPart) const
 {
     QStringList texts;
-    CollectTexts(*pItem, texts);
+    CollectTexts(GetItem(*pPart), texts);
     return texts;
 }
 
-QList<QObject*> CScreenTestSetup::FindItems(QQuickItem* pItem, const QString& name) const
+QList<QObject*> CScreenTestSetup::FindItems(QObject* pPart, const QString& name) const
 {
     QList<QObject*> items;
-    CollectItems(*pItem, name, items);
+    CollectItems(GetItem(*pPart), name, items);
     return items;
 }
 
@@ -291,6 +398,15 @@ void CScreenTestSetup::Show(const std::vector<InspectionItem>& items)
     m_list.OnListReplaced({}, {});
     m_list.OnListReplaced(items, Summarize(items));
     QCoreApplication::sendPostedEvents(&m_list, QEvent::MetaCall);
+}
+
+void CScreenTestSetup::WaitWhileHeld()
+{
+    m_bHeld.wait(true);
+    if (m_bFailing.exchange(false))
+    {
+        throw std::runtime_error{"broken"};
+    }
 }
 
 QUICK_TEST_MAIN_WITH_SETUP(vision_qml_tests, CScreenTestSetup)

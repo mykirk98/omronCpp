@@ -5,6 +5,11 @@ import QtQuick
 // The colors of the verdicts, and the colors and fonts that several files use. They come from docs/inspection/mockup.html.
 QtObject {
     readonly property color accent: "#2563eb"
+    readonly property color controlLine: "#bfc4cd"
+    readonly property color errorBackground: "#fdeceb"
+    readonly property color errorInk: "#8c1d15"
+    readonly property color errorLine: "#e59c96"
+    readonly property color faint: "#8a94a3"
     readonly property color faintLine: "#eef0f3"
     readonly property color ink: "#1b2230"
     readonly property color line: "#d3d7de"
