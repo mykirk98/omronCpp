@@ -21,16 +21,11 @@
 #include "Mode.h"
 #include "PathText.h"
 #include "Progress.h"
+#include "Reference.h"
 #include "ReferenceCreation.h"
 #include "ReferenceInfo.h"
 
 using namespace Qt::StringLiterals;
-
-/** @brief Read which folder an address leads to. */
-static std::filesystem::path GetPath(const QUrl& folder)
-{
-    return folder.toLocalFile().toStdString();
-}
 
 /** @brief Write a time for a person to read, without the seconds. */
 static QString GetTimeText(const LocalTime& time)
@@ -50,7 +45,7 @@ static QString GetStatusText(const ReferenceCreated& created)
 
 static QString GetProblemText(const TooFewImages& failure)
 {
-    return u"정상 이미지가 20장 이상 필요합니다. 이 폴더에서 쓸 수 있는 이미지는 %1장입니다."_s.arg(failure.usableCount);
+    return u"정상 이미지가 %1장 이상 필요합니다. 이 폴더에서 쓸 수 있는 이미지는 %2장입니다."_s.arg(QString::number(CReference::MINIMUM_IMAGE_COUNT), QString::number(failure.usableCount));
 }
 
 static QString GetProblemText(const ImageSizeDiffers& failure)

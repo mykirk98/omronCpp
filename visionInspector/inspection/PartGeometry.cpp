@@ -23,7 +23,6 @@ static constexpr int SPARE_PIXELS = 4;
 static constexpr int FIRST_RADIUS = 110;
 static constexpr int END_RADIUS = 340;
 static constexpr double FULL_TURN = 360.0;
-static constexpr int MAXIMUM_SYMMETRY = 12;
 static constexpr double SYMMETRY_THRESHOLD = 0.93;
 static constexpr int HALF_COVERED = 127;
 static constexpr int OUTLINE_POINTS = 720;

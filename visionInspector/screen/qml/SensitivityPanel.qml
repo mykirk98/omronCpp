@@ -33,14 +33,14 @@ Card {
                 verticalCenter: parent.verticalCenter
             }
             enabled: root.inspector.canChangeSettings
-            from: 1
+            from: root.inspector.lowestSensitivity
             implicitHeight: 22
             objectName: "sensitivitySlider"
             opacity: enabled ? 1 : 0.45
             padding: 0
             snapMode: Slider.SnapAlways
             stepSize: 1
-            to: 10
+            to: root.inspector.highestSensitivity
             value: root.inspector.sensitivity
 
             background: Rectangle {

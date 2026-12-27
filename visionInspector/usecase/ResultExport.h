@@ -17,10 +17,10 @@ class CResultExport final
 {
 public:
     /**
-     * @param session List whose results are saved.
-     * @param writer Writes the file.
-     * @param clock Tells when the results are saved.
-     * @param logger Gets one line for each time that `Run` saved or failed.
+     * @param session List whose results are saved; must outlive this object.
+     * @param writer Writes the file; must outlive this object.
+     * @param clock Tells when the results are saved; must outlive this object.
+     * @param logger Gets one line for each time that `Run` saved or failed; must outlive this object.
      */
     CResultExport(const CInspectionSession& session, IResultWriter& writer, const IClock& clock, ILogger& logger);
 

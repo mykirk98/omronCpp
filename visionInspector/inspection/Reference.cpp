@@ -19,7 +19,6 @@
 
 // The ranges are those of docs/inspection/data-model.md, section 3.
 static constexpr int BRIGHTEST_LEVEL = 255;
-static constexpr int HIGHEST_SYMMETRY = 12;
 // The file writes a time as `2026-12-27T12:40:05+09:00`, with four digits for the year and less than a day for the offset.
 static constexpr int LAST_YEAR = 9999;
 static constexpr int LARGEST_UTC_OFFSET = 24 * 60 - 1;
@@ -86,7 +85,7 @@ static std::optional<std::string> FindWrongValue(const ReferenceData& data)
         Check{"image_height", data.iImageHeight >= 1},
         Check{"level", IsWithin(data.iLevel, 0, BRIGHTEST_LEVEL)},
         Check{"scale", IsFiniteAboveZero(data.scale)},
-        Check{"symmetry", IsWithin(data.iSymmetry, 1, HIGHEST_SYMMETRY)},
+        Check{"symmetry", IsWithin(data.iSymmetry, 1, part::MAXIMUM_SYMMETRY)},
         Check{"solid", IsMap(data.solid, CV_8UC1)},
         Check{"open", IsMap(data.open, CV_8UC1)},
         Check{"mean", IsMapOfNumbers(data.mean, CV_32FC3, ANY_NUMBER)},

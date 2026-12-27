@@ -2,22 +2,10 @@
 
 #include <cstddef>
 #include <optional>
-#include <span>
 #include <stdexcept>
 
 #include "InspectionItem.h"
 #include "InspectionResult.h"
-
-Summary Summarize(std::span<const InspectionItem> items)
-{
-    CSummaryCounter counter;
-    for (const InspectionItem& item : items)
-    {
-        counter.Add(item);
-    }
-
-    return counter.GetSummary();
-}
 
 void CSummaryCounter::Add(const InspectionItem& item)
 {
