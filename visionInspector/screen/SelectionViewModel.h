@@ -183,8 +183,8 @@ private:
     /** @brief Show the image again or another one, after the whole list changed. */
     void OnListReplaced();
 
-    /** @brief Show a new or judged line when it is the one to show. */
-    void OnLineChanged(int iIndex);
+    /** @brief Show one of the new or judged lines if it is the one to show, which is the last inspected one while the inspection is followed. */
+    void OnLinesChanged(int iFirst, int iLast);
 
     /** @brief Get the result of the shown image, or `nullptr` when there is none. */
     [[nodiscard]] const CInspectionResult* FindResult() const noexcept;

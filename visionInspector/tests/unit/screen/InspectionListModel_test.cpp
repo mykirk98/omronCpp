@@ -3,7 +3,6 @@
 #include <cstddef>
 #include <format>
 #include <memory>
-#include <numeric>
 #include <optional>
 #include <string>
 #include <thread>
@@ -97,8 +96,8 @@ static void RecordChanges(const CInspectionListModel& model, std::vector<std::st
     QObject::connect(&model, &QAbstractItemModel::rowsInserted, [record](const QModelIndex&, int iFirst, int iLast) { record(std::format("inserted {}-{}", iFirst, iLast)); });
     QObject::connect(&model, &QAbstractItemModel::dataChanged, [record](const QModelIndex& first, const QModelIndex& last) { record(std::format("changed {}-{}", first.row(), last.row())); });
     QObject::connect(&model, &CInspectionListModel::ListReplaced, [record] { record("ListReplaced"); });
-    QObject::connect(&model, &CInspectionListModel::ItemAppended, [record](int iIndex) { record(std::format("ItemAppended {}", iIndex)); });
-    QObject::connect(&model, &CInspectionListModel::ItemJudged, [record](int iIndex) { record(std::format("ItemJudged {}", iIndex)); });
+    QObject::connect(&model, &CInspectionListModel::ItemsAppended, [record](int iFirst, int iLast) { record(std::format("ItemsAppended {}-{}", iFirst, iLast)); });
+    QObject::connect(&model, &CInspectionListModel::ItemsJudged, [record](int iFirst, int iLast) { record(std::format("ItemsJudged {}-{}", iFirst, iLast)); });
 }
 
 /** @brief Call the function `show` of a QML object. */
@@ -221,7 +220,7 @@ TEST(InspectionListModelTest, shouldTellThatALineWasAdded)
     session.Append(MakeItem("b.png", std::nullopt, NG));
     QCoreApplication::processEvents();
 
-    EXPECT_THAT(changes, ElementsAre("inserted 1-1, 1 of 2 inspected", "ItemAppended 1, 1 of 2 inspected"));
+    EXPECT_THAT(changes, ElementsAre("inserted 1-1, 1 of 2 inspected", "ItemsAppended 1-1, 1 of 2 inspected"));
     EXPECT_EQ(GetText(model, 0, "name"), "a.png");
     EXPECT_EQ(GetText(model, 1, "name"), "b.png");
     EXPECT_EQ(GetText(model, 1, "badgeText"), "NG");
@@ -239,13 +238,13 @@ TEST(InspectionListModelTest, shouldTellThatOnlyTheJudgedLineChanged)
     session.SetResult(1, OK);
     QCoreApplication::processEvents();
 
-    EXPECT_THAT(changes, ElementsAre("changed 1-1, 1 of 3 inspected", "ItemJudged 1, 1 of 3 inspected"));
+    EXPECT_THAT(changes, ElementsAre("changed 1-1, 1 of 3 inspected", "ItemsJudged 1-1, 1 of 3 inspected"));
     EXPECT_EQ(GetVerdictText(model, 0), "false | false |  |  | ");
     EXPECT_EQ(GetVerdictText(model, 1), "true | false | OK | ok | 놓침");
     EXPECT_EQ(GetVerdictText(model, 2), "false | false |  |  | ");
 }
 
-TEST(InspectionListModelTest, shouldShowTheChangesOfAnotherThreadHereInTheirOrder)
+TEST(InspectionListModelTest, shouldShowTheChangesOfAnotherThreadHere)
 {
     std::vector<std::string> changes;
     std::vector<std::thread::id> threads;
@@ -253,18 +252,15 @@ TEST(InspectionListModelTest, shouldShowTheChangesOfAnotherThreadHereInTheirOrde
     RecordChanges(model, changes);
     const auto recordThread = [&threads] { threads.push_back(std::this_thread::get_id()); };
     QObject::connect(&model, &CInspectionListModel::ListReplaced, recordThread);
-    QObject::connect(&model, &CInspectionListModel::ItemAppended, recordThread);
-    QObject::connect(&model, &CInspectionListModel::ItemJudged, recordThread);
+    QObject::connect(&model, &CInspectionListModel::ItemsAppended, recordThread);
+    QObject::connect(&model, &CInspectionListModel::ItemsJudged, recordThread);
 
     {
         const std::jthread worker{[&model] {
             CInspectionSession session{model};
             session.Replace({MakeItem("a.png"), MakeItem("b.png")});
-            session.SetResult(1, NG);
-            session.Append(MakeItem("c.png", std::nullopt, OK));
-            session.SetResult(0, UNREADABLE);
-            session.Replace({MakeItem("d.png")});
-            session.SetResult(0, OK);
+            session.Append(MakeItem("c.png"));
+            session.SetResult(2, NG);
         }};
     }
 
@@ -274,28 +270,205 @@ TEST(InspectionListModelTest, shouldShowTheChangesOfAnotherThreadHereInTheirOrde
     EXPECT_EQ(model.GetSummary().imageCount, 0);
 
     QCoreApplication::processEvents();
-    EXPECT_THAT(changes, ElementsAre("reset, 0 of 2 inspected", "ListReplaced, 0 of 2 inspected",
-                                     "changed 1-1, 1 of 2 inspected", "ItemJudged 1, 1 of 2 inspected",
-                                     "inserted 2-2, 2 of 3 inspected", "ItemAppended 2, 2 of 3 inspected",
-                                     "changed 0-0, 3 of 3 inspected", "ItemJudged 0, 3 of 3 inspected",
-                                     "reset, 0 of 1 inspected", "ListReplaced, 0 of 1 inspected",
-                                     "changed 0-0, 1 of 1 inspected", "ItemJudged 0, 1 of 1 inspected"));
-    EXPECT_THAT(threads, SizeIs(6));
+    EXPECT_THAT(GetNames(model.GetItems()), ElementsAre("a.png", "b.png", "c.png"));
+    EXPECT_THAT(GetResults(model.GetItems()), ElementsAre(std::nullopt, std::nullopt, NG));
+    EXPECT_EQ(model.GetSummary().ngCount, 1);
+    EXPECT_THAT(threads, SizeIs(3));
     EXPECT_THAT(threads, Each(std::this_thread::get_id()));
-    EXPECT_EQ(GetText(model, 0, "name"), "d.png");
+}
+
+TEST(InspectionListModelTest, shouldShowAllWaitingResultsAtOnce)
+{
+    constexpr size_t IMAGE_COUNT = 5000;
+    CInspectionListModel model;
+    CInspectionSession session{model};
+    session.Replace(std::vector<InspectionItem>(IMAGE_COUNT, MakeItem("a.png")));
+    QCoreApplication::processEvents();
+    std::vector<std::string> changes;
+    RecordChanges(model, changes);
+
+    std::vector<std::optional<CInspectionResult>> expected;
+    for (size_t index = 0; index < IMAGE_COUNT; ++index)
+    {
+        expected.emplace_back(WithoutReference(index));
+        session.SetResult(index, WithoutReference(index));
+    }
+    QCoreApplication::processEvents();
+
+    EXPECT_THAT(changes, ElementsAre("changed 0-4999, 5000 of 5000 inspected", "ItemsJudged 0-4999, 5000 of 5000 inspected"));
+    EXPECT_EQ(GetResults(model.GetItems()), expected);
+}
+
+TEST(InspectionListModelTest, shouldShowAllWaitingLinesAtOnce)
+{
+    CInspectionListModel model;
+    CInspectionSession session{model};
+    session.Replace({MakeItem("a.png")});
+    QCoreApplication::processEvents();
+    std::vector<std::string> changes;
+    RecordChanges(model, changes);
+
+    session.Append(MakeItem("b.png"));
+    session.Append(MakeItem("c.png", std::nullopt, OK));
+    session.Append(MakeItem("d.png"));
+    QCoreApplication::processEvents();
+
+    EXPECT_THAT(changes, ElementsAre("inserted 1-3, 1 of 4 inspected", "ItemsAppended 1-3, 1 of 4 inspected"));
+    EXPECT_THAT(GetNames(model.GetItems()), ElementsAre("a.png", "b.png", "c.png", "d.png"));
+    EXPECT_THAT(GetResults(model.GetItems()), ElementsAre(std::nullopt, std::nullopt, OK, std::nullopt));
+}
+
+TEST(InspectionListModelTest, shouldLetOtherWorkOfTheScreenRunBetweenTheChanges)
+{
+    std::vector<std::string> steps;
+    CInspectionListModel model;
+    CInspectionSession session{model};
+    session.Replace(std::vector<InspectionItem>(4, MakeItem("a.png")));
+    QCoreApplication::processEvents();
+    QObject::connect(&model, &CInspectionListModel::ItemsJudged, [&session, &steps](int iFirst, int iLast) {
+        steps.push_back(std::format("judged {}-{}", iFirst, iLast));
+        // The inspection goes on while the screen shows what it did before.
+        if (iLast == 2)
+        {
+            session.SetResult(3, OK);
+        }
+    });
+
+    session.SetResult(0, OK);
+    QMetaObject::invokeMethod(&model, [&steps] { steps.emplace_back("stop pressed"); }, Qt::QueuedConnection);
+    session.SetResult(1, OK);
+    session.SetResult(2, OK);
+    while (steps.size() < 3)
+    {
+        QCoreApplication::processEvents(QEventLoop::WaitForMoreEvents);
+    }
+
+    EXPECT_THAT(steps, ElementsAre("judged 0-2", "stop pressed", "judged 3-3"));
+}
+
+TEST(InspectionListModelTest, shouldShowEveryChangeBeforeWorkThatWasQueuedAfterIt)
+{
+    CInspectionListModel model;
+    CInspectionSession session{model};
+    std::vector<size_t> inspectedCounts;
+    const auto queueWork = [&model, &inspectedCounts] {
+        QMetaObject::invokeMethod(&model, [&model, &inspectedCounts] { inspectedCounts.push_back(model.GetSummary().inspectedCount); }, Qt::QueuedConnection);
+    };
+
+    session.Replace({MakeItem("a.png"), MakeItem("b.png")});
+    session.SetResult(0, OK);
+    queueWork();
+    QCoreApplication::processEvents();
+    session.SetResult(1, OK);
+    queueWork();
+    QCoreApplication::processEvents();
+
+    EXPECT_THAT(inspectedCounts, ElementsAre(1, 2));
+}
+
+TEST(InspectionListModelTest, shouldForgetWhatHappenedBeforeTheWholeListChanged)
+{
+    CInspectionListModel model;
+    CInspectionSession session{model};
+    session.Replace({MakeItem("old.png")});
+    QCoreApplication::processEvents();
+    std::vector<std::string> changes;
+    RecordChanges(model, changes);
+
+    session.Append(MakeItem("older.png"));
+    session.SetResult(1, NG);
+    session.Replace({MakeItem("oldest.png")});
+    session.Replace({MakeItem("a.png"), MakeItem("b.png"), MakeItem("c.png")});
+    session.SetResult(2, OK);
+    QCoreApplication::processEvents();
+
+    // The counts are already those of the end while the views learn one thing after the other.
+    EXPECT_THAT(changes, ElementsAre("reset, 1 of 3 inspected", "changed 2-2, 1 of 3 inspected",
+                                     "ListReplaced, 1 of 3 inspected", "ItemsJudged 2-2, 1 of 3 inspected"));
+    EXPECT_THAT(GetNames(model.GetItems()), ElementsAre("a.png", "b.png", "c.png"));
+    EXPECT_THAT(GetResults(model.GetItems()), ElementsAre(std::nullopt, std::nullopt, OK));
+}
+
+TEST(InspectionListModelTest, shouldShowOnlyTheLastResultOfALine)
+{
+    CInspectionListModel model;
+    CInspectionSession session{model};
+    session.Replace({MakeItem("a.png"), MakeItem("b.png")});
+    QCoreApplication::processEvents();
+    std::vector<std::string> changes;
+    RecordChanges(model, changes);
+
+    session.SetResult(1, OK);
+    session.SetResult(1, UNREADABLE);
+    session.SetResult(1, NG);
+    QCoreApplication::processEvents();
+
+    EXPECT_THAT(changes, ElementsAre("changed 1-1, 1 of 2 inspected", "ItemsJudged 1-1, 1 of 2 inspected"));
+    EXPECT_THAT(GetResults(model.GetItems()), ElementsAre(std::nullopt, NG));
+}
+
+/** @brief Judge lines of a list of nine at once, and collect the ranges that the model tells. */
+static std::vector<std::string> JudgeAtOnce(const std::vector<size_t>& indices)
+{
+    std::vector<std::string> ranges;
+    CInspectionListModel model;
+    CInspectionSession session{model};
+    session.Replace(std::vector<InspectionItem>(9, MakeItem("a.png")));
+    QCoreApplication::processEvents();
+    QObject::connect(&model, &CInspectionListModel::ItemsJudged, [&ranges](int iFirst, int iLast) { ranges.push_back(std::format("{}-{}", iFirst, iLast)); });
+
+    for (const size_t index : indices)
+    {
+        session.SetResult(index, OK);
+    }
+    QCoreApplication::processEvents();
+
+    return ranges;
+}
+
+TEST(InspectionListModelTest, shouldTellOnlyTheJudgedLinesAndTheNewestOneLast)
+{
+    EXPECT_THAT(JudgeAtOnce({0, 1, 2, 4, 5, 8}), ElementsAre("0-2", "4-5", "8-8"));
+
+    // The newest line ends the last range, wherever it is in the list.
+    EXPECT_THAT(JudgeAtOnce({5, 6, 8, 0, 1}), ElementsAre("5-6", "8-8", "0-1"));
+    EXPECT_THAT(JudgeAtOnce({3, 4, 5, 6, 4}), ElementsAre("5-6", "3-4"));
+    EXPECT_THAT(JudgeAtOnce({1, 0}), ElementsAre("1-1", "0-0"));
+}
+
+TEST(InspectionListModelTest, shouldTellTheNewestResultLastAmongNewAndOldLines)
+{
+    std::vector<std::string> changes;
+    CInspectionListModel model;
+    CInspectionSession session{model};
+    session.Replace({MakeItem("a.png")});
+    QCoreApplication::processEvents();
+    QObject::connect(&model, &CInspectionListModel::ItemsAppended, [&changes](int iFirst, int iLast) { changes.push_back(std::format("appended {}-{}", iFirst, iLast)); });
+    QObject::connect(&model, &CInspectionListModel::ItemsJudged, [&changes](int iFirst, int iLast) { changes.push_back(std::format("judged {}-{}", iFirst, iLast)); });
+
+    session.Append(MakeItem("b.png", std::nullopt, OK));
+    session.SetResult(0, OK);
+    // A line without a result is not the newest result.
+    session.Append(MakeItem("c.png"));
+    QCoreApplication::processEvents();
+    session.SetResult(0, NG);
+    session.Append(MakeItem("d.png", std::nullopt, NG));
+    QCoreApplication::processEvents();
+
+    EXPECT_THAT(changes, ElementsAre("appended 1-2", "judged 0-0", "appended 3-3", "judged 0-0", "judged 3-3"));
 }
 
 TEST(InspectionListModelTest, shouldFollowAListThatAnotherThreadChangesMeanwhile)
 {
     constexpr size_t IMAGE_COUNT = 1000;
-    std::vector<size_t> judged;
+    size_t judgedCount = 0;
     CInspectionListModel model;
-    QObject::connect(&model, &CInspectionListModel::ItemJudged, [&model, &judged](int iIndex) {
-        judged.push_back(static_cast<size_t>(iIndex));
-        // The other thread may be far ahead, but its next images do not show yet.
-        EXPECT_THAT(model.GetItems(), SizeIs(judged.size()));
-        EXPECT_EQ(model.GetItems().back().sName, std::format("{}.png", iIndex));
-        EXPECT_EQ(model.GetSummary().inspectedCount, judged.size());
+    QObject::connect(&model, &CInspectionListModel::ItemsJudged, [&model, &judgedCount](int iFirst, int iLast) {
+        // The other thread may be far ahead, but its next images do not show yet, and none is left out.
+        EXPECT_EQ(static_cast<size_t>(iFirst), judgedCount);
+        judgedCount = static_cast<size_t>(iLast) + 1;
+        EXPECT_EQ(model.GetSummary().inspectedCount, judgedCount);
+        EXPECT_EQ(model.GetItems()[judgedCount - 1].sName, std::format("{}.png", iLast));
     });
 
     const std::jthread worker{[&model] {
@@ -303,17 +476,20 @@ TEST(InspectionListModelTest, shouldFollowAListThatAnotherThreadChangesMeanwhile
         for (size_t index = 0; index < IMAGE_COUNT; ++index)
         {
             session.Append(MakeItem(std::format("{}.png", index)));
-            session.SetResult(index, OK);
+            session.SetResult(index, WithoutReference(index));
         }
     }};
-    while (judged.size() < IMAGE_COUNT)
+    while (judgedCount < IMAGE_COUNT)
     {
         QCoreApplication::processEvents(QEventLoop::WaitForMoreEvents);
     }
 
-    std::vector<size_t> expected(IMAGE_COUNT);
-    std::iota(expected.begin(), expected.end(), 0);
-    EXPECT_EQ(judged, expected);
+    std::vector<std::optional<CInspectionResult>> expected;
+    for (size_t index = 0; index < IMAGE_COUNT; ++index)
+    {
+        expected.emplace_back(WithoutReference(index));
+    }
+    EXPECT_EQ(GetResults(model.GetItems()), expected);
 }
 
 TEST(InspectionListModelTest, shouldDropTheWaitingChangesWhenItIsDestroyed)

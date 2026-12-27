@@ -287,8 +287,8 @@ void CSelectionViewModel::Watch(const CInspectionListModel& list)
 {
     m_pList = &list;
     connect(m_pList, &CInspectionListModel::ListReplaced, this, &CSelectionViewModel::OnListReplaced);
-    connect(m_pList, &CInspectionListModel::ItemAppended, this, &CSelectionViewModel::OnLineChanged);
-    connect(m_pList, &CInspectionListModel::ItemJudged, this, &CSelectionViewModel::OnLineChanged);
+    connect(m_pList, &CInspectionListModel::ItemsAppended, this, &CSelectionViewModel::OnLinesChanged);
+    connect(m_pList, &CInspectionListModel::ItemsJudged, this, &CSelectionViewModel::OnLinesChanged);
 
     ShowLatest();
 }
@@ -337,11 +337,27 @@ void CSelectionViewModel::OnListReplaced()
     ShowImage(m_shown->iIndex);
 }
 
-void CSelectionViewModel::OnLineChanged(int iIndex)
+void CSelectionViewModel::OnLinesChanged(int iFirst, int iLast)
 {
+    if (!m_bFollowing)
+    {
+        if (iFirst <= GetIndex() && GetIndex() <= iLast)
+        {
+            ShowImage(GetIndex());
+        }
+
+        return;
+    }
+
     // A captured image can come into the list before its result.
-    const bool bInspected = m_pList->GetItems().at(static_cast<size_t>(iIndex)).result.has_value();
-    if (m_bFollowing ? bInspected : iIndex == GetIndex())
+    const std::vector<InspectionItem>& items = m_pList->GetItems();
+    int iIndex = iLast;
+    while (iIndex >= iFirst && !items.at(static_cast<size_t>(iIndex)).result)
+    {
+        --iIndex;
+    }
+
+    if (iIndex >= iFirst)
     {
         ShowImage(iIndex);
     }
