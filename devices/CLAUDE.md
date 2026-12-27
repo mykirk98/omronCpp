@@ -9,6 +9,7 @@ Real-time image capture runs in per-camera threads; frames flow through
 - **Omron StApi SDK** — camera discovery, configuration, frame acquisition
 - **GenICam** — generic camera parameter access
 - **OpenCV** — image processing
+- **spdlog** — logging of the camera code
 
 Versions and install locations are listed in the root `CLAUDE.md`.
 
@@ -16,8 +17,8 @@ Versions and install locations are listed in the root `CLAUDE.md`.
 
 | Folder | Built into | Holds |
 |---|---|---|
-| `camera/` | library `deviceCamera` | Cameras, image saving and logging; needs the SDK and OpenCV |
-| `light/` | library `deviceLight` | Light controllers and their serial port; needs neither the SDK nor OpenCV |
+| `camera/` | library `deviceCamera` | Cameras and image saving; needs the SDK, OpenCV and spdlog |
+| `light/` | library `deviceLight` | Light controllers and their serial port; needs neither the SDK, OpenCV nor spdlog |
 | `app/` | program `captureConsole` | Console test harness |
 | `tests/unit/`, `tests/integration/` | `unit_tests`, `integration_tests` | Tests, in the same folders as the code they test |
 
@@ -35,7 +36,6 @@ A file is named after its class without the `C` prefix: `CLightManager` is in `L
 | `CGigECamera` | Wraps a single camera: configures trigger mode, grabs frames |
 | `CThreadSafeQueue<T>` | Mutex + condition-variable queue used between capture threads and the saver pool |
 | `CImageSaverThreadPool` | Fixed thread pool that dequeues `FrameData` and saves to disk |
-| `CLogger` | Dedicated logging thread to avoid blocking hot paths |
 | `CImageProcess` | 프레임 정보 출력, 포맷 변환, 다중 포맷 저장 등 이미지 처리 유틸리티 |
 | `CNodeMapUtil` | 카메라 노드맵 조회·저장·로드 및 트리거 모드 설정 유틸리티 |
 | `CGigEUtil` | GigE Vision IP 주소 업데이트, 하트비트 타임아웃, 디바이스 생성 유틸리티 |
@@ -52,7 +52,11 @@ A file is named after its class without the `C` prefix: `CLightManager` is in `L
 **Threading / producer-consumer pattern:**
 Each `CGigECamera` runs a capture thread that pushes `FrameData` into `CThreadSafeQueue`.
 `CImageSaverThreadPool` workers pop from the queue and write files asynchronously.
-`CLogger` has its own dedicated thread so logging never blocks the capture path.
+
+**Logging:**
+The camera code writes to the `spdlog::logger` that it is given. `app/main.cpp` creates one whose messages another
+thread writes to the standard output, so logging never blocks the capture path.
+A function that returns its failure (`CGigECamera::Initialize`, `StartAcquisition`) does not log it; the caller does, once.
 
 **Save directory:**
 `app/main.cpp` passes `HOME_PC_DIRECTORY` (`camera/config.h`) to `CGigEManager` after `path::ExpandHome`

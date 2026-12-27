@@ -1,18 +1,27 @@
 #include "CapturedLog.h"
 
-#include <iostream>
+#include <spdlog/logger.h>
+#include <spdlog/sinks/ostream_sink.h>
 
 CCapturedLog::CCapturedLog()
-    : m_pScreen(std::cout.rdbuf(m_text.rdbuf()))
+    : m_pLogger(std::make_shared<spdlog::logger>("test", std::make_shared<spdlog::sinks::ostream_sink_mt>(m_text)))
 {
+    m_pLogger->set_level(spdlog::level::trace);
+    m_pLogger->set_pattern("[%l] %v");
 }
 
-CCapturedLog::~CCapturedLog()
+const std::shared_ptr<spdlog::logger>& CCapturedLog::GetLogger() const noexcept
 {
-    std::cout.rdbuf(m_pScreen);
+    return m_pLogger;
 }
 
-std::string CCapturedLog::GetText() const
+std::vector<std::string> CCapturedLog::GetLines() const
 {
-    return m_text.str();
+    std::vector<std::string> lines;
+    std::istringstream text{m_text.str()};
+    for (std::string sLine; std::getline(text, sLine);)
+    {
+        lines.push_back(sLine);
+    }
+    return lines;
 }

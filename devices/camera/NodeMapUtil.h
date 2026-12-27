@@ -15,13 +15,15 @@ public:
     /* @brief Display all nodes in the node map
     @param pINode : Pointer to the node map */
     static void DisplayNodes(GenApi::CNodePtr pINode);
-    /* @brief Save the current state of the node map to a directory
+    /* @brief Save the current state of the node map to a file
     @param pDevice : Pointer to the device whose node map is to be saved
-    @param sDstDir : Directory where the node map will be saved */
+    @param sDstDir : File that the node map will be saved in
+    @throws GenICam::GenericException : The settings cannot be read or the file cannot be written */
     static void Save(const CIStDevicePtr& pDevice, const std::string& sDstDir);
-    /* @brief Load the node map from a directory
+    /* @brief Load the node map from a file
     @param pDevice : Pointer to the device whose node map is to be loaded
-    @param sSrcDir : Directory from which the node map will be loaded */
+    @param sSrcDir : File that the node map will be loaded from
+    @throws GenICam::GenericException : The file cannot be read, or the camera rejects some of the settings */
     static void Load(const CIStDevicePtr& pDevice, const std::string& sSrcDir);
     /* @brief Set the value of a node in the node map
     @param pInodeMap : Pointer to the node map

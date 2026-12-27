@@ -77,6 +77,7 @@ else()
 
     find_package(OpenCV REQUIRED COMPONENTS core imgproc)
     find_package(Threads REQUIRED)
+    include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/Spdlog.cmake")
 
     add_library(deviceCamera STATIC
         camera/GigECamera.cpp
@@ -84,7 +85,6 @@ else()
         camera/GigEUtil.cpp
         camera/ImageProcess.cpp
         camera/ImageSaverThreadPool.cpp
-        camera/Logger.cpp
         camera/NodeMapUtil.cpp
     )
     target_include_directories(deviceCamera PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/camera")
@@ -92,6 +92,7 @@ else()
     target_link_libraries(deviceCamera PUBLIC
         Sentech::StApi
         ${OpenCV_LIBS}
+        spdlog::spdlog
         Threads::Threads)
 
     add_executable(captureConsole
@@ -122,7 +123,8 @@ if(TARGET deviceCamera)
         tests/unit/camera/GigEUtil_test.cpp
         tests/unit/camera/ImageFolder.cpp
         tests/unit/camera/ImageProcess_test.cpp
-        tests/unit/camera/ImageSaverThreadPool_test.cpp)
+        tests/unit/camera/ImageSaverThreadPool_test.cpp
+        tests/unit/camera/NodeMapUtil_test.cpp)
     target_link_libraries(unit_tests PRIVATE deviceCamera)
 endif()
 gtest_discover_tests(unit_tests PROPERTIES TIMEOUT 30)

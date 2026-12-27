@@ -1,12 +1,15 @@
 #pragma once
 
-#include "ImageProcess.h"
-#include "Logger.h"
-#include "ThreadSafeQueue.h"
 #include <atomic>
+#include <memory>
 #include <string>
 #include <thread>
 #include <vector>
+
+#include <spdlog/fwd.h>
+
+#include "ImageProcess.h"
+#include "ThreadSafeQueue.h"
 
 /* @brief This class manages a pool of threads for saving images. */
 class CImageSaverThreadPool
@@ -14,8 +17,10 @@ class CImageSaverThreadPool
 public:
     /*	@brief CImageSaverThreadPool constructor
         @param threadCount : Number of threads in the pool
-        @param sRootDir : Root directory where images will be saved */
-    CImageSaverThreadPool(size_t threadCount, const std::string& sRootDir, std::shared_ptr<CThreadSafeQueue<FrameData>> pQueue, std::shared_ptr<CLogger> pLogger);
+        @param sRootDir : Root directory where images will be saved
+        @param pQueue : Queue that the images to save arrive in
+        @param pLogger : Logger for the saved images and for those that could not be saved, never null */
+    CImageSaverThreadPool(size_t threadCount, const std::string& sRootDir, std::shared_ptr<CThreadSafeQueue<FrameData>> pQueue, std::shared_ptr<spdlog::logger> pLogger);
     /* @brief CImageSaverThreadPool destructor */
     ~CImageSaverThreadPool();
 
@@ -45,5 +50,5 @@ private:
     /* @brief Root directory where images will be saved */
     std::string m_sRootDir;
 
-    std::shared_ptr<CLogger> m_pLogger;
+    std::shared_ptr<spdlog::logger> m_pLogger;
 };

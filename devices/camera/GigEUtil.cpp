@@ -1,11 +1,13 @@
 ﻿#include "GigEUtil.h"
 
-static void LogAddress(CLogger& logger, GenApi::INodeMap* pNodeMap, const std::string& sOwner, const char* pszAddressNode, const char* pszMaskNode)
+#include <spdlog/logger.h>
+
+static void LogAddress(spdlog::logger& logger, GenApi::INodeMap* pNodeMap, const std::string& sOwner, const char* pszAddressNode, const char* pszMaskNode)
 {
     const GenApi::CIntegerPtr pAddress(pNodeMap->GetNode(pszAddressNode));
-    logger.Log(sOwner + " IP Address : " + std::string(pAddress->ToString()));
+    logger.info("{} IP Address : {}", sOwner, pAddress->ToString().c_str());
     const GenApi::CIntegerPtr pMask(pNodeMap->GetNode(pszMaskNode));
-    logger.Log(sOwner + " Subnet Mask : " + std::string(pMask->ToString()) + "\n");
+    logger.info("{} Subnet Mask : {}", sOwner, pMask->ToString().c_str());
 }
 
 static uint32_t ReadAddress(GenApi::INodeMap* pNodeMap, const char* pszNode)
@@ -25,7 +27,7 @@ static bool IsReachable(uint32_t deviceAddress, uint32_t hostAddress, uint32_t s
     return (deviceAddress & subnetMask) == (hostAddress & subnetMask) && deviceAddress != hostAddress;
 }
 
-void CGigEUtil::UpdateDeviceIPAddress(IStInterface* pInterface, uint32_t deviceIndex, std::string& sUserDefinedName, std::shared_ptr<CLogger> pLogger)
+void CGigEUtil::UpdateDeviceIPAddress(IStInterface* pInterface, uint32_t deviceIndex, std::string& sUserDefinedName, std::shared_ptr<spdlog::logger> pLogger)
 {
     const GenApi::CNodeMapPtr pINodeMap(pInterface->GetIStPort()->GetINodeMap());
     const std::string sSerialNumber = pInterface->GetIStDeviceInfo(deviceIndex)->GetSerialNumber().c_str();
@@ -44,14 +46,14 @@ void CGigEUtil::UpdateDeviceIPAddress(IStInterface* pInterface, uint32_t deviceI
     }
     else
     {
-        pLogger->Log("Unknown serial number : " + sSerialNumber);
+        pLogger->info("Unknown serial number : {}", sSerialNumber);
     }
 
     const uint32_t newAddress = ntohl(inet_addr(sAssignedAddress.c_str()));
     const uint32_t subnetMask = ReadAddress(pINodeMap, GEV_INTERFACE_SUBNET_MASK);
     if (!IsReachable(newAddress, ReadAddress(pINodeMap, GEV_INTERFACE_SUBNET_IP_ADDRESS), subnetMask))
     {
-        pLogger->Log("New IP address is not valid for camera : " + sUserDefinedName);
+        pLogger->info("New IP address is not valid for camera : {}", sUserDefinedName);
         return;
     }
 
@@ -65,37 +67,18 @@ void CGigEUtil::UpdateDeviceIPAddress(IStInterface* pInterface, uint32_t deviceI
 
 void CGigEUtil::UpdateHeartbeatTimeout(GenApi::INodeMap* pINodeMap, GenICam::gcstring heartBeatTimeOut)
 {
-    std::string sUnit;
-
     GenApi::CValuePtr pDeviceLinkHeartbeatTimeout(pINodeMap->GetNode(DEVICE_LINK_HEARTBEAT_TIMEOUT));
-    std::cout.precision(12);
-
-    if (pDeviceLinkHeartbeatTimeout.IsValid())
-    {
-        sUnit = "[us]";
-    }
-    else
+    if (!pDeviceLinkHeartbeatTimeout.IsValid())
     {
         pDeviceLinkHeartbeatTimeout = pINodeMap->GetNode(GEV_HEARTBEAT_TIMEOUT);
-        if (pDeviceLinkHeartbeatTimeout.IsValid())
-        {
-            sUnit = "[ms]";
-        }
-        else
-        {
-            std::cout << "Unable to get the current heartbeat value" << std::endl;
-        }
     }
 
     // Waiting to enter a new HeartbeatTimeout setting.
     // The heartbeat interval is fixed at device open, so a smaller timeout may expire.
     // Set STGENTL_GIGE_HEARTBEAT before opening the device, or re-open it after the change.
 
-    std::cout << "Current Heartbeat Timeout" << sUnit << "=" << pDeviceLinkHeartbeatTimeout->ToString() << std::endl;
-
     // Update the camera HeartbeatTimeout settings.
     pDeviceLinkHeartbeatTimeout->FromString(heartBeatTimeOut);
-    std::cout << "New Heartbeat Timeout" << sUnit << "=" << pDeviceLinkHeartbeatTimeout->ToString() << std::endl;
 }
 
 IStDeviceReleasable* CGigEUtil::CreateIStDeviceByIPAddress(IStInterface* pIStInterface, const int64_t deviceIPAddress)

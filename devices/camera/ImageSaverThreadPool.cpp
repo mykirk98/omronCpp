@@ -1,6 +1,8 @@
 #include "ImageSaverThreadPool.h"
 
-CImageSaverThreadPool::CImageSaverThreadPool(size_t threadCount, const std::string& sSaveRootDir, std::shared_ptr<CThreadSafeQueue<FrameData>> pQueue, std::shared_ptr<CLogger> pLogger)
+#include <spdlog/logger.h>
+
+CImageSaverThreadPool::CImageSaverThreadPool(size_t threadCount, const std::string& sSaveRootDir, std::shared_ptr<CThreadSafeQueue<FrameData>> pQueue, std::shared_ptr<spdlog::logger> pLogger)
     : m_threadCount(threadCount),
       m_running(false),
       m_sRootDir(sSaveRootDir),
@@ -75,11 +77,11 @@ void CImageSaverThreadPool::WorkerLoop()
                 CImageProcess::ConvertPixelFormat(frame.pImage->GetIStImage(), frame.bMono, pBuffer);
                 CImageProcess::SaveImage<BMP>(pBuffer, savePath);
 
-                m_pLogger->Log("[ThreadPool] Saved: " + std::string(savePath) + "\t after Queue size:" + std::to_string(m_pFrameQueue->Size()));
+                m_pLogger->debug("[ThreadPool] Saved: {}\t after Queue size:{}", savePath.c_str(), m_pFrameQueue->Size());
             }
             catch (const GenICam::GenericException& e)
             {
-                m_pLogger->Log("[ThreadPool] Failed to save " + std::string(savePath) + ": " + std::string(e.GetDescription()));
+                m_pLogger->error("[ThreadPool] Failed to save {}: {}", savePath.c_str(), e.GetDescription());
             }
         }
     }

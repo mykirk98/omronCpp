@@ -42,7 +42,9 @@ class CImageProcess
 public:
     /*	@brief Print the frame information of the image
     @param pStreamBuffer : Stream buffer containing the image data
-    @param sCameraName : Name of the camera */
+    @param sCameraName : Name of the camera
+    @return : One line with the number, size, first byte and time stamp of the frame
+    @throws GenICam::GenericException : The SDK cannot read the frame */
     static std::string PrintFrameInfo(const CIStStreamBufferPtr& pStreamBuffer, std::string sCameraName);
     /*	@brief Set the save path for the image
     @param sBaseDir : Base directory where images will be saved

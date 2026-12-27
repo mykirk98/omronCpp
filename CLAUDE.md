@@ -7,6 +7,7 @@ A machine vision system that manages multiple GigE cameras for real-time control
 - **C++23**, built with CMake 3.25+ and Apple clang on macOS
 - **Omron Sentech SDK 2.0.1** (StApi + GenICam), installed at `/Library/Frameworks/SentechSDK.framework`
 - **OpenCV 5**, installed with Homebrew
+- **spdlog**, downloaded by CMake at the version pinned in `cmake/Spdlog.cmake`
 - **GoogleTest**, downloaded by CMake at the version pinned in `cmake/GoogleTest.cmake`
 
 Linux is also configured in `devices/CMakeLists.txt` (SDK located through `STAPI_ROOT_PATH`) but has not been built or tested. Windows is not supported; the code that once handled it stays in the git history (`git log -S_WIN32`).
@@ -41,7 +42,7 @@ CMakeLists.txt       # Top-level build
 cmake/               # Pinned versions of downloaded libraries
 devices/             # C++23 camera and light control (see devices/CLAUDE.md)
 ├── CMakeLists.txt   # Also builds on its own
-├── camera/          # Cameras, image saving, logging
+├── camera/          # Cameras, image saving
 ├── light/           # Light controllers, serial port
 ├── app/             # Console test harness
 └── tests/

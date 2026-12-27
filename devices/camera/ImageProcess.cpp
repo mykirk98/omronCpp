@@ -6,36 +6,20 @@
 
 std::string CImageProcess::PrintFrameInfo(const CIStStreamBufferPtr& pStreamBuffer, std::string sUserDefinedName)
 {
-    try
-    {
-        std::string sInfo = "[" + sUserDefinedName + "] " +
-                            "Block ID: " + std::to_string(pStreamBuffer->GetIStStreamBufferInfo()->GetFrameID()) +
-                            "\tSize: " + std::to_string(pStreamBuffer->GetIStImage()->GetImageWidth()) + " x " + std::to_string(pStreamBuffer->GetIStImage()->GetImageHeight()) +
-                            "\tFirst byte: " + std::to_string(static_cast<uint32_t>(*reinterpret_cast<uint8_t*>(pStreamBuffer->GetIStImage()->GetImageBuffer()))) +
-                            "\ttime stamp: " + std::to_string(pStreamBuffer->GetIStStreamBufferInfo()->GetTimestamp());
+    std::string sInfo = "[" + sUserDefinedName + "] " +
+                        "Block ID: " + std::to_string(pStreamBuffer->GetIStStreamBufferInfo()->GetFrameID()) +
+                        "\tSize: " + std::to_string(pStreamBuffer->GetIStImage()->GetImageWidth()) + " x " + std::to_string(pStreamBuffer->GetIStImage()->GetImageHeight()) +
+                        "\tFirst byte: " + std::to_string(static_cast<uint32_t>(*reinterpret_cast<uint8_t*>(pStreamBuffer->GetIStImage()->GetImageBuffer()))) +
+                        "\ttime stamp: " + std::to_string(pStreamBuffer->GetIStStreamBufferInfo()->GetTimestamp());
 
-        return sInfo;
-    }
-    catch (const GenICam::GenericException& e)
-    {
-        std::cerr << "[GigECamera] Printing frame info error: " << e.GetDescription() << std::endl;
-    }
-    return std::string();
+    return sInfo;
 }
 
 GenICam::gcstring CImageProcess::SetSavePath(const std::string& sBaseDir, const std::string& sCameraName, const std::string& sSerialNumber, const uint64_t frameID)
 {
-    try
-    {
-        const std::filesystem::path filePath = std::filesystem::path{sBaseDir} / sCameraName / (sSerialNumber + "-" + std::to_string(frameID));
+    const std::filesystem::path filePath = std::filesystem::path{sBaseDir} / sCameraName / (sSerialNumber + "-" + std::to_string(frameID));
 
-        return GenICam::gcstring(filePath.string().c_str());
-    }
-    catch (const GenICam::GenericException& e)
-    {
-        std::cerr << "[ImageSaverThreadPool] Setting save path error: " << e.GetDescription() << std::endl;
-    }
-    return GenICam::gcstring();
+    return GenICam::gcstring(filePath.string().c_str());
 }
 
 void CImageProcess::ConvertPixelFormat(IStImage* pSrcImage, bool bMono, CIStImageBufferPtr& pDstBuffer)

@@ -76,6 +76,29 @@ public:
     int GetStartCount() const noexcept;
 
     /**
+     * @brief Tell whether the computer waits for images of the camera.
+     */
+    bool IsReceiving() const noexcept;
+
+    /**
+     * @brief Make the camera fail whenever it is told to start capturing.
+     * @param sCause Description of the failure
+     */
+    void RefuseToStart(const std::string& sCause);
+
+    /**
+     * @brief Make the camera fail whenever it is told to stop capturing.
+     * @param sCause Description of the failure
+     */
+    void RefuseToStop(const std::string& sCause);
+
+    /**
+     * @brief Make the computer fail the next time it is told to stop waiting for images, and only then.
+     * @param sCause Description of the failure
+     */
+    void FailToStopReceivingOnce(const std::string& sCause);
+
+    /**
      * @brief Read a setting of the network interface or of the camera.
      * @param sName Name of the node
      * @return Its value as text, such as `On` or `192.168.0.1`
@@ -99,6 +122,12 @@ public:
      * @brief Announce a buffer that holds no image.
      */
     void DeliverEmptyBuffer();
+
+    /**
+     * @brief Announce an image that fails to be read, now and later.
+     * @param sCause Description of the failure
+     */
+    void DeliverUnreadableImage(const std::string& sCause);
 
     /**
      * @brief Get how many buffers the code under test has taken and not given back.
@@ -130,6 +159,8 @@ private:
     StApi::IStCallback* m_pCallback{nullptr};
     bool m_bPluggedIn{true};
     bool m_bConnected{false};
+    bool m_bReceiving{false};
+    std::string m_sStopReceivingFailure;
     int m_iStartCount{0};
     int m_iBuffersInUse{0};
 };

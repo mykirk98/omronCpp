@@ -4,9 +4,11 @@
 #include <thread>
 #include <utility>
 
+#include <spdlog/logger.h>
+
 #include "ImageProcess.h"
 
-CGigECamera::CGigECamera(std::string sRootDir, std::shared_ptr<CLogger> pLogger)
+CGigECamera::CGigECamera(std::string sRootDir, std::shared_ptr<spdlog::logger> pLogger)
     : m_pInterface(nullptr),
       m_sRootDir(sRootDir),
       m_pICommandTriggerSoftware(nullptr),
@@ -21,29 +23,27 @@ CGigECamera::~CGigECamera()
     StopAcquisition();
 }
 
-bool CGigECamera::Initialize(IStInterface* pInterface, uint32_t deviceIndex)
+std::expected<void, CameraFailure> CGigECamera::Initialize(IStInterface* pInterface, uint32_t deviceIndex)
 {
     try
     {
         m_pInterface = pInterface;
-        const std::string sDevice = "Device " + std::to_string(deviceIndex) + " : ";
-        m_pLogger->Log(sDevice + std::string(m_pInterface->GetIStDeviceInfo(deviceIndex)->GetDisplayName()) + " connecting...\n");
+        m_pLogger->info("Device {} : {} connecting...", deviceIndex, m_pInterface->GetIStDeviceInfo(deviceIndex)->GetDisplayName().c_str());
         CGigEUtil::UpdateDeviceIPAddress(m_pInterface, deviceIndex, m_sUDFName, m_pLogger);
         ConnectToDevice();
-        m_pLogger->Log(sDevice + std::string(m_pDevice->GetIStDeviceInfo()->GetDisplayName()) + " connected." + " User define name is \"" + GetUserDefinedName() + "\"");
+        m_pLogger->info("Device {} : {} connected. User define name is \"{}\"", deviceIndex, m_pDevice->GetIStDeviceInfo()->GetDisplayName().c_str(), GetUserDefinedName());
 
         m_sSerialNumber = m_pDevice->GetIStDeviceInfo()->GetSerialNumber().c_str();
         SetUpSoftwareTrigger();
         m_pDataStream = m_pDevice->CreateIStDataStream(0);
         RegisterCallback(m_pDataStream, &CGigECamera::OnStCallbackMethod, this);
 
-        m_pLogger->Log("[" + m_sUDFName + "] initialized successfully.");
-        return true;
+        m_pLogger->info("[{}] initialized successfully.", m_sUDFName);
+        return {};
     }
     catch (const GenICam::GenericException& e)
     {
-        m_pLogger->Log("[" + m_sUDFName + "] Initialization error: " + std::string(e.GetDescription()));
-        return false;
+        return std::unexpected(CameraFailure{.kind = CameraFailureKind::Failed, .sCause = e.GetDescription()});
     }
 }
 
@@ -75,35 +75,72 @@ void CGigECamera::SetUpSoftwareTrigger()
     m_pICommandTriggerSoftware = pINodeMap->GetNode(TRIGGER_SOFTWARE);
 }
 
-void CGigECamera::StartAcquisition()
+std::expected<void, std::string> CGigECamera::StartAcquisition()
 {
     try
     {
         // Start the image acquisition of the host(PC) side.
         m_pDataStream->StartAcquisition();
-        // Start the image acquisition of the camera side.
-        m_pDevice->AcquisitionStart();
-        m_pLogger->Log("[" + m_sUDFName + "] Acquisition started successfully.");
     }
     catch (const GenICam::GenericException& e)
     {
-        m_pLogger->Log("[" + m_sUDFName + "] Start acquisition error: " + std::string(e.GetDescription()));
+        return std::unexpected(std::string{e.GetDescription()});
     }
+    m_bReceiving = true;
+
+    try
+    {
+        // Start the image acquisition of the camera side.
+        m_pDevice->AcquisitionStart();
+    }
+    catch (const GenICam::GenericException& e)
+    {
+        StopReceiving();
+        return std::unexpected(std::string{e.GetDescription()});
+    }
+    m_pLogger->info("[{}] Acquisition started successfully.", m_sUDFName);
+    return {};
 }
 
 void CGigECamera::StopAcquisition()
 {
+    if (!m_bReceiving)
+    {
+        return;
+    }
+
+    bool bCameraStopped = false;
     try
     {
         // Stop the image acquisition of the camera side.
         m_pDevice->AcquisitionStop();
-        // Stop the image acquisition of the host(PC) side.
-        m_pDataStream->StopAcquisition();
-        m_pLogger->Log("[" + m_sUDFName + "] Acquisition stopped successfully.");
+        bCameraStopped = true;
     }
     catch (const GenICam::GenericException& e)
     {
-        m_pLogger->Log("[" + m_sUDFName + "] Stop acquisition error: " + std::string(e.GetDescription()));
+        m_pLogger->warn("[{}] Stop acquisition error: {}", m_sUDFName, e.GetDescription());
+    }
+
+    // The host side stops even if the camera does not answer any more.
+    if (StopReceiving() && bCameraStopped)
+    {
+        m_pLogger->info("[{}] Acquisition stopped successfully.", m_sUDFName);
+    }
+}
+
+bool CGigECamera::StopReceiving()
+{
+    try
+    {
+        // Stop the image acquisition of the host(PC) side.
+        m_pDataStream->StopAcquisition();
+        m_bReceiving = false;
+        return true;
+    }
+    catch (const GenICam::GenericException& e)
+    {
+        m_pLogger->warn("[{}] Stop receiving error: {}", m_sUDFName, e.GetDescription());
+        return false;
     }
 }
 
@@ -171,20 +208,18 @@ void CGigECamera::OnCallback(IStCallbackParamBase* pCallbackParam)
         }
         else
         {
-            m_pLogger->Log("[" + m_sUDFName + "] No image present in the buffer.");
+            m_pLogger->warn("[{}] No image present in the buffer.", m_sUDFName);
         }
     }
     catch (const GenICam::GenericException& e)
     {
-        m_pLogger->Log("[" + m_sUDFName + "] Callback Exception: " + std::string(e.GetDescription()));
+        m_pLogger->error("[{}] Callback Exception: {}", m_sUDFName, e.GetDescription());
     }
 }
 
 void CGigECamera::QueueImage(const CIStStreamBufferPtr& pStreamBuffer)
 {
     IStImage* pImage = pStreamBuffer->GetIStImage();
-    m_pLogger->Log(CImageProcess::PrintFrameInfo(pStreamBuffer, m_sUDFName));
-
     if (m_pFrameQueue)
     {
         FrameData frame;
@@ -197,6 +232,8 @@ void CGigECamera::QueueImage(const CIStStreamBufferPtr& pStreamBuffer)
         frame.bMono = GetIStPixelFormatInfo(pImage->GetImagePixelFormat())->IsMono();
         m_pFrameQueue->Push(std::move(frame));
     }
+    // Logged last, so that an image whose details cannot be read is not lost.
+    m_pLogger->debug(CImageProcess::PrintFrameInfo(pStreamBuffer, m_sUDFName));
 }
 
 // Example usage of CGigECamera class
