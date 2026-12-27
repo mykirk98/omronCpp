@@ -1,7 +1,6 @@
 #include "JobThread.h"
 
 #include <latch>
-#include <memory>
 #include <numeric>
 #include <stdexcept>
 #include <stop_token>
@@ -13,6 +12,7 @@
 #include <gtest/gtest.h>
 
 #include "FakeLogger.h"
+#include "ScreenTestTools.h"
 
 using testing::Each;
 using testing::ElementsAre;
@@ -24,14 +24,6 @@ using testing::IsEmpty;
 static void FailTest()
 {
     ADD_FAILURE() << "a job let an exception out";
-}
-
-/** @brief Wait until all jobs posted before have ended. */
-static void WaitForJobs(CJobThread& jobThread)
-{
-    const std::shared_ptr<std::latch> pEnded = std::make_shared<std::latch>(1);
-    jobThread.Post([pEnded](std::stop_token) { pEnded->count_down(); }, FailTest);
-    pEnded->wait();
 }
 
 /** @brief Wait until a job is stopped. */

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <vector>
+
 #include "NutImage.h"
 #include "Reference.h"
 
@@ -15,6 +17,13 @@
  * @return Settings that a test can change before it draws the image.
  */
 [[nodiscard]] NutImage DescribeNutOfOtherShape();
+
+/**
+ * @brief Describe just enough normal nuts for a reference, each with a place, an angle and a noise of its own.
+ * @param iMagnification The same as for `DescribeNut`.
+ * @return Settings with more noise than those from `DescribeNut`, so that a nut from there clearly fits the reference.
+ */
+[[nodiscard]] std::vector<NutImage> DescribeNormalNuts(int iMagnification = 1);
 
 /**
  * @brief Make a reference from as few images of synthetic nuts as possible, one of them a normal nut of another shape.

@@ -5,13 +5,11 @@
 #include <string>
 #include <vector>
 
-#include <QByteArray>
 #include <QMetaObject>
 #include <QObject>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QString>
-#include <QUrl>
 #include <QVariant>
 #include <QVariantMap>
 #include <gmock/gmock.h>
@@ -19,6 +17,7 @@
 
 #include "Mode.h"
 #include "Notice.h"
+#include "ScreenTestTools.h"
 
 using testing::ElementsAre;
 using testing::HasSubstr;
@@ -49,14 +48,6 @@ static std::vector<NoticeAction> PressButtonOf(const Notice& notice)
     viewModel.Show(notice);
     viewModel.InvokeAction();
     return actions;
-}
-
-/** @brief Make a QML component that knows the types of the program. */
-static std::unique_ptr<QQmlComponent> MakeComponent(QQmlEngine& engine, const std::string& sBody)
-{
-    std::unique_ptr<QQmlComponent> pComponent = std::make_unique<QQmlComponent>(&engine);
-    pComponent->setData(QByteArray::fromStdString("import QtQml\nimport VisionInspector\n" + sBody), QUrl{});
-    return pComponent;
 }
 
 /** @brief Read what a QML object shows of a notice: visible, error, text and button. */

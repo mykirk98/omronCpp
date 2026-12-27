@@ -69,6 +69,7 @@
 #include "ReferenceViewModel.h"
 #include "Reinspection.h"
 #include "ResultExport.h"
+#include "SampleItems.h"
 #include "SelectionViewModel.h"
 #include "Settings.h"
 #include "SettingsKeeper.h"
@@ -182,11 +183,6 @@ private:
 static constexpr LocalTime NOW{.iYear = 2026, .iMonth = 12, .iDay = 27, .iHour = 12, .iMinute = 40, .iUtcOffsetMinutes = 540};
 static const cv::Size NUT_IMAGE_SIZE = NutImage{}.size;
 static const CInspectionResult OK = CInspectionResult::Ok(NUT_IMAGE_SIZE);
-
-static InspectionItem MakeItem(const std::string& sName, std::optional<Truth> truth, std::optional<CInspectionResult> result)
-{
-    return InspectionItem{.file = "/images/" + sName, .sName = sName, .truth = truth, .capturedAt = std::nullopt, .result = std::move(result)};
-}
 
 /** @brief Make the defect region that an inspection finds around a spot on a nut. */
 static DefectRegion MakeRegion(const NutImage& nut, const NutSpot& spot)

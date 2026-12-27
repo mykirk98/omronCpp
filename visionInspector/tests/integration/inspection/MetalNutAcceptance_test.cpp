@@ -1,7 +1,6 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
-#include <cstdlib>
 #include <expected>
 #include <filesystem>
 #include <optional>
@@ -16,6 +15,7 @@
 #include <opencv2/core/utility.hpp>
 #include <opencv2/imgproc.hpp>
 
+#include "Dataset.h"
 #include "ImageFiles.h"
 #include "InspectionResult.h"
 #include "Judge.h"
@@ -71,13 +71,6 @@ static void DoInParallel(size_t count, const Work& work)
             work(static_cast<size_t>(iIndex));
         }
     });
-}
-
-/** @brief Find the folder of the MVTec AD dataset, which the repository may not contain. */
-static std::optional<std::filesystem::path> FindDataset()
-{
-    const char* const pszFolder = std::getenv("MVTEC_AD_DIR");
-    return pszFolder != nullptr && *pszFolder != '\0' ? std::optional<std::filesystem::path>{pszFolder} : std::nullopt;
 }
 
 static std::vector<std::filesystem::path> ListImages(const std::filesystem::path& folder)
@@ -234,10 +227,7 @@ class CMetalNutAcceptanceTest : public testing::Test
 protected:
     void SetUp() override
     {
-        if (!FindDataset().has_value())
-        {
-            GTEST_SKIP() << "MVTEC_AD_DIR does not name the folder of the MVTec AD dataset.";
-        }
+        SkipWithoutDataset();
     }
 };
 
