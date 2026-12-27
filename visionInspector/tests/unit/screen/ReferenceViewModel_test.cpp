@@ -15,7 +15,6 @@
 #include <string>
 #include <vector>
 
-#include <QByteArray>
 #include <QCoreApplication>
 #include <QEventLoop>
 #include <QMetaObject>
@@ -23,7 +22,6 @@
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QString>
-#include <QUrl>
 #include <QVariant>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
@@ -44,6 +42,7 @@
 #include "ReferenceCreation.h"
 #include "ReferenceInfo.h"
 #include "ReferenceShelf.h"
+#include "ScreenTestTools.h"
 
 using testing::ElementsAre;
 using testing::HasSubstr;
@@ -53,20 +52,6 @@ static constexpr LocalTime NOW{.iYear = 2026, .iMonth = 1, .iDay = 2, .iHour = 3
 static const std::filesystem::path FOLDER = "/images/nuts";
 static const QString NAME = QStringLiteral("금속 너트");
 static const std::string UNEXPECTED_ERROR = "예상하지 못한 오류로 검사 기준을 만들지 못했습니다. 자세한 내용은 로그 파일에 있습니다: /logs/2026-12-28-01.log";
-
-/** @brief Write a folder the way the window for choosing one gives it. */
-static QUrl GetUrl(const std::filesystem::path& folder)
-{
-    return QUrl::fromLocalFile(QString::fromStdString(folder.string()));
-}
-
-/** @brief Wait until all jobs posted before have ended. What they reported still waits for this thread. */
-static void WaitForJobs(CJobThread& jobThread)
-{
-    const std::shared_ptr<std::latch> pEnded = std::make_shared<std::latch>(1);
-    jobThread.Post([pEnded](std::stop_token) { pEnded->count_down(); }, [] {});
-    pEnded->wait();
-}
 
 /** @brief Write what the window shows of the progress, such as `3 / 4`, and whether only the calculation is left. */
 static std::string GetProgress(const CReferenceViewModel& viewModel)
@@ -78,14 +63,6 @@ static std::string GetProgress(const CReferenceViewModel& viewModel)
 static std::string GetReference(const CReferenceViewModel& viewModel)
 {
     return std::format("{} | {} | {}", viewModel.Exists(), viewModel.GetName().toStdString(), viewModel.GetDetailText().toStdString());
-}
-
-/** @brief Make a QML component that knows the types of the program. */
-static std::unique_ptr<QQmlComponent> MakeComponent(QQmlEngine& engine, const std::string& sBody)
-{
-    std::unique_ptr<QQmlComponent> pComponent = std::make_unique<QQmlComponent>(&engine);
-    pComponent->setData(QByteArray::fromStdString("import QtQml\nimport VisionInspector\n" + sBody), QUrl{});
-    return pComponent;
 }
 
 /**

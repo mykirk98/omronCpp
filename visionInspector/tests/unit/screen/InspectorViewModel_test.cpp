@@ -13,14 +13,12 @@
 #include <string_view>
 #include <vector>
 
-#include <QByteArray>
 #include <QCoreApplication>
 #include <QMetaObject>
 #include <QObject>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QString>
-#include <QUrl>
 #include <QVariant>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
@@ -52,7 +50,9 @@
 #include "ReferenceViewModel.h"
 #include "Reinspection.h"
 #include "ResultExport.h"
+#include "SampleItems.h"
 #include "SampleReference.h"
+#include "ScreenTestTools.h"
 #include "SelectionViewModel.h"
 #include "Sensitivity.h"
 #include "Settings.h"
@@ -81,12 +81,6 @@ static const CInspectionResult NG = CInspectionResult::Ng(IMAGE_SIZE, {{.outline
 static const CInspectionResult NO_REFERENCE = CInspectionResult::NotJudged(NotJudgedReason::NoReference, IMAGE_SIZE);
 static const CInspectionResult SIZE_DIFFERS = CInspectionResult::NotJudged(NotJudgedReason::SizeDiffers, IMAGE_SIZE);
 static const CInspectionResult UNREADABLE = CInspectionResult::Unreadable();
-
-/** @brief Write a folder the way the window for choosing one gives it. */
-static QUrl GetUrl(const std::filesystem::path& folder)
-{
-    return QUrl::fromLocalFile(QString::fromStdString(folder.string()));
-}
 
 /** @brief Name the buttons that can be pressed. */
 static std::string GetButtons(const CInspectorViewModel& viewModel)
@@ -119,7 +113,7 @@ static std::string GetRates(const CInspectorViewModel& viewModel)
 /** @brief Make lines that all have the same result. */
 static std::vector<InspectionItem> MakeItems(size_t count, std::optional<Truth> truth, const std::optional<CInspectionResult>& result)
 {
-    return {count, InspectionItem{.file = "/images/a.png", .sName = "a.png", .truth = truth, .capturedAt = std::nullopt, .result = result}};
+    return {count, MakeItem("a.png", truth, result)};
 }
 
 /** @brief Join lists of lines to one list. */
@@ -132,14 +126,6 @@ static std::vector<InspectionItem> Join(const std::vector<std::vector<Inspection
     }
 
     return items;
-}
-
-/** @brief Make a QML component that knows the types of the program. */
-static std::unique_ptr<QQmlComponent> MakeComponent(QQmlEngine& engine, const std::string& sBody)
-{
-    std::unique_ptr<QQmlComponent> pComponent = std::make_unique<QQmlComponent>(&engine);
-    pComponent->setData(QByteArray::fromStdString("import QtQml\nimport VisionInspector\n" + sBody), QUrl{});
-    return pComponent;
 }
 
 /**
@@ -194,18 +180,10 @@ protected:
         }
     }
 
-    /** @brief Wait until all jobs posted before have ended. What they reported still waits for this thread. */
-    void WaitForJobs()
-    {
-        const std::shared_ptr<std::latch> pEnded = std::make_shared<std::latch>(1);
-        m_jobThread.Post([pEnded](std::stop_token) { pEnded->count_down(); }, [] {});
-        pEnded->wait();
-    }
-
     /** @brief Wait until all jobs have ended and the window shows what they reported. */
     void FinishJobs()
     {
-        WaitForJobs();
+        WaitForJobs(m_jobThread);
         QCoreApplication::processEvents();
     }
 
@@ -258,13 +236,7 @@ protected:
     /** @brief Read the results of the list on the screen. */
     std::vector<std::optional<CInspectionResult>> GetResults() const
     {
-        std::vector<std::optional<CInspectionResult>> results;
-        for (const InspectionItem& item : m_list.GetItems())
-        {
-            results.push_back(item.result);
-        }
-
-        return results;
+        return ::GetResults(m_list.GetItems());
     }
 
     std::string GetStatus() const
@@ -993,7 +965,7 @@ TEST_F(CInspectorViewModelQuitTest, shouldGoOnInspectingWhileItAsksAndWhenThePer
     EXPECT_FALSE(m_viewModel.RequestClose());
     EXPECT_TRUE(m_viewModel.IsQuitPromptVisible());
     gate.Open();
-    WaitForJobs();
+    WaitForJobs(m_jobThread);
     m_viewModel.KeepRunning();
     EXPECT_FALSE(m_viewModel.IsQuitPromptVisible());
     QCoreApplication::processEvents();

@@ -11,7 +11,6 @@
 #include <utility>
 #include <vector>
 
-#include <QByteArray>
 #include <QCoreApplication>
 #include <QMetaMethod>
 #include <QMetaObject>
@@ -33,6 +32,8 @@
 #include "InspectionListModel.h"
 #include "InspectionResult.h"
 #include "InspectionSession.h"
+#include "SampleItems.h"
+#include "ScreenTestTools.h"
 #include "Sensitivity.h"
 #include "VerdictBasis.h"
 
@@ -62,23 +63,10 @@ static CInspectionResult MakeNg(const std::vector<int>& areas)
 
 static const CInspectionResult NG = MakeNg({12});
 
-static InspectionItem MakeItem(const std::string& sName, std::optional<CInspectionResult> result = std::nullopt, std::optional<Truth> truth = std::nullopt)
-{
-    return InspectionItem{.file = "/images/" + sName, .sName = sName, .truth = truth, .capturedAt = std::nullopt, .result = std::move(result)};
-}
-
 /** @brief Write which image is shown and its verdict in words. */
 static std::string GetShown(const CSelectionViewModel& viewModel)
 {
     return std::format("{} {} {}", viewModel.GetIndex(), viewModel.GetCaption().toStdString(), viewModel.GetVerdictText().toStdString());
-}
-
-/** @brief Make a QML component that knows the types of the program. */
-static std::unique_ptr<QQmlComponent> MakeComponent(QQmlEngine& engine, const std::string& sBody)
-{
-    std::unique_ptr<QQmlComponent> pComponent = std::make_unique<QQmlComponent>(&engine);
-    pComponent->setData(QByteArray::fromStdString("import QtQml\nimport VisionInspector\n" + sBody), QUrl{});
-    return pComponent;
 }
 
 /**
@@ -172,7 +160,7 @@ TEST_F(CSelectionViewModelTest, shouldShowACapturedImageOnceItIsInspected)
 {
     Replace({});
 
-    m_session.Append(MakeItem("1.bmp", OK));
+    m_session.Append(MakeItem("1.bmp", std::nullopt, OK));
     QCoreApplication::processEvents();
     EXPECT_THAT(TakeChanges(), ElementsAre("0 1.bmp OK"));
 
@@ -193,7 +181,7 @@ TEST_F(CSelectionViewModelTest, shouldStayOnTheSelectedImageUntilTheNextStart)
 
     m_viewModel.Select(0);
     Judge(2, OK);
-    m_session.Append(MakeItem("e.png", NG));
+    m_session.Append(MakeItem("e.png", std::nullopt, NG));
     QCoreApplication::processEvents();
     EXPECT_THAT(TakeChanges(), ElementsAre("0 a.png OK", "1 b.png NG", "0 a.png OK"));
 
@@ -341,7 +329,7 @@ TEST_F(CSelectionViewModelTest, shouldShowNoImageWhenTheImagesOfAnotherFolderRep
 
 TEST_F(CSelectionViewModelTest, shouldFollowAgainWhenTheSelectedImageDisappears)
 {
-    Replace({MakeItem("old/1.bmp", OK), MakeItem("old/2.bmp", OK)});
+    Replace({MakeItem("old/1.bmp", std::nullopt, OK), MakeItem("old/2.bmp", std::nullopt, OK)});
 
     // A person selects an old image while the camera connects, and only then a new capture empties the list.
     m_viewModel.FollowLatest();
@@ -349,8 +337,8 @@ TEST_F(CSelectionViewModelTest, shouldFollowAgainWhenTheSelectedImageDisappears)
     Replace({});
     TakeChanges();
 
-    m_session.Append(MakeItem("new/1.bmp", OK));
-    m_session.Append(MakeItem("new/2.bmp", NG));
+    m_session.Append(MakeItem("new/1.bmp", std::nullopt, OK));
+    m_session.Append(MakeItem("new/2.bmp", std::nullopt, NG));
     QCoreApplication::processEvents();
 
     EXPECT_THAT(TakeChanges(), ElementsAre("0 new/1.bmp OK", "1 new/2.bmp NG"));
@@ -375,7 +363,7 @@ TEST_F(CSelectionViewModelTest, shouldShowTheLastInspectedImageOfAnotherList)
 {
     CInspectionListModel liveList;
     CInspectionSession liveSession{liveList};
-    liveSession.Replace({MakeItem("1.bmp", OK), MakeItem("2.bmp", NG), MakeItem("3.bmp")});
+    liveSession.Replace({MakeItem("1.bmp", std::nullopt, OK), MakeItem("2.bmp", std::nullopt, NG), MakeItem("3.bmp")});
     Replace({MakeItem("a.png"), MakeItem("b.png"), MakeItem("c.png")});
     Judge(0, OK);
     Judge(1, OK);
@@ -403,8 +391,8 @@ TEST_F(CSelectionViewModelTest, shouldTellThePositionOfTheSameImageInAnotherList
     // The folder of a capture can be inspected as a dataset too.
     CInspectionListModel liveList;
     CInspectionSession liveSession{liveList};
-    liveSession.Replace({MakeItem("1.bmp", OK), MakeItem("2.bmp", OK)});
-    Replace({MakeItem("2.bmp", OK)});
+    liveSession.Replace({MakeItem("1.bmp", std::nullopt, OK), MakeItem("2.bmp", std::nullopt, OK)});
+    Replace({MakeItem("2.bmp", std::nullopt, OK)});
     TakeChanges();
 
     m_viewModel.SetList(&liveList);
@@ -453,7 +441,7 @@ TEST_F(CSelectionViewModelTest, shouldRefuseToBeWithoutAList)
 
 TEST_F(CSelectionViewModelTest, shouldSelectTheFirstImageThatCouldNotBeRead)
 {
-    Replace({MakeItem("a.png", OK), MakeItem("b.png", UNREADABLE), MakeItem("c.png", UNREADABLE), MakeItem("d.png")});
+    Replace({MakeItem("a.png", std::nullopt, OK), MakeItem("b.png", std::nullopt, UNREADABLE), MakeItem("c.png", std::nullopt, UNREADABLE), MakeItem("d.png")});
     TakeChanges();
 
     m_viewModel.SelectFirstUnreadable();
@@ -466,7 +454,7 @@ TEST_F(CSelectionViewModelTest, shouldSelectTheFirstImageThatCouldNotBeRead)
 TEST_F(CSelectionViewModelTest, shouldKeepFollowingWhenEveryImageCouldBeRead)
 {
     m_viewModel.SelectFirstUnreadable();
-    Replace({MakeItem("a.png", OK), MakeItem("b.png")});
+    Replace({MakeItem("a.png", std::nullopt, OK), MakeItem("b.png")});
     TakeChanges();
 
     m_viewModel.SelectFirstUnreadable();
@@ -518,7 +506,7 @@ static std::string ShowAs(const InspectionItem& item, Function getText)
 /** @brief Write the verdict that an image shows: kind, large letters and the line below. */
 static std::string ShowVerdict(std::optional<CInspectionResult> result)
 {
-    return ShowAs(MakeItem("a.png", std::move(result)), [](const CSelectionViewModel& viewModel) {
+    return ShowAs(MakeItem("a.png", std::nullopt, std::move(result)), [](const CSelectionViewModel& viewModel) {
         return std::format("{} | {} | {}", viewModel.GetVerdictKind().toStdString(), viewModel.GetVerdictText().toStdString(), viewModel.GetDetailText().toStdString());
     });
 }
@@ -526,7 +514,7 @@ static std::string ShowVerdict(std::optional<CInspectionResult> result)
 /** @brief Write how an image compares its verdict with the truth: truth, comparison and its kind. */
 static std::string ShowTruth(const std::string& sName, std::optional<Truth> truth, std::optional<CInspectionResult> result)
 {
-    return ShowAs(MakeItem(sName, std::move(result), truth), [](const CSelectionViewModel& viewModel) {
+    return ShowAs(MakeItem(sName, truth, std::move(result)), [](const CSelectionViewModel& viewModel) {
         return std::format("{} | {} | {}", viewModel.GetTruthText().toStdString(), viewModel.GetMatchText().toStdString(), viewModel.GetMatchKind().toStdString());
     });
 }
@@ -534,7 +522,7 @@ static std::string ShowTruth(const std::string& sName, std::optional<Truth> trut
 /** @brief Write the defect regions that are listed next to an image, and how many are not. */
 static std::string ShowRegionList(const CInspectionResult& result)
 {
-    return ShowAs(MakeItem("a.png", result), [](const CSelectionViewModel& viewModel) {
+    return ShowAs(MakeItem("a.png", std::nullopt, result), [](const CSelectionViewModel& viewModel) {
         std::string sLines;
         for (const QVariantList listed = viewModel.GetListedRegions(); const QVariant& region : listed)
         {
@@ -549,14 +537,14 @@ static std::string ShowRegionList(const CInspectionResult& result)
 /** @brief Tell whether an image says that there was no reference. */
 static bool ShowsNoReference(std::optional<CInspectionResult> result)
 {
-    return ShowAs(MakeItem("a.png", std::move(result)), [](const CSelectionViewModel& viewModel) { return viewModel.HasNoReference() ? "yes" : "no"; }) == "yes";
+    return ShowAs(MakeItem("a.png", std::nullopt, std::move(result)), [](const CSelectionViewModel& viewModel) { return viewModel.HasNoReference() ? "yes" : "no"; }) == "yes";
 }
 
 TEST(SelectionViewModelTest, shouldBeginWithTheLastInspectedImageOfItsList)
 {
     CInspectionListModel list;
     CInspectionSession session{list};
-    session.Replace({MakeItem("a.png", OK), MakeItem("b.png", NG), MakeItem("c.png")});
+    session.Replace({MakeItem("a.png", std::nullopt, OK), MakeItem("b.png", std::nullopt, NG), MakeItem("c.png")});
     QCoreApplication::processEvents();
 
     const CSelectionViewModel viewModel{list};
@@ -571,11 +559,11 @@ TEST(SelectionViewModelTest, shouldShowTheNameTheAddressAndTheSizeOfTheImage)
         return std::format("{} | {}×{}", viewModel.GetCaption().toStdString(), viewModel.GetImageWidth(), viewModel.GetImageHeight());
     };
 
-    EXPECT_EQ(ShowAs(MakeItem("긁힘/너트 1.png", OK), getImage), "긁힘/너트 1.png | 4096×3000");
-    EXPECT_EQ(ShowAs(MakeItem("긁힘/너트 1.png", SIZE_DIFFERS), getImage), "긁힘/너트 1.png | 4096×3000");
+    EXPECT_EQ(ShowAs(MakeItem("긁힘/너트 1.png", std::nullopt, OK), getImage), "긁힘/너트 1.png | 4096×3000");
+    EXPECT_EQ(ShowAs(MakeItem("긁힘/너트 1.png", std::nullopt, SIZE_DIFFERS), getImage), "긁힘/너트 1.png | 4096×3000");
     // The size comes with the result, and a file that could not be read has none.
     EXPECT_EQ(ShowAs(MakeItem("긁힘/너트 1.png"), getImage), "긁힘/너트 1.png | 0×0");
-    EXPECT_EQ(ShowAs(MakeItem("긁힘/너트 1.png", UNREADABLE), getImage), "긁힘/너트 1.png | 0×0");
+    EXPECT_EQ(ShowAs(MakeItem("긁힘/너트 1.png", std::nullopt, UNREADABLE), getImage), "긁힘/너트 1.png | 0×0");
 }
 
 TEST(SelectionViewModelTest, shouldWriteEveryVerdictLikeTheMockup)
@@ -638,7 +626,7 @@ TEST(SelectionViewModelTest, shouldListUpToFiveDefectRegions)
 
 TEST(SelectionViewModelTest, shouldGiveEveryDefectRegionToDraw)
 {
-    const std::string sNumbers = ShowAs(MakeItem("a.png", MakeNg({7, 6, 5, 4, 3, 2, 1})), [](const CSelectionViewModel& viewModel) {
+    const std::string sNumbers = ShowAs(MakeItem("a.png", std::nullopt, MakeNg({7, 6, 5, 4, 3, 2, 1})), [](const CSelectionViewModel& viewModel) {
         std::string sText;
         for (const QVariantList regions = viewModel.GetRegions(); const QVariant& region : regions)
         {
@@ -673,7 +661,7 @@ TEST(SelectionViewModelTest, shouldBeATypeThatQmlReceivesAndFollows)
 {
     CInspectionListModel list;
     CInspectionSession session{list};
-    session.Replace({MakeItem("bent/a.png", std::nullopt, Truth::Defect), MakeItem("bent/b.png", std::nullopt, Truth::Defect)});
+    session.Replace({MakeItem("bent/a.png", Truth::Defect), MakeItem("bent/b.png", Truth::Defect)});
     QCoreApplication::processEvents();
     CSelectionViewModel viewModel{list};
     QQmlEngine engine;

@@ -16,19 +16,14 @@ static constexpr double NUT_SCALE = 0.9;
 static constexpr double REFERENCE_NOISE = 4.0;
 static constexpr LocalTime CREATED_AT{.iYear = 2026, .iMonth = 12, .iDay = 28, .iHour = 9, .iMinute = 30, .iUtcOffsetMinutes = 540};
 
-/** @brief Draw the normal images, each nut with a place, an angle and a noise of its own. */
+/** @brief Draw the normal images, one of them with the other shape. */
 static std::vector<cv::Mat> DrawNormalImages(int iMagnification)
 {
+    std::vector<NutImage> nuts = DescribeNormalNuts(iMagnification);
+    nuts.front().subject = NutSubject::VariantNut;
     std::vector<cv::Mat> images;
-    for (size_t index = 0; index < CReferenceBuilder::MINIMUM_IMAGES; ++index)
+    for (const NutImage& nut : nuts)
     {
-        const double number = static_cast<double>(index);
-        NutImage nut = DescribeNut(iMagnification);
-        nut.center += 20.0 * iMagnification * cv::Point2d{std::cos(number), std::sin(number)};
-        nut.angle = 37.0 * number;
-        nut.noise = REFERENCE_NOISE;
-        nut.noiseSeed = 1000 + index;
-        nut.subject = index == 0 ? NutSubject::VariantNut : NutSubject::Nut;
         images.push_back(DrawNutImage(nut));
     }
     return images;
@@ -46,6 +41,22 @@ NutImage DescribeNutOfOtherShape()
     NutImage nut = DescribeNut();
     nut.subject = NutSubject::VariantNut;
     return nut;
+}
+
+std::vector<NutImage> DescribeNormalNuts(int iMagnification)
+{
+    std::vector<NutImage> nuts;
+    for (size_t index = 0; index < CReferenceBuilder::MINIMUM_IMAGES; ++index)
+    {
+        const double number = static_cast<double>(index);
+        NutImage nut = DescribeNut(iMagnification);
+        nut.center += 20.0 * iMagnification * cv::Point2d{std::cos(number), std::sin(number)};
+        nut.angle = 37.0 * number;
+        nut.noise = REFERENCE_NOISE;
+        nut.noiseSeed = 1000 + index;
+        nuts.push_back(nut);
+    }
+    return nuts;
 }
 
 CReference MakeNutReference(int iMagnification)

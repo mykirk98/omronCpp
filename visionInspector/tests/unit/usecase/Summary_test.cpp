@@ -3,32 +3,18 @@
 #include <cstddef>
 #include <optional>
 #include <stdexcept>
-#include <utility>
 #include <vector>
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
-#include <opencv2/core/types.hpp>
 
 #include "InspectionItem.h"
-#include "InspectionResult.h"
+#include "SampleItems.h"
+#include "SampleResults.h"
 
 using testing::AllOf;
 using testing::Field;
 using testing::Optional;
-
-static const cv::Size IMAGE_SIZE{700, 700};
-static const CInspectionResult OK = CInspectionResult::Ok(IMAGE_SIZE);
-static const CInspectionResult NG = CInspectionResult::Ng(IMAGE_SIZE, {DefectRegion{.outline = {{0.0F, 0.0F}, {5.0F, 0.0F}, {0.0F, 5.0F}}, .iArea = 12}});
-static const CInspectionResult NO_REFERENCE = CInspectionResult::NotJudged(NotJudgedReason::NoReference, IMAGE_SIZE);
-static const CInspectionResult SIZE_DIFFERS = CInspectionResult::NotJudged(NotJudgedReason::SizeDiffers, IMAGE_SIZE);
-static const CInspectionResult PART_NOT_FOUND = CInspectionResult::NotJudged(NotJudgedReason::PartNotFound, IMAGE_SIZE);
-static const CInspectionResult UNREADABLE = CInspectionResult::Unreadable();
-
-static InspectionItem MakeItem(std::optional<Truth> truth, std::optional<CInspectionResult> result)
-{
-    return InspectionItem{.file = "/images/001.png", .sName = "001.png", .truth = truth, .capturedAt = std::nullopt, .result = std::move(result)};
-}
 
 static auto IsRate(size_t count, size_t total)
 {

@@ -1,6 +1,4 @@
-#include <cmath>
 #include <cstddef>
-#include <cstdlib>
 #include <expected>
 #include <filesystem>
 #include <fstream>
@@ -17,10 +15,10 @@
 #include <gtest/gtest.h>
 #include <opencv2/core.hpp>
 #include <opencv2/imgcodecs.hpp>
-#include <unistd.h>
 
 #include "CsvResultWriter.h"
 #include "CurrentBasis.h"
+#include "Dataset.h"
 #include "DatasetInspection.h"
 #include "FakeClock.h"
 #include "FakeLogger.h"
@@ -35,19 +33,20 @@
 #include "Notice.h"
 #include "NutImage.h"
 #include "NutReference.h"
-#include "ReferenceBuilder.h"
 #include "ReferenceCreation.h"
 #include "ReferenceFiles.h"
 #include "ReferenceInfo.h"
 #include "ReferenceShelf.h"
 #include "Reinspection.h"
 #include "ResultExport.h"
+#include "SampleItems.h"
 #include "Sensitivity.h"
 #include "Settings.h"
 #include "SettingsFile.h"
 #include "SettingsKeeper.h"
 #include "Startup.h"
 #include "Summary.h"
+#include "TempFolder.h"
 
 using testing::Each;
 using testing::ElementsAre;
@@ -197,13 +196,6 @@ private:
 };
 } // namespace
 
-/** @brief Find the folder of the MVTec AD dataset, which the repository may not contain. */
-static std::optional<std::filesystem::path> FindDataset()
-{
-    const char* const pszFolder = std::getenv("MVTEC_AD_DIR");
-    return pszFolder != nullptr && *pszFolder != '\0' ? std::optional<std::filesystem::path>{pszFolder} : std::nullopt;
-}
-
 static void SaveImage(const std::filesystem::path& file, const NutImage& nut)
 {
     std::filesystem::create_directories(file.parent_path());
@@ -213,19 +205,13 @@ static void SaveImage(const std::filesystem::path& file, const NutImage& nut)
     }
 }
 
-/** @brief Save just enough images for a reference, each nut with a place, an angle and a noise of its own. */
+/** @brief Save just enough images for a reference. */
 static void SaveNormalImages(const std::filesystem::path& folder)
 {
-    for (size_t index = 0; index < CReferenceBuilder::MINIMUM_IMAGES; ++index)
+    const std::vector<NutImage> nuts = DescribeNormalNuts();
+    for (size_t index = 0; index < nuts.size(); ++index)
     {
-        const double number = static_cast<double>(index);
-        NutImage nut = DescribeNut();
-        nut.center += 20.0 * cv::Point2d{std::cos(number), std::sin(number)};
-        nut.angle = 37.0 * number;
-        // More noise than on the inspected nuts, so that a normal one of them clearly fits.
-        nut.noise = 4.0;
-        nut.noiseSeed = 1000 + index;
-        SaveImage(folder / (std::to_string(index) + ".png"), nut);
+        SaveImage(folder / (std::to_string(index) + ".png"), nuts[index]);
     }
 }
 
@@ -337,60 +323,27 @@ static void ExpectSameAsList(const std::vector<CsvLine>& lines, const CDatasetPr
     EXPECT_THAT(PickLines(lines, "verdict", "UNREADABLE"), SizeIs(summary.unreadableCount));
 }
 
-static std::vector<std::string> GetNames(const std::vector<InspectionItem>& items)
-{
-    std::vector<std::string> names;
-    for (const InspectionItem& item : items)
-    {
-        names.push_back(item.sName);
-    }
-    return names;
-}
-
-static std::vector<std::optional<CInspectionResult>> GetResults(const std::vector<InspectionItem>& items)
-{
-    std::vector<std::optional<CInspectionResult>> results;
-    for (const InspectionItem& item : items)
-    {
-        results.push_back(item.result);
-    }
-    return results;
-}
-
 /** @brief A folder for the files of the program and for the images of a test. */
 class CDatasetModeTest : public testing::Test
 {
 protected:
-    void SetUp() override
-    {
-        // ctest runs tests at the same time, so each gets a folder of its own.
-        std::string sFolder = std::filesystem::path{testing::TempDir()} / "vision-dataset-mode-XXXXXX";
-        ASSERT_NE(mkdtemp(sFolder.data()), nullptr);
-        m_folder = sFolder;
-    }
-
-    void TearDown() override
-    {
-        std::filesystem::remove_all(m_folder);
-    }
-
     [[nodiscard]] std::filesystem::path GetProgramFolder() const
     {
-        return m_folder / "VisionInspector";
+        return m_folder.GetPath() / "VisionInspector";
     }
 
     [[nodiscard]] std::filesystem::path GetNormalFolder() const
     {
-        return m_folder / "normal";
+        return m_folder.GetPath() / "normal";
     }
 
     [[nodiscard]] std::filesystem::path GetImageFolder() const
     {
-        return m_folder / "images";
+        return m_folder.GetPath() / "images";
     }
 
 private:
-    std::filesystem::path m_folder;
+    const CTempFolder m_folder;
 };
 
 TEST_F(CDatasetModeTest, shouldSaveWhatTheListShowsBeforeAndAfterJudgingAgain)
@@ -487,11 +440,7 @@ class CMetalNutDatasetModeTest : public CDatasetModeTest
 protected:
     void SetUp() override
     {
-        CDatasetModeTest::SetUp();
-        if (!FindDataset().has_value())
-        {
-            GTEST_SKIP() << "MVTEC_AD_DIR does not name the folder of the MVTec AD dataset.";
-        }
+        SkipWithoutDataset();
     }
 };
 

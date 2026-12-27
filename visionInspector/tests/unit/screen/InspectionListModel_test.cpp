@@ -25,12 +25,14 @@
 #include <Qt>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
-#include <opencv2/core/types.hpp>
 
 #include "ImageProvider.h"
 #include "InspectionItem.h"
 #include "InspectionResult.h"
 #include "InspectionSession.h"
+#include "SampleItems.h"
+#include "SampleResults.h"
+#include "ScreenTestTools.h"
 #include "Summary.h"
 
 using testing::Each;
@@ -39,19 +41,6 @@ using testing::HasSubstr;
 using testing::IsEmpty;
 using testing::SizeIs;
 using testing::UnorderedElementsAre;
-
-static const cv::Size IMAGE_SIZE{700, 700};
-static const CInspectionResult OK = CInspectionResult::Ok(IMAGE_SIZE);
-static const CInspectionResult NG = CInspectionResult::Ng(IMAGE_SIZE, {DefectRegion{.outline = {{0.0F, 0.0F}, {5.0F, 0.0F}, {0.0F, 5.0F}}, .iArea = 12}});
-static const CInspectionResult NO_REFERENCE = CInspectionResult::NotJudged(NotJudgedReason::NoReference, IMAGE_SIZE);
-static const CInspectionResult SIZE_DIFFERS = CInspectionResult::NotJudged(NotJudgedReason::SizeDiffers, IMAGE_SIZE);
-static const CInspectionResult PART_NOT_FOUND = CInspectionResult::NotJudged(NotJudgedReason::PartNotFound, IMAGE_SIZE);
-static const CInspectionResult UNREADABLE = CInspectionResult::Unreadable();
-
-static InspectionItem MakeItem(const std::string& sName, std::optional<Truth> truth = std::nullopt, std::optional<CInspectionResult> result = std::nullopt)
-{
-    return InspectionItem{.file = "/images/" + sName, .sName = sName, .truth = truth, .capturedAt = std::nullopt, .result = std::move(result)};
-}
 
 /** @brief Read the value that QML gets for a line under the name of a role. */
 static QVariant GetValue(const CInspectionListModel& model, int iRow, const char* pszRole)
@@ -110,14 +99,6 @@ static void RecordChanges(const CInspectionListModel& model, std::vector<std::st
     QObject::connect(&model, &CInspectionListModel::ListReplaced, [record] { record("ListReplaced"); });
     QObject::connect(&model, &CInspectionListModel::ItemAppended, [record](int iIndex) { record(std::format("ItemAppended {}", iIndex)); });
     QObject::connect(&model, &CInspectionListModel::ItemJudged, [record](int iIndex) { record(std::format("ItemJudged {}", iIndex)); });
-}
-
-/** @brief Make a QML component that knows the types of the program. */
-static std::unique_ptr<QQmlComponent> MakeComponent(QQmlEngine& engine, const std::string& sBody)
-{
-    std::unique_ptr<QQmlComponent> pComponent = std::make_unique<QQmlComponent>(&engine);
-    pComponent->setData(QByteArray::fromStdString("import QtQml\nimport VisionInspector\n" + sBody), QUrl{});
-    return pComponent;
 }
 
 /** @brief Call the function `show` of a QML object. */
