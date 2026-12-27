@@ -60,7 +60,6 @@
 #include "SettingsKeeper.h"
 #include "Startup.h"
 #include "StorageFailure.h"
-#include "Summary.h"
 
 using testing::Each;
 using testing::ElementsAre;

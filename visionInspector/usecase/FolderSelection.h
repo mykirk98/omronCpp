@@ -28,10 +28,10 @@ class CFolderSelection final
 {
 public:
     /**
-     * @param lister Lists the files of the folder.
-     * @param datasetSession List of the dataset mode.
-     * @param settings Keeps the selected folder for the next start.
-     * @param logger Gets one line for each folder without images, and one when folders below could not be read.
+     * @param lister Lists the files of the folder; must outlive this object.
+     * @param datasetSession List of the dataset mode; must outlive this object.
+     * @param settings Keeps the selected folder for the next start; must outlive this object.
+     * @param logger Gets one line for each folder without images, and one when folders below could not be read; must outlive this object.
      */
     CFolderSelection(const IImageFolder& lister, CInspectionSession& datasetSession, CSettingsKeeper& settings, ILogger& logger);
 

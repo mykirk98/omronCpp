@@ -2,11 +2,13 @@
 
 #include <filesystem>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
 #include "InspectionItem.h"
 #include "InspectionResult.h"
+#include "Summary.h"
 
 /**
  * @brief Make a line of the list for an image in the folder `/images`, which need not exist.
@@ -45,3 +47,10 @@
  * @return A result for each line in their order, or nothing for a line that has none.
  */
 [[nodiscard]] std::vector<std::optional<CInspectionResult>> GetResults(const std::vector<InspectionItem>& items);
+
+/**
+ * @brief Sum up a list of images.
+ * @param items Lines of the list.
+ * @return Counts and rates of these lines.
+ */
+[[nodiscard]] Summary Summarize(std::span<const InspectionItem> items);

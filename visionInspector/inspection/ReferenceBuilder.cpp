@@ -29,7 +29,6 @@ static constexpr double LEAST_SCORE = 0.001;
 static constexpr double OTHER_SHAPE_DEVIATIONS = 6.0;
 // Turns the median absolute deviation of normally distributed numbers into their standard deviation.
 static constexpr double DEVIATIONS_PER_MEDIAN = 1.4826;
-static constexpr int HIGHEST_SYMMETRY = 12;
 static constexpr double FULL_TURN = 360.0;
 
 static constexpr std::unexpected CANCELLED{ReferenceBuildFailure{.error = ReferenceBuildError::Cancelled}};
@@ -165,7 +164,7 @@ static std::optional<std::vector<Sample>> MakeSamples(const CutOuts& cutOuts, co
 /** @brief Find the symmetry that most parts have; the smallest one when several are as frequent. */
 static std::optional<int> FindCommonSymmetry(const std::vector<Sample>& samples, const std::stop_token& stopToken)
 {
-    std::array<int, HIGHEST_SYMMETRY + 1> counts{};
+    std::array<int, part::MAXIMUM_SYMMETRY + 1> counts{};
     if (!DoForEach(samples, stopToken, [&](const Sample& sample) { ++counts.at(static_cast<size_t>(part::CountSymmetry(sample.unwrapped))); }))
     {
         return std::nullopt;

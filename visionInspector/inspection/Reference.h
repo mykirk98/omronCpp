@@ -26,7 +26,7 @@ struct ReferenceData
     int iImageHeight = 0;             ///< Height of the normal images, in pixels
     int iLevel = 0;                   ///< Gray level from 0 to 255 that divides the part from the darker background
     double scale = 0.0;               ///< Size of the working picture as a multiple of the size of the image, above 0
-    int iSymmetry = 0;                ///< Rotational symmetry, from 1 to 12
+    int iSymmetry = 0;                ///< Rotational symmetry, from 1 to `part::MAXIMUM_SYMMETRY`
     cv::Mat solid;                    ///< Filled shape (`CV_8UC1`), 255 where every normal image has the part
     cv::Mat open;                     ///< Shape without its holes (`CV_8UC1`), 255 where every normal image has the part
     cv::Mat mean;                     ///< Mean of the values to compare (`CV_32FC3`)

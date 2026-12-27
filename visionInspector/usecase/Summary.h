@@ -4,7 +4,6 @@
 #include <cstddef>
 #include <map>
 #include <optional>
-#include <span>
 
 #include "InspectionItem.h"
 #include "InspectionResult.h"
@@ -35,13 +34,6 @@ struct Summary
 };
 
 /**
- * @brief Sum up a list of images.
- * @param items Lines of the list.
- * @return Counts and rates of these lines.
- */
-[[nodiscard]] Summary Summarize(std::span<const InspectionItem> items);
-
-/**
  * @brief The counts of a list that changes line by line. Its summary does not take longer for a longer list.
  */
 class CSummaryCounter final
@@ -62,7 +54,7 @@ public:
 
     /**
      * @brief Sum up the counted lines.
-     * @return Counts and rates, the same as `Summarize` gives for these lines.
+     * @return Counts and rates of these lines.
      */
     [[nodiscard]] Summary GetSummary() const;
 

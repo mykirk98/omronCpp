@@ -24,6 +24,9 @@ constexpr double MINIMUM_OVERLAP = 0.87;
 /** @brief Outer radius that the scale of the reference gives the part, in pixels of the working picture. */
 constexpr double OUTER_RADIUS = 305.0;
 
+/** @brief Highest rotational symmetry that is recognized. */
+constexpr int MAXIMUM_SYMMETRY = 12;
+
 /**
  * @brief The whole image as a small, blurred gray picture, in which the part is looked for first.
  */
@@ -171,7 +174,7 @@ struct Alignment
 /**
  * @brief Count in how many positions of a full turn a shape looks the same.
  * @param unwrapped Unwrapped shape.
- * @return Rotational symmetry from 1 to 12; 1 when only the full turn looks the same.
+ * @return Rotational symmetry from 1 to `MAXIMUM_SYMMETRY`; 1 when only the full turn looks the same.
  */
 [[nodiscard]] int CountSymmetry(const cv::Mat& unwrapped);
 
@@ -211,7 +214,7 @@ struct Alignment
 /**
  * @brief Turn a map to every position in which the part looks the same.
  * @param map Map of any format, such as the values of an image or a shape.
- * @param iSymmetry Rotational symmetry from 1 to 12.
+ * @param iSymmetry Rotational symmetry from 1 to `MAXIMUM_SYMMETRY`.
  * @return As many maps as the symmetry; the first one is `map` itself.
  */
 [[nodiscard]] std::vector<cv::Mat> RotateBySymmetry(const cv::Mat& map, int iSymmetry);
