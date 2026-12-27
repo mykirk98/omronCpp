@@ -86,7 +86,7 @@ public:
      * @param reader Reads the images; must outlive this object.
      * @param references Gets the new reference; must outlive this object.
      * @param clock Tells when the reference is made; must outlive this object.
-     * @param logger Gets one line for each time that `Run` made a reference or failed, but none after a stop; must outlive this object.
+     * @param logger Gets one line for each time that `Run` made a reference or failed, which a stop is not, and one when folders below could not be read; must outlive this object.
      */
     CReferenceCreation(const IImageFolder& lister, const IImageReader& reader, CReferenceShelf& references, const IClock& clock, ILogger& logger);
 

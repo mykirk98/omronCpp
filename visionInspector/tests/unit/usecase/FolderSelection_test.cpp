@@ -127,7 +127,39 @@ TEST_F(CFolderSelectionTest, shouldKeepEverythingWhenTheFolderCannotBeRead)
 
     EXPECT_FALSE(outcome.imageCount.has_value());
     EXPECT_THAT(outcome.notice, Optional(VariantWith<FolderHasNoImages>(testing::_)));
-    EXPECT_THAT(m_logger.GetLines(), ElementsAre(R"([warning] folder_has_no_images cause="cannot read /images/new")"));
+    EXPECT_THAT(m_logger.GetLines(), ElementsAre(R"([warning] folder_has_no_images cause="cannot read /images/new: No such file or directory")"));
+    ExpectNothingChanged();
+}
+
+TEST_F(CFolderSelectionTest, shouldLogWhenAFolderMayNotBeRead)
+{
+    m_lister.SetUnreadable(NEW_FOLDER, "Operation not permitted");
+
+    EXPECT_THAT(m_selection.Run(NEW_FOLDER, {}).notice, Optional(VariantWith<FolderHasNoImages>(testing::_)));
+
+    EXPECT_THAT(m_logger.GetLines(), ElementsAre(R"([warning] folder_has_no_images cause="cannot read /images/new: Operation not permitted")"));
+}
+
+TEST_F(CFolderSelectionTest, shouldLogTheFoldersBelowThatCannotBeRead)
+{
+    m_lister.SetFiles(NEW_FOLDER, {"good/1.png"}, {{.folder = NEW_FOLDER / "bent", .sCause = "Permission denied"}, {.folder = NEW_FOLDER / "scratch", .sCause = "Permission denied"}});
+
+    const FolderSelectionOutcome outcome = m_selection.Run(NEW_FOLDER, {});
+
+    EXPECT_EQ(outcome.imageCount, 1U);
+    EXPECT_FALSE(outcome.notice.has_value());
+    EXPECT_EQ(m_settings.Get().datasetFolder, NEW_FOLDER);
+    EXPECT_THAT(m_logger.GetLines(), ElementsAre(R"([warning] folders_skipped skipped_count=2 folder=/images/new/bent cause="Permission denied")"));
+}
+
+TEST_F(CFolderSelectionTest, shouldLogTheFoldersBelowEvenWhenTheRestHasNoImages)
+{
+    m_lister.SetFiles(NEW_FOLDER, {"notes.txt"}, {{.folder = NEW_FOLDER / "bent", .sCause = "Permission denied"}});
+
+    EXPECT_THAT(m_selection.Run(NEW_FOLDER, {}).notice, Optional(VariantWith<FolderHasNoImages>(testing::_)));
+
+    EXPECT_THAT(m_logger.GetLines(), ElementsAre(R"([warning] folders_skipped skipped_count=1 folder=/images/new/bent cause="Permission denied")",
+                                                 R"([warning] folder_has_no_images cause="no image files in /images/new")"));
     ExpectNothingChanged();
 }
 

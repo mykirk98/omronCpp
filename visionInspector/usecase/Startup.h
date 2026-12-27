@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <optional>
 #include <stop_token>
+#include <string>
 #include <vector>
 
 #include "Notice.h"
@@ -32,7 +33,7 @@ struct StartupOutcome
 struct StartupPorts
 {
     const IImageFolder& lister; ///< Lists the files of the image folder
-    ILogger& logger;            ///< Gets a line when the image folder is missing
+    ILogger& logger;            ///< Gets a line when the image folder is missing or folders below it could not be read
 };
 
 /**
@@ -59,7 +60,7 @@ public:
 
 private:
     /** @brief Select no folder in place of a missing one, and log that it is missing. */
-    LastFolderMissing ForgetFolder(const std::filesystem::path& folder);
+    LastFolderMissing ForgetFolder(const std::filesystem::path& folder, const std::string& sCause);
 
     /** @brief Load the reference of each mode, that of the mode in use last, and add a notice for each that cannot be read. */
     void LoadReferences(std::vector<Notice>& notices);

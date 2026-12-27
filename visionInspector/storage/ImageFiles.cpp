@@ -67,9 +67,9 @@ static bool IsFile(const std::filesystem::directory_entry& entry) noexcept
  * @param current Folder to look into, as a path from the selected folder on.
  * @param stopToken Checked at every entry; a stop leaves the rest out.
  * @param found Gets the files and the folders.
- * @return `false` when the folder could not be read to its end.
+ * @return Why the folder could not be read to its end, or no error.
  */
-static bool AddEntries(const std::filesystem::path& folder, const std::filesystem::path& current, const std::stop_token& stopToken, FoundPaths& found)
+static std::error_code AddEntries(const std::filesystem::path& folder, const std::filesystem::path& current, const std::stop_token& stopToken, FoundPaths& found)
 {
     std::error_code error;
     for (std::filesystem::directory_iterator entry{folder / current, error}; entry != std::filesystem::directory_iterator{} && !stopToken.stop_requested(); entry.increment(error))
@@ -90,7 +90,7 @@ static bool AddEntries(const std::filesystem::path& folder, const std::filesyste
         }
     }
 
-    return !error;
+    return error;
 }
 
 std::optional<cv::Mat> CImageFiles::Read(const std::filesystem::path& file) const
@@ -119,26 +119,33 @@ std::optional<cv::Mat> CImageFiles::Read(const std::filesystem::path& file) cons
     }
 }
 
-std::expected<std::vector<std::filesystem::path>, ListFailure> CImageFiles::ListFiles(const std::filesystem::path& folder, std::stop_token stopToken) const
+std::expected<FolderFiles, ListFailure> CImageFiles::ListFiles(const std::filesystem::path& folder, std::stop_token stopToken) const
 {
     // From the folder on, the empty path is the folder itself.
     FoundPaths found{.files = {}, .unlistedFolders = {std::filesystem::path{}}};
+    std::vector<SkippedFolder> skippedFolders;
     while (!found.unlistedFolders.empty() && !stopToken.stop_requested())
     {
         const std::filesystem::path current = std::move(found.unlistedFolders.back());
         found.unlistedFolders.pop_back();
-        // A folder below that cannot be read must not cost the files of the others.
-        if (!AddEntries(folder, current, stopToken, found) && current.empty())
+        const std::error_code error = AddEntries(folder, current, stopToken, found);
+        if (error && current.empty())
         {
-            return std::unexpected{ListFailure::Unreadable};
+            return std::unexpected{FolderUnreadable{.sCause = error.message()}};
+        }
+
+        // A folder below that cannot be read must not cost the files of the others.
+        if (error)
+        {
+            skippedFolders.push_back({.folder = folder / current, .sCause = error.message()});
         }
     }
 
     // The loops end early after a stop, and an incomplete list must not go out.
     if (stopToken.stop_requested())
     {
-        return std::unexpected{ListFailure::Stopped};
+        return std::unexpected{ListStopped{}};
     }
 
-    return std::move(found.files);
+    return FolderFiles{.files = std::move(found.files), .skippedFolders = std::move(skippedFolders)};
 }

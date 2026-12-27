@@ -15,11 +15,14 @@
 #include <gtest/gtest.h>
 
 #include "FakeImageFolder.h"
+#include "FakeLogger.h"
 #include "IImageFolder.h"
 #include "InspectionItem.h"
 
 using testing::ElementsAre;
+using testing::FieldsAre;
 using testing::IsEmpty;
+using testing::VariantWith;
 
 static const std::filesystem::path FOLDER = "/datasets/metal_nut";
 
@@ -36,8 +39,8 @@ static std::optional<std::vector<std::filesystem::path>> FindAmong(const std::ve
 {
     CFakeImageFolder lister;
     lister.SetFiles(FOLDER, files);
-    const std::expected<std::vector<std::filesystem::path>, ListFailure> found = images::Find(lister, FOLDER, {});
-    return found ? std::optional{*found} : std::nullopt;
+    const std::expected<FolderFiles, ListFailure> found = images::Find(lister, FOLDER, {});
+    return found ? std::optional{found->files} : std::nullopt;
 }
 
 /** @brief Make the list of files and read what the truth of each is. */
@@ -45,9 +48,9 @@ static std::vector<NameWithTruth> ReadTruths(const std::vector<std::filesystem::
 {
     CFakeImageFolder lister;
     lister.SetFiles(FOLDER, files);
-    const std::expected<std::vector<InspectionItem>, ListFailure> items = images::MakeDatasetItems(lister, FOLDER, {});
+    const images::DatasetItems dataset = images::MakeDatasetItems(lister, FOLDER, {}).value();
     std::vector<NameWithTruth> truths;
-    for (const InspectionItem& item : items.value())
+    for (const InspectionItem& item : dataset.items)
     {
         truths.push_back({.sName = item.sName, .truth = item.truth});
     }
@@ -94,12 +97,51 @@ TEST(ImageListTest, shouldKeepImagesWhoseNamesDifferOnlyInCaseOrZeros)
 
 TEST(ImageListTest, shouldFailWhenTheFolderIsUnreadable)
 {
-    const CFakeImageFolder lister;
+    CFakeImageFolder lister;
+    lister.SetUnreadable(FOLDER, "Permission denied");
 
-    EXPECT_EQ(images::Find(lister, FOLDER, {}), std::unexpected{ListFailure::Unreadable});
-    const std::expected<std::vector<InspectionItem>, ListFailure> items = images::MakeDatasetItems(lister, FOLDER, {});
-    ASSERT_FALSE(items.has_value());
-    EXPECT_EQ(items.error(), ListFailure::Unreadable);
+    const std::expected<FolderFiles, ListFailure> found = images::Find(lister, FOLDER, {});
+    const std::expected<images::DatasetItems, ListFailure> dataset = images::MakeDatasetItems(lister, FOLDER, {});
+
+    ASSERT_FALSE(found.has_value() || dataset.has_value());
+    EXPECT_THAT(found.error(), VariantWith<FolderUnreadable>(FieldsAre("Permission denied")));
+    EXPECT_THAT(dataset.error(), VariantWith<FolderUnreadable>(FieldsAre("Permission denied")));
+}
+
+TEST(ImageListTest, shouldPassOnTheFoldersBelowThatCannotBeRead)
+{
+    CFakeImageFolder lister;
+    lister.SetFiles(FOLDER, {"good/1.png"}, {{.folder = FOLDER / "scratch", .sCause = "Permission denied"}, {.folder = FOLDER / "bent", .sCause = "Operation not permitted"}});
+
+    const std::expected<FolderFiles, ListFailure> found = images::Find(lister, FOLDER, {});
+    const std::expected<images::DatasetItems, ListFailure> dataset = images::MakeDatasetItems(lister, FOLDER, {});
+
+    ASSERT_TRUE(found.has_value() && dataset.has_value());
+    const auto areSkipped = ElementsAre(FieldsAre(FOLDER / "scratch", "Permission denied"), FieldsAre(FOLDER / "bent", "Operation not permitted"));
+    EXPECT_THAT(found->files, ElementsAre("good/1.png"));
+    EXPECT_THAT(found->skippedFolders, areSkipped);
+    EXPECT_EQ(dataset->items.size(), 1U);
+    EXPECT_THAT(dataset->skippedFolders, areSkipped);
+}
+
+TEST(ImageListTest, shouldLogHowManyFoldersWereSkippedAndTheFirst)
+{
+    CFakeLogger logger;
+
+    images::LogSkippedFolders(logger, std::vector<SkippedFolder>{{.folder = "/images/scratch", .sCause = "Permission denied"}});
+    images::LogSkippedFolders(logger, std::vector<SkippedFolder>{{.folder = "/images/휘어짐", .sCause = "not_permitted"}, {.folder = "/images/a", .sCause = "x"}, {.folder = "/images/b", .sCause = "y"}});
+
+    EXPECT_THAT(logger.GetLines(), ElementsAre(R"([warning] folders_skipped skipped_count=1 folder=/images/scratch cause="Permission denied")",
+                                               "[warning] folders_skipped skipped_count=3 folder=/images/휘어짐 cause=not_permitted"));
+}
+
+TEST(ImageListTest, shouldLogNothingWhenNoFolderWasSkipped)
+{
+    CFakeLogger logger;
+
+    images::LogSkippedFolders(logger, {});
+
+    EXPECT_THAT(logger.GetLines(), IsEmpty());
 }
 
 TEST(ImageListTest, shouldStopWhileTheFolderIsListed)
@@ -109,10 +151,12 @@ TEST(ImageListTest, shouldStopWhileTheFolderIsListed)
     std::stop_source stopSource;
     lister.SetOnList([&stopSource] { stopSource.request_stop(); });
 
-    EXPECT_EQ(images::Find(lister, FOLDER, stopSource.get_token()), std::unexpected{ListFailure::Stopped});
-    const std::expected<std::vector<InspectionItem>, ListFailure> items = images::MakeDatasetItems(lister, FOLDER, stopSource.get_token());
-    ASSERT_FALSE(items.has_value());
-    EXPECT_EQ(items.error(), ListFailure::Stopped);
+    const std::expected<FolderFiles, ListFailure> found = images::Find(lister, FOLDER, stopSource.get_token());
+    const std::expected<images::DatasetItems, ListFailure> dataset = images::MakeDatasetItems(lister, FOLDER, stopSource.get_token());
+
+    ASSERT_FALSE(found.has_value() || dataset.has_value());
+    EXPECT_THAT(found.error(), VariantWith<ListStopped>(testing::_));
+    EXPECT_THAT(dataset.error(), VariantWith<ListStopped>(testing::_));
 }
 
 TEST(ImageListTest, shouldStopWithinASecondWhileSortingManyFiles)
@@ -139,12 +183,12 @@ TEST(ImageListTest, shouldStopWithinASecondWhileSortingManyFiles)
         }};
     });
 
-    const std::expected<std::vector<std::filesystem::path>, ListFailure> found = images::Find(lister, FOLDER, stopSource.get_token());
+    const std::expected<FolderFiles, ListFailure> found = images::Find(lister, FOLDER, stopSource.get_token());
     const std::chrono::steady_clock::time_point returnedAt = std::chrono::steady_clock::now();
     stopper.join();
 
     ASSERT_FALSE(found.has_value());
-    EXPECT_EQ(found.error(), ListFailure::Stopped);
+    EXPECT_THAT(found.error(), VariantWith<ListStopped>(testing::_));
     EXPECT_LT(returnedAt - stoppedAt, std::chrono::seconds{1});
 }
 
@@ -153,15 +197,16 @@ TEST(ImageListTest, shouldMakeAListThatIsNotInspected)
     CFakeImageFolder lister;
     lister.SetFiles(FOLDER, {"bent/10.png", "notes.txt", "bent/2.PNG"});
 
-    const std::expected<std::vector<InspectionItem>, ListFailure> items = images::MakeDatasetItems(lister, FOLDER, {});
+    const std::expected<images::DatasetItems, ListFailure> dataset = images::MakeDatasetItems(lister, FOLDER, {});
 
-    ASSERT_TRUE(items.has_value());
-    ASSERT_EQ(items->size(), 2U);
-    EXPECT_EQ(items->front().file, "/datasets/metal_nut/bent/2.PNG");
-    EXPECT_EQ(items->front().sName, "bent/2.PNG");
-    EXPECT_EQ(items->back().file, "/datasets/metal_nut/bent/10.png");
-    EXPECT_EQ(items->back().sName, "bent/10.png");
-    for (const InspectionItem& item : *items)
+    ASSERT_TRUE(dataset.has_value());
+    const std::vector<InspectionItem>& items = dataset->items;
+    ASSERT_EQ(items.size(), 2U);
+    EXPECT_EQ(items.front().file, "/datasets/metal_nut/bent/2.PNG");
+    EXPECT_EQ(items.front().sName, "bent/2.PNG");
+    EXPECT_EQ(items.back().file, "/datasets/metal_nut/bent/10.png");
+    EXPECT_EQ(items.back().sName, "bent/10.png");
+    for (const InspectionItem& item : items)
     {
         EXPECT_FALSE(item.capturedAt.has_value());
         EXPECT_FALSE(item.result.has_value());

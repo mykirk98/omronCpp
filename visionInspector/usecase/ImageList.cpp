@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <optional>
 #include <set>
+#include <span>
 #include <stop_token>
 #include <string>
 #include <string_view>
@@ -13,7 +14,9 @@
 #include <vector>
 
 #include "IImageFolder.h"
+#include "ILogger.h"
 #include "InspectionItem.h"
+#include "LogEvent.h"
 #include "NameOrder.h"
 
 static constexpr std::array<std::string_view, 6> IMAGE_EXTENSIONS{".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff"};
@@ -78,17 +81,17 @@ static std::set<std::filesystem::path, PathLess> SortImages(std::vector<std::fil
     return sorted;
 }
 
-std::expected<std::vector<std::filesystem::path>, ListFailure> images::Find(const IImageFolder& lister, const std::filesystem::path& folder, std::stop_token stopToken)
+std::expected<FolderFiles, ListFailure> images::Find(const IImageFolder& lister, const std::filesystem::path& folder, std::stop_token stopToken)
 {
-    std::expected<std::vector<std::filesystem::path>, ListFailure> files = lister.ListFiles(folder, stopToken);
-    if (!files)
+    std::expected<FolderFiles, ListFailure> listed = lister.ListFiles(folder, stopToken);
+    if (!listed)
     {
-        return files;
+        return listed;
     }
 
-    const std::set<std::filesystem::path, PathLess> sorted = SortImages(std::move(*files), stopToken);
-    std::vector<std::filesystem::path> found;
-    found.reserve(sorted.size());
+    const std::set<std::filesystem::path, PathLess> sorted = SortImages(std::move(listed->files), stopToken);
+    FolderFiles found{.files = {}, .skippedFolders = std::move(listed->skippedFolders)};
+    found.files.reserve(sorted.size());
     for (const std::filesystem::path& image : sorted)
     {
         if (stopToken.stop_requested())
@@ -96,44 +99,58 @@ std::expected<std::vector<std::filesystem::path>, ListFailure> images::Find(cons
             break;
         }
 
-        found.push_back(image);
+        found.files.push_back(image);
     }
 
     // The loops end early after a stop, and an incomplete list must not go out.
     if (stopToken.stop_requested())
     {
-        return std::unexpected{ListFailure::Stopped};
+        return std::unexpected{ListStopped{}};
     }
 
     return found;
 }
 
-std::expected<std::vector<InspectionItem>, ListFailure> images::MakeDatasetItems(const IImageFolder& lister, const std::filesystem::path& folder, std::stop_token stopToken)
+std::expected<images::DatasetItems, ListFailure> images::MakeDatasetItems(const IImageFolder& lister, const std::filesystem::path& folder, std::stop_token stopToken)
 {
-    const std::expected<std::vector<std::filesystem::path>, ListFailure> found = Find(lister, folder, stopToken);
+    std::expected<FolderFiles, ListFailure> found = Find(lister, folder, stopToken);
     if (!found)
     {
         return std::unexpected{found.error()};
     }
 
-    const bool bGoodFolder = std::ranges::any_of(*found, IsInGoodFolder);
-    std::vector<InspectionItem> items;
-    items.reserve(found->size());
-    for (const std::filesystem::path& image : *found)
+    const bool bGoodFolder = std::ranges::any_of(found->files, IsInGoodFolder);
+    DatasetItems dataset{.items = {}, .skippedFolders = std::move(found->skippedFolders)};
+    dataset.items.reserve(found->files.size());
+    for (const std::filesystem::path& image : found->files)
     {
         if (stopToken.stop_requested())
         {
             break;
         }
 
-        items.push_back({.file = folder / image, .sName = image.string(), .truth = FindTruth(image, bGoodFolder), .capturedAt = std::nullopt, .result = std::nullopt});
+        dataset.items.push_back({.file = folder / image, .sName = image.string(), .truth = FindTruth(image, bGoodFolder), .capturedAt = std::nullopt, .result = std::nullopt});
     }
 
     // As in `Find`.
     if (stopToken.stop_requested())
     {
-        return std::unexpected{ListFailure::Stopped};
+        return std::unexpected{ListStopped{}};
     }
 
-    return items;
+    return dataset;
+}
+
+void images::LogSkippedFolders(ILogger& logger, std::span<const SkippedFolder> skippedFolders)
+{
+    if (skippedFolders.empty())
+    {
+        return;
+    }
+
+    const SkippedFolder& first = skippedFolders.front();
+    LogEvent(logger, LogLevel::Warn, "folders_skipped",
+             {{.key = "skipped_count", .sValue = std::to_string(skippedFolders.size())},
+              {.key = "folder", .sValue = first.folder.string()},
+              {.key = "cause", .sValue = first.sCause}});
 }
