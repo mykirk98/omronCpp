@@ -24,3 +24,8 @@ std::optional<Mismatch> GetMismatch(const InspectionItem& item) noexcept
 
     return std::nullopt;
 }
+
+bool IsUnreadable(const InspectionItem& item) noexcept
+{
+    return item.result && item.result->GetVerdict() == Verdict::Unreadable;
+}

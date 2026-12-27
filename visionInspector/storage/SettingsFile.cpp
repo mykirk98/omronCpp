@@ -30,11 +30,6 @@ static constexpr QLatin1StringView CAMERA_SERIAL{"camera_serial"};
 static constexpr QLatin1StringView SENSITIVITY{"sensitivity"};
 static constexpr int KNOWN_FORMAT = 1;
 
-static QLatin1StringView GetModeName(Mode mode) noexcept
-{
-    return mode == Mode::Live ? QLatin1StringView{"live"} : QLatin1StringView{"dataset"};
-}
-
 static QJsonValue MakeTextOrNull(const std::optional<std::string>& text)
 {
     return text ? QJsonValue{QString::fromStdString(*text)} : QJsonValue{QJsonValue::Null};
@@ -44,7 +39,7 @@ static std::string Encode(const Settings& settings)
 {
     const std::optional<std::string> folder = settings.datasetFolder.transform([](const std::filesystem::path& path) { return path.string(); });
     const QJsonObject values{{FORMAT, KNOWN_FORMAT},
-                             {MODE, GetModeName(settings.mode)},
+                             {MODE, QString::fromUtf8(GetModeName(settings.mode))},
                              {DATASET_FOLDER, MakeTextOrNull(folder)},
                              {CAMERA_SERIAL, MakeTextOrNull(settings.cameraSerial)},
                              {SENSITIVITY, settings.sensitivity.GetLevel()}};
@@ -60,7 +55,7 @@ static std::optional<Mode> ReadMode(const QJsonValue& value)
 {
     for (const Mode mode : {Mode::Dataset, Mode::Live})
     {
-        if (value.toString() == GetModeName(mode))
+        if (ReadText(value) == GetModeName(mode))
         {
             return mode;
         }
