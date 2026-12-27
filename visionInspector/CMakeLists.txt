@@ -1,5 +1,5 @@
 # The inspection program. Built from the repository root only, which also sets
-# the C++ standard and provides GoogleTest.
+# the C++ standard and provides GoogleTest and spdlog.
 #
 # Each folder below is one target, and the folder is that target's include path.
 # A folder collects its own source files, so adding a file changes no CMake file.
@@ -9,6 +9,7 @@ find_package(Qt6 REQUIRED COMPONENTS Core Quick)
 add_subdirectory(inspection)
 add_subdirectory(usecase)
 add_subdirectory(storage)
+add_subdirectory(system)
 add_subdirectory(tests/support)
 add_subdirectory(tests/unit)
 
