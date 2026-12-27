@@ -7,19 +7,23 @@ A machine vision system that manages multiple GigE cameras for real-time control
 - **C++23**, built with CMake 3.25+ and Apple clang on macOS
 - **Omron Sentech SDK 2.0.1** (StApi + GenICam), installed at `/Library/Frameworks/SentechSDK.framework`
 - **OpenCV 5**, installed with Homebrew
-- **GoogleTest**, downloaded by CMake at the version pinned in `devices/CMakeLists.txt`
+- **GoogleTest**, downloaded by CMake at the version pinned in `cmake/GoogleTest.cmake`
 
-Linux is also configured in `CMakeLists.txt` (SDK located through `STAPI_ROOT_PATH`) but has not been built or tested. Windows is not supported; the code that once handled it stays in the git history (`git log -S_WIN32`).
+Linux is also configured in `devices/CMakeLists.txt` (SDK located through `STAPI_ROOT_PATH`) but has not been built or tested. Windows is not supported; the code that once handled it stays in the git history (`git log -S_WIN32`).
 
 ## Build and Test
 
-Run from `devices/`:
+Run from the repository root:
 
 ```bash
 cmake -S . -B build
 cmake --build build
 ctest --test-dir build --output-on-failure
 ```
+
+- The build type is `RelWithDebInfo` unless `-DCMAKE_BUILD_TYPE=<type>` is given
+- On a computer without the camera SDK, CMake says so and skips the camera code, its tests and `captureConsole`; everything else is built and tested. `-DWITHOUT_CAMERA_SDK=ON` does the same where the SDK is installed
+- `devices/` also builds on its own, with the same commands run from `devices/`; there the build type has no default
 
 The commit gate (format, lint, build, tests) is defined in `.claude/standards/cpp-code-style.md`.
 
@@ -33,8 +37,10 @@ The commit gate (format, lint, build, tests) is defined in `.claude/standards/cp
 ## Project Structure
 
 ```
+CMakeLists.txt       # Top-level build
+cmake/               # Pinned versions of downloaded libraries
 devices/             # C++23 camera and light control (see devices/CLAUDE.md)
-├── CMakeLists.txt
+├── CMakeLists.txt   # Also builds on its own
 ├── camera/          # Cameras, image saving, logging
 ├── light/           # Light controllers, serial port
 ├── app/             # Console test harness
