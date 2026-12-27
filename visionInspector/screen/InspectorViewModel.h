@@ -1,0 +1,366 @@
+#pragma once
+
+#include <cstddef>
+#include <expected>
+#include <filesystem>
+#include <functional>
+#include <optional>
+#include <stop_token>
+
+#include <QObject>
+#include <QString>
+#include <QUrl>
+#include <QtQml/qqmlregistration.h>
+
+#include "AllowedActions.h"
+#include "InspectionListModel.h"
+#include "JobThread.h"
+#include "Notice.h"
+#include "NoticeViewModel.h"
+#include "Sensitivity.h"
+
+class CDatasetInspection;
+class CFolderSelection;
+class CReferenceViewModel;
+class CReinspection;
+class CResultExport;
+class CSelectionViewModel;
+class CSettingsKeeper;
+class CStartup;
+struct FolderSelectionOutcome;
+struct InspectionOutcome;
+struct StartupOutcome;
+
+/**
+ * @brief What the buttons of the window run on the job thread. Nothing else may use these objects before that thread has ended.
+ */
+struct InspectorUseCases
+{
+    CStartup& startup;                     ///< Loads what was saved
+    CFolderSelection& folderSelection;     ///< Fills the list of the dataset mode
+    CDatasetInspection& datasetInspection; ///< Inspects that list
+    CReinspection& datasetReinspection;    ///< Judges that list again
+    CResultExport& datasetExport;          ///< Saves the results of that list
+    CSettingsKeeper& settings;             ///< Gets the sensitivity
+};
+
+/**
+ * @brief The other parts of the window, which live on the thread of `CInspectorViewModel`.
+ */
+struct InspectorParts
+{
+    CInspectionListModel& datasetList; ///< List of the dataset mode
+    CSelectionViewModel& selection;    ///< Image that is shown large
+    CNoticeViewModel& notice;          ///< Notice at the top
+    CReferenceViewModel& reference;    ///< Reference, and the window that makes a new one
+};
+
+/**
+ * @brief The buttons of the window, and what the window tells about the work they started. What its jobs report shows later, on the thread of this object.
+ */
+class CInspectorViewModel final : public QObject
+{
+    Q_OBJECT
+    QML_NAMED_ELEMENT(InspectorViewModel)
+    QML_UNCREATABLE("InspectorViewModel is made in C++")
+    Q_PROPERTY(bool liveMode READ IsLiveMode CONSTANT)
+    Q_PROPERTY(bool cameraSdkAvailable READ IsCameraSdkAvailable CONSTANT)
+    Q_PROPERTY(bool inspecting READ IsInspecting NOTIFY Changed)
+    Q_PROPERTY(bool canChangeMode READ CanChangeMode NOTIFY Changed)
+    Q_PROPERTY(bool canEnterLive READ CanEnterLive NOTIFY Changed)
+    Q_PROPERTY(bool canSelectFolder READ CanSelectFolder NOTIFY Changed)
+    Q_PROPERTY(bool canSelectCamera READ CanSelectCamera NOTIFY Changed)
+    Q_PROPERTY(bool canStart READ CanStart NOTIFY Changed)
+    Q_PROPERTY(bool canStop READ CanStop NOTIFY Changed)
+    Q_PROPERTY(bool canChangeSettings READ CanChangeSettings NOTIFY Changed)
+    Q_PROPERTY(bool canReinspect READ CanReinspect NOTIFY Changed)
+    Q_PROPERTY(bool canSaveResults READ CanSaveResults NOTIFY Changed)
+    Q_PROPERTY(QString datasetFolder READ GetDatasetFolder NOTIFY Changed)
+    Q_PROPERTY(int sensitivity READ GetSensitivity NOTIFY Changed)
+    Q_PROPERTY(CInspectionListModel* list READ GetList CONSTANT)
+    Q_PROPERTY(QString summaryText READ GetSummaryText NOTIFY Changed)
+    Q_PROPERTY(QString caughtRateText READ GetCaughtRateText NOTIFY Changed)
+    Q_PROPERTY(QString falseAlarmRateText READ GetFalseAlarmRateText NOTIFY Changed)
+    Q_PROPERTY(QString ratesNoteText READ GetRatesNoteText NOTIFY Changed)
+    Q_PROPERTY(QString statusText READ GetStatusText NOTIFY Changed)
+    Q_PROPERTY(QString progressText READ GetProgressText NOTIFY Changed)
+    Q_PROPERTY(bool quitPromptVisible READ IsQuitPromptVisible NOTIFY Changed)
+
+public:
+    /**
+     * @param jobThread Runs the jobs of this object; must outlive this object, and end those jobs before this object is destroyed.
+     * @param useCases What the jobs do; must outlive those jobs.
+     * @param parts Other parts of the window; must outlive this object.
+     * @param bCameraSdk Whether the program was built with the camera SDK, which the live mode needs.
+     * @param logFile Full path of the log file, which the notice names after an unexpected error.
+     */
+    CInspectorViewModel(CJobThread& jobThread, const InspectorUseCases& useCases, const InspectorParts& parts, bool bCameraSdk, std::filesystem::path logFile);
+
+    /**
+     * @brief Start to load what a person used the last time; call it once.
+     */
+    void StartUp();
+
+    /**
+     * @brief Start to replace the list with the images of a folder, unless an inspection runs.
+     * @param folder Address of a local folder.
+     */
+    Q_INVOKABLE void SelectFolder(const QUrl& folder);
+
+    /**
+     * @brief Change how strictly the next inspection judges, unless one runs.
+     * @param iLevel Level from `CSensitivity::LOWEST` to `CSensitivity::HIGHEST`; another one changes nothing.
+     */
+    Q_INVOKABLE void SetSensitivity(int iLevel);
+
+    /**
+     * @brief Start to inspect the list, going on where the inspection was stopped, if `CanStart` allows it.
+     */
+    Q_INVOKABLE void Start();
+
+    /**
+     * @brief End the inspection after the image that it is at, if one runs.
+     */
+    Q_INVOKABLE void Stop();
+
+    /**
+     * @brief Start to judge the inspected images again, if `CanReinspect` allows it.
+     */
+    Q_INVOKABLE void Reinspect();
+
+    /**
+     * @brief Start to save the results of the inspected images, if `CanSaveResults` allows it.
+     */
+    Q_INVOKABLE void SaveResults();
+
+    /**
+     * @brief Ask before the window closes, and stop what must not go on, for which the window waits until `ReadyToQuit`.
+     * @return `true` when the window may close right away.
+     */
+    [[nodiscard]] Q_INVOKABLE bool RequestClose();
+
+    /**
+     * @brief End the running work and then tell `ReadyToQuit`, as the answer to the question whether to quit.
+     */
+    Q_INVOKABLE void ConfirmQuit();
+
+    /**
+     * @brief Take back the question whether to quit, and nothing else.
+     */
+    Q_INVOKABLE void KeepRunning();
+
+    /**
+     * @brief Tell whether the images come from a camera, which this program cannot do yet.
+     */
+    [[nodiscard]] bool IsLiveMode() const noexcept;
+
+    /**
+     * @brief Tell whether the program was built with the camera SDK.
+     */
+    [[nodiscard]] bool IsCameraSdkAvailable() const noexcept;
+
+    /**
+     * @brief Tell whether an inspection runs, from the press of its button until it ended.
+     */
+    [[nodiscard]] bool IsInspecting() const noexcept;
+
+    /**
+     * @brief Tell whether the mode can be changed.
+     */
+    [[nodiscard]] bool CanChangeMode() const noexcept;
+
+    /**
+     * @brief Tell whether the live mode can be chosen.
+     */
+    [[nodiscard]] bool CanEnterLive() const noexcept;
+
+    /**
+     * @brief Tell whether another image folder can be selected.
+     */
+    [[nodiscard]] bool CanSelectFolder() const noexcept;
+
+    /**
+     * @brief Tell whether a camera can be selected or searched for.
+     */
+    [[nodiscard]] bool CanSelectCamera() const noexcept;
+
+    /**
+     * @brief Tell whether an inspection can start, which needs a list that is not about to be replaced.
+     */
+    [[nodiscard]] bool CanStart() const noexcept;
+
+    /**
+     * @brief Tell whether there is an inspection to stop.
+     */
+    [[nodiscard]] bool CanStop() const noexcept;
+
+    /**
+     * @brief Tell whether the sensitivity and the reference can be changed.
+     */
+    [[nodiscard]] bool CanChangeSettings() const noexcept;
+
+    /**
+     * @brief Tell whether there are images to judge again, in a list that is not about to be replaced.
+     */
+    [[nodiscard]] bool CanReinspect() const noexcept;
+
+    /**
+     * @brief Tell whether there are results to save, in a list that is not about to be replaced.
+     */
+    [[nodiscard]] bool CanSaveResults() const noexcept;
+
+    /**
+     * @brief Get the image folder of the dataset mode.
+     * @return Full path, or an empty text when no folder is selected.
+     */
+    [[nodiscard]] QString GetDatasetFolder() const;
+
+    /**
+     * @brief Get how strictly the next inspection judges.
+     * @return Level from `CSensitivity::LOWEST` to `CSensitivity::HIGHEST`.
+     */
+    [[nodiscard]] int GetSensitivity() const noexcept;
+
+    /**
+     * @brief Get the list to show.
+     * @return List of the mode on the screen, which belongs to somebody else.
+     */
+    [[nodiscard]] CInspectionListModel* GetList() const noexcept;
+
+    /**
+     * @brief Get how many images the list has and how they were judged.
+     * @return Text with the number of images and of each verdict that occurs.
+     */
+    [[nodiscard]] QString GetSummaryText() const;
+
+    /**
+     * @brief Get how many of the defective parts are NG.
+     * @return Text with percent and numbers, or an empty text without such a rate.
+     */
+    [[nodiscard]] QString GetCaughtRateText() const;
+
+    /**
+     * @brief Get how many of the good parts are NG.
+     * @return Text with percent and numbers, or an empty text without such a rate.
+     */
+    [[nodiscard]] QString GetFalseAlarmRateText() const;
+
+    /**
+     * @brief Get why there is no rate although images were inspected.
+     * @return Text with the reason, or an empty text when there is a rate or nothing to calculate one from.
+     */
+    [[nodiscard]] QString GetRatesNoteText() const;
+
+    /**
+     * @brief Get what the program does now or did last.
+     * @return Text for the left of the status line, which may be empty.
+     */
+    [[nodiscard]] QString GetStatusText() const;
+
+    /**
+     * @brief Get how many images are done.
+     * @return Text for the right of the status line, or an empty text without images.
+     */
+    [[nodiscard]] QString GetProgressText() const;
+
+    /**
+     * @brief Tell whether a person is being asked whether to quit.
+     */
+    [[nodiscard]] bool IsQuitPromptVisible() const noexcept;
+
+signals:
+    /**
+     * @brief Tell that something that this object shows may be different.
+     */
+    void Changed();
+
+    /**
+     * @brief Ask for the window that chooses an image folder.
+     */
+    void FolderDialogRequested();
+
+    /**
+     * @brief Ask for the window that makes a reference.
+     */
+    void ReferenceDialogRequested();
+
+    /**
+     * @brief Tell that the work ended that had to end before the program does.
+     */
+    void ReadyToQuit();
+
+private:
+    /**
+     * @brief How far the images were judged again.
+     */
+    struct Progress
+    {
+        size_t done = 0;  ///< Images that were judged again
+        size_t total = 0; ///< All images to judge again
+    };
+
+    /** @brief Do something later on the thread of this object, in the order of the calls, which may come from any thread. */
+    void QueueOnScreen(std::function<void()> show);
+
+    /** @brief Post a job, and tell a person when it fails unexpectedly, after `onFailed` ended what the job was doing. */
+    std::stop_source PostJob(CJobThread::Job job, std::function<void()> onFailed);
+
+    /** @brief Post a job that is an inspection until `EndInspection` is called. */
+    void BeginInspection(CJobThread::Job job);
+
+    /** @brief Forget the inspection that ended, and quit if somebody waits for that. */
+    void EndInspection(const QString& status);
+
+    /** @brief Post a job that is about to replace the list until `EndListChange` is called. */
+    void BeginListChange(CJobThread::Job job);
+
+    /** @brief Let the list be used again, unless another change of it waits. */
+    void EndListChange();
+
+    /** @brief Show with what the program starts, unless it already ends again. */
+    void FinishStartUp(const std::optional<StartupOutcome>& outcome);
+
+    /** @brief Show what came of the selection of a folder. */
+    void FinishFolderSelection(const std::filesystem::path& folder, const FolderSelectionOutcome& outcome);
+
+    /** @brief Show how an inspection ended. */
+    void FinishStart(const InspectionOutcome& outcome);
+
+    /** @brief Show how the repeated judgement ended. */
+    void FinishReinspection(bool bCompleted);
+
+    /** @brief Show where the results were saved, or that they were not. */
+    void FinishSaving(const std::expected<std::filesystem::path, Notice>& result);
+
+    /** @brief Do what the button of a notice asks for. */
+    void OnNoticeAction(NoticeAction action);
+
+    /** @brief Show that somebody cancelled a reference, and quit if somebody waits for that. */
+    void OnCreatingChanged();
+
+    /** @brief Show that there is a new reference. */
+    void OnReferenceCreated(const QString& status);
+
+    /** @brief Tell that the program can end, if somebody waits for that and nothing runs any more. */
+    void QuitWhenIdle();
+
+    /** @brief Show another text in the status line, together with everything else that changed. */
+    void ShowStatus(const QString& text);
+
+    /** @brief Decide which buttons can be pressed now. */
+    [[nodiscard]] AllowedActions GetAllowed() const noexcept;
+
+    CJobThread& m_jobThread;
+    const InspectorUseCases m_useCases; ///< Only for the job thread
+    const InspectorParts m_parts;
+    const bool m_bCameraSdk;
+    const std::filesystem::path m_logFile;
+    QString m_datasetFolder;
+    std::optional<CSensitivity> m_sensitivity;        ///< Nothing until it was loaded or a person chose one
+    std::optional<std::stop_source> m_inspectionStop; ///< Stops the running inspection only; there is one only while an inspection runs
+    std::optional<Progress> m_reinspectionProgress;   ///< There is one only while images are judged again
+    int m_iListChanges = 0;                           ///< Jobs that are about to replace the list
+    QString m_statusText;
+    bool m_bQuitPromptVisible = false;
+    bool m_bQuitting = false; ///< The program ends as soon as nothing runs any more
+};
