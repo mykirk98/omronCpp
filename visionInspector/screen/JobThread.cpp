@@ -38,8 +38,8 @@ static bool TryCall(ILogger& logger, const std::function<void()>& function)
 }
 
 CJobThread::CJobThread(ILogger& logger)
-    : m_logger(logger),
-      m_thread([this](const std::stop_token& shutdownToken) { RunJobs(shutdownToken); })
+    : m_logger{logger},
+      m_thread{[this](const std::stop_token& shutdownToken) { RunJobs(shutdownToken); }}
 {
 }
 

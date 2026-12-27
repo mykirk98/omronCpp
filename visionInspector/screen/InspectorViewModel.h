@@ -77,6 +77,8 @@ class CInspectorViewModel final : public QObject
     Q_PROPERTY(bool canSaveResults READ CanSaveResults NOTIFY Changed)
     Q_PROPERTY(QString datasetFolder READ GetDatasetFolder NOTIFY Changed)
     Q_PROPERTY(int sensitivity READ GetSensitivity NOTIFY Changed)
+    Q_PROPERTY(int lowestSensitivity READ GetLowestSensitivity CONSTANT)
+    Q_PROPERTY(int highestSensitivity READ GetHighestSensitivity CONSTANT)
     Q_PROPERTY(CInspectionListModel* list READ GetList CONSTANT)
     Q_PROPERTY(QString summaryText READ GetSummaryText NOTIFY Changed)
     Q_PROPERTY(QString caughtRateText READ GetCaughtRateText NOTIFY Changed)
@@ -220,6 +222,18 @@ public:
      * @return Level from `CSensitivity::LOWEST` to `CSensitivity::HIGHEST`.
      */
     [[nodiscard]] int GetSensitivity() const noexcept;
+
+    /**
+     * @brief Get the least strict level that can be chosen.
+     * @return `CSensitivity::LOWEST`.
+     */
+    [[nodiscard]] int GetLowestSensitivity() const noexcept;
+
+    /**
+     * @brief Get the strictest level that can be chosen.
+     * @return `CSensitivity::HIGHEST`.
+     */
+    [[nodiscard]] int GetHighestSensitivity() const noexcept;
 
     /**
      * @brief Get the list to show.

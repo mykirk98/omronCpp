@@ -55,9 +55,9 @@ static QImage ShrinkTo(const cv::Mat& image, const QSize& size)
 }
 
 CImageProvider::CImageProvider(const IImageReader& reader, ILogger& logger)
-    : QQuickImageProvider(QQuickImageProvider::Image),
-      m_reader(reader),
-      m_logger(logger)
+    : QQuickImageProvider{QQuickImageProvider::Image},
+      m_reader{reader},
+      m_logger{logger}
 {
 }
 

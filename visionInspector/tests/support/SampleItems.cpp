@@ -38,3 +38,14 @@ std::vector<std::optional<CInspectionResult>> GetResults(const std::vector<Inspe
 
     return results;
 }
+
+Summary Summarize(std::span<const InspectionItem> items)
+{
+    CSummaryCounter counter;
+    for (const InspectionItem& item : items)
+    {
+        counter.Add(item);
+    }
+
+    return counter.GetSummary();
+}

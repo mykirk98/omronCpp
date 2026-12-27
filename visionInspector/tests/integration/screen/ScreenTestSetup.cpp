@@ -62,6 +62,7 @@
 #include "NoticeViewModel.h"
 #include "NutImage.h"
 #include "NutReference.h"
+#include "PathText.h"
 #include "Reference.h"
 #include "ReferenceCreation.h"
 #include "ReferenceInfo.h"
@@ -75,7 +76,6 @@
 #include "SettingsKeeper.h"
 #include "Startup.h"
 #include "StorageFailure.h"
-#include "Summary.h"
 
 static const std::filesystem::path LOG_FILE = "/home/inspector/Documents/VisionInspector/logs/2026-12-28-01.log";
 
@@ -231,12 +231,6 @@ static std::vector<std::filesystem::path> MakeFileNames(int iCount)
     }
 
     return names;
-}
-
-/** @brief Read which folder an address leads to. */
-static std::filesystem::path GetPath(const QUrl& folder)
-{
-    return folder.toLocalFile().toStdString();
 }
 
 /** @brief Find the item that holds what a part of the window shows. A dialog is no item itself. */

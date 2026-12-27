@@ -93,7 +93,7 @@ void CInspectorViewModel::SelectFolder(const QUrl& folder)
         return;
     }
 
-    const std::filesystem::path path = folder.toLocalFile().toStdString();
+    const std::filesystem::path path = GetPath(folder);
     BeginListChange([this, path](const std::stop_token& stopToken) {
         const FolderSelectionOutcome outcome = m_useCases.folderSelection.Run(path, stopToken);
         QueueOnScreen([this, path, outcome] { FinishFolderSelection(path, outcome); });
@@ -284,6 +284,16 @@ QString CInspectorViewModel::GetDatasetFolder() const
 int CInspectorViewModel::GetSensitivity() const noexcept
 {
     return m_sensitivity.value_or(CSensitivity{}).GetLevel();
+}
+
+int CInspectorViewModel::GetLowestSensitivity() const noexcept
+{
+    return CSensitivity::LOWEST;
+}
+
+int CInspectorViewModel::GetHighestSensitivity() const noexcept
+{
+    return CSensitivity::HIGHEST;
 }
 
 CInspectionListModel* CInspectorViewModel::GetList() const noexcept
