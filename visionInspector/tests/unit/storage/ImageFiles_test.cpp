@@ -14,7 +14,9 @@
 #include <optional>
 #include <stop_token>
 #include <string>
+#include <system_error>
 #include <thread>
+#include <variant>
 #include <vector>
 
 #include <gmock/gmock.h>
@@ -32,9 +34,11 @@
 
 using testing::ElementsAre;
 using testing::Field;
+using testing::FieldsAre;
 using testing::IsEmpty;
 using testing::Throws;
 using testing::UnorderedElementsAre;
+using testing::VariantWith;
 
 using Clock = std::chrono::steady_clock;
 using Seconds = std::chrono::duration<double>;
@@ -172,12 +176,12 @@ static StopResult StopListing(const IImageFolder& lister, const std::filesystem:
     }};
 
     const Seconds before = GetProcessorTime();
-    const std::expected<std::vector<std::filesystem::path>, ListFailure> files = lister.ListFiles(folder, stopSource.get_token());
+    const std::expected<FolderFiles, ListFailure> listed = lister.ListFiles(folder, stopSource.get_token());
     const Seconds spent = GetProcessorTime() - before;
     const Clock::time_point endedAt = Clock::now();
     stopper.join();
 
-    return {.bStopped = !files && files.error() == ListFailure::Stopped, .delay = stoppedAt - startedAt, .wait = endedAt - stoppedAt, .spent = spent};
+    return {.bStopped = !listed && std::holds_alternative<ListStopped>(listed.error()), .delay = stoppedAt - startedAt, .wait = endedAt - stoppedAt, .spent = spent};
 }
 
 /** @brief Tell whether every stop early in a listing ends it within a second and without going through the rest. */
@@ -208,6 +212,15 @@ static bool EndsAtOnceAfterAStop(const IImageFolder& lister, const std::filesyst
 
     return iEarlyStops == 5;
 }
+
+/**
+ * @brief A folder that cannot be read, and what the operating system says about it.
+ */
+struct UnreadableCase
+{
+    std::filesystem::path folder; ///< Full path of the folder
+    std::errc error{};            ///< Why it cannot be read
+};
 
 /**
  * @brief Keeps this process out of a file or a folder while this object lives.
@@ -280,10 +293,10 @@ protected:
         }
     }
 
-    /** @brief List a folder without a stop. */
-    [[nodiscard]] std::expected<std::vector<std::filesystem::path>, ListFailure> List(const std::filesystem::path& folder) const
+    /** @brief List a folder that can be read, without a stop. */
+    [[nodiscard]] FolderFiles List(const std::filesystem::path& folder) const
     {
-        return m_files.ListFiles(folder, std::stop_token{});
+        return m_files.ListFiles(folder, std::stop_token{}).value();
     }
 
     const CTempFolder m_tempFolder;
@@ -468,23 +481,23 @@ TEST_F(CImageFilesTest, shouldListTheFilesOfEveryFolderBelow)
     Touch({"000.png", "good/001.png", "good/deeper/002.JPG", "휘어짐/003.png", "notes.txt", "README"});
     std::filesystem::create_directory(m_folder / "empty");
 
-    EXPECT_THAT(List(m_folder).value(), UnorderedElementsAre("000.png", "good/001.png", "good/deeper/002.JPG", "휘어짐/003.png", "notes.txt", "README"));
-    EXPECT_THAT(List(m_folder / "good" / "").value(), UnorderedElementsAre("001.png", "deeper/002.JPG"));
-    EXPECT_THAT(List(m_folder / "empty").value(), IsEmpty());
+    EXPECT_THAT(List(m_folder).files, UnorderedElementsAre("000.png", "good/001.png", "good/deeper/002.JPG", "휘어짐/003.png", "notes.txt", "README"));
+    EXPECT_THAT(List(m_folder / "good" / "").files, UnorderedElementsAre("001.png", "deeper/002.JPG"));
+    EXPECT_THAT(List(m_folder / "empty").files, IsEmpty());
 }
 
 TEST_F(CImageFilesTest, shouldLeaveOutNamesThatStartWithADot)
 {
     Touch({".000.png", "001.new.png", "good/.002.png", "good/.trash/003.png", ".git/deeper/004.png", "v1.5/005.png"});
 
-    EXPECT_THAT(List(m_folder).value(), UnorderedElementsAre("001.new.png", "v1.5/005.png"));
+    EXPECT_THAT(List(m_folder).files, UnorderedElementsAre("001.new.png", "v1.5/005.png"));
 }
 
 TEST_F(CImageFilesTest, shouldListASelectedFolderWhoseNameStartsWithADot)
 {
     Touch({".images/000.png"});
 
-    EXPECT_THAT(List(m_folder / ".images").value(), ElementsAre("000.png"));
+    EXPECT_THAT(List(m_folder / ".images").files, ElementsAre("000.png"));
 }
 
 TEST_F(CImageFilesTest, shouldFollowLinksToFilesButNotToFolders)
@@ -496,8 +509,8 @@ TEST_F(CImageFilesTest, shouldFollowLinksToFilesButNotToFolders)
     std::filesystem::create_directory_symlink(m_folder / "images", m_folder / "images" / "loop");
     std::filesystem::create_directory_symlink(m_folder / "images", m_folder / "selected");
 
-    EXPECT_THAT(List(m_folder / "images").value(), UnorderedElementsAre("000.png", "linked.png"));
-    EXPECT_THAT(List(m_folder / "selected").value(), UnorderedElementsAre("000.png", "linked.png"));
+    EXPECT_THAT(List(m_folder / "images").files, UnorderedElementsAre("000.png", "linked.png"));
+    EXPECT_THAT(List(m_folder / "selected").files, UnorderedElementsAre("000.png", "linked.png"));
 }
 
 TEST_F(CImageFilesTest, shouldLeaveOutAPipe)
@@ -506,7 +519,7 @@ TEST_F(CImageFilesTest, shouldLeaveOutAPipe)
     Touch({"000.png"});
     ASSERT_EQ(mkfifo((m_folder / "pipe.png").c_str(), S_IRWXU), 0);
 
-    EXPECT_THAT(List(m_folder).value(), ElementsAre("000.png"));
+    EXPECT_THAT(List(m_folder).files, ElementsAre("000.png"));
 }
 
 TEST_F(CImageFilesTest, shouldListTheRestWhenAFolderBelowCannotBeRead)
@@ -514,20 +527,44 @@ TEST_F(CImageFilesTest, shouldListTheRestWhenAFolderBelowCannotBeRead)
     Touch({"000.png", "a/001.png", "locked/002.png", "z/003.png"});
     const CLockedPath locked{m_folder / "locked"};
 
-    EXPECT_THAT(List(m_folder).value(), UnorderedElementsAre("000.png", "a/001.png", "z/003.png"));
+    EXPECT_THAT(List(m_folder).files, UnorderedElementsAre("000.png", "a/001.png", "z/003.png"));
 }
 
-TEST_F(CImageFilesTest, shouldTellThatTheFolderCannotBeRead)
+TEST_F(CImageFilesTest, shouldTellWhichFoldersBelowCannotBeReadAndWhy)
+{
+    Touch({"000.png", "a/locked/001.png", "locked/below/002.png"});
+    const CLockedPath locked{m_folder / "locked"};
+    const CLockedPath deeper{m_folder / "a" / "locked"};
+
+    EXPECT_THAT(List(m_folder).skippedFolders, UnorderedElementsAre(FieldsAre(m_folder / "locked", "Permission denied"), FieldsAre(m_folder / "a" / "locked", "Permission denied")));
+}
+
+TEST_F(CImageFilesTest, shouldTellThatNoFolderWasSkippedWhenAllCanBeRead)
+{
+    Touch({"000.png", "good/001.png", ".trash/002.png"});
+    std::filesystem::create_directory(m_folder / "empty");
+    std::filesystem::create_directory_symlink(m_folder / "missing", m_folder / "link");
+    // Nobody looks into a folder whose name starts with a dot.
+    const CLockedPath locked{m_folder / ".trash"};
+
+    EXPECT_THAT(List(m_folder).skippedFolders, IsEmpty());
+}
+
+TEST_F(CImageFilesTest, shouldTellWhyTheFolderCannotBeRead)
 {
     Touch({"000.png", "locked/001.png"});
     const CLockedPath locked{m_folder / "locked"};
+    const std::vector<UnreadableCase> cases{{.folder = m_folder / "missing", .error = std::errc::no_such_file_or_directory},
+                                            {.folder = m_folder / "locked", .error = std::errc::permission_denied},
+                                            {.folder = m_folder / "000.png", .error = std::errc::not_a_directory},
+                                            {.folder = std::filesystem::path{}, .error = std::errc::no_such_file_or_directory}};
 
-    for (const std::filesystem::path& folder : {m_folder / "missing", m_folder / "locked", m_folder / "000.png", std::filesystem::path{}})
+    for (const UnreadableCase& unreadable : cases)
     {
-        const std::expected<std::vector<std::filesystem::path>, ListFailure> files = List(folder);
+        const std::expected<FolderFiles, ListFailure> listed = m_files.ListFiles(unreadable.folder, std::stop_token{});
 
-        ASSERT_FALSE(files) << folder;
-        EXPECT_EQ(files.error(), ListFailure::Unreadable) << folder;
+        ASSERT_FALSE(listed) << unreadable.folder;
+        EXPECT_THAT(listed.error(), VariantWith<FolderUnreadable>(FieldsAre(std::make_error_code(unreadable.error).message()))) << unreadable.folder;
     }
 }
 
@@ -538,10 +575,10 @@ TEST_F(CImageFilesTest, shouldNotOpenTheFolderAfterAStop)
 
     for (const std::filesystem::path& folder : {m_folder, m_folder / "missing"})
     {
-        const std::expected<std::vector<std::filesystem::path>, ListFailure> files = m_files.ListFiles(folder, stopSource.get_token());
+        const std::expected<FolderFiles, ListFailure> listed = m_files.ListFiles(folder, stopSource.get_token());
 
-        ASSERT_FALSE(files) << folder;
-        EXPECT_EQ(files.error(), ListFailure::Stopped) << folder;
+        ASSERT_FALSE(listed) << folder;
+        EXPECT_THAT(listed.error(), VariantWith<ListStopped>(testing::_)) << folder;
     }
 }
 

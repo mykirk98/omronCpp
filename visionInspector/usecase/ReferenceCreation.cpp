@@ -10,6 +10,7 @@
 #include <stop_token>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include <opencv2/core.hpp>
@@ -143,15 +144,15 @@ private:
 } // namespace
 
 /** @brief Find the images of a folder, and tell of a stop even when it came after the search last asked. */
-static std::expected<std::vector<std::filesystem::path>, ListFailure> FindImages(const IImageFolder& lister, const std::filesystem::path& folder, const std::stop_token& stopToken)
+static std::expected<FolderFiles, ListFailure> FindImages(const IImageFolder& lister, const std::filesystem::path& folder, const std::stop_token& stopToken)
 {
     if (stopToken.stop_requested())
     {
-        return std::unexpected{ListFailure::Stopped};
+        return std::unexpected{ListStopped{}};
     }
 
-    std::expected<std::vector<std::filesystem::path>, ListFailure> found = images::Find(lister, folder, stopToken);
-    return stopToken.stop_requested() ? std::unexpected{ListFailure::Stopped} : std::move(found);
+    std::expected<FolderFiles, ListFailure> found = images::Find(lister, folder, stopToken);
+    return stopToken.stop_requested() ? std::unexpected{ListStopped{}} : std::move(found);
 }
 
 /** @brief Choose the images to use, which are all of them unless there are too many, and give their full paths. */
@@ -178,6 +179,29 @@ static TooFewImages ReportTooFewImages(ILogger& logger, size_t usableCount, cons
     return TooFewImages{.usableCount = usableCount};
 }
 
+/** @brief Find the images to make a reference from, and log which folders were skipped or why there are no images. */
+static std::expected<std::vector<std::filesystem::path>, ReferenceCreationFailure> FindImagesOrReport(const IImageFolder& lister, const std::filesystem::path& folder, ILogger& logger, const std::stop_token& stopToken)
+{
+    std::expected<FolderFiles, ListFailure> found = FindImages(lister, folder, stopToken);
+    if (!found)
+    {
+        if (std::holds_alternative<ListStopped>(found.error()))
+        {
+            return std::unexpected{CreationCancelled{}};
+        }
+
+        return std::unexpected{ReportTooFewImages(logger, 0, "cannot read " + folder.string() + ": " + std::get<FolderUnreadable>(found.error()).sCause)};
+    }
+
+    images::LogSkippedFolders(logger, found->skippedFolders);
+    if (found->files.empty())
+    {
+        return std::unexpected{ReportTooFewImages(logger, 0, "no image files in " + folder.string())};
+    }
+
+    return std::move(found->files);
+}
+
 CReferenceCreation::CReferenceCreation(const IImageFolder& lister, const IImageReader& reader, CReferenceShelf& references, const IClock& clock, ILogger& logger)
     : m_lister{lister},
       m_reader{reader},
@@ -189,13 +213,13 @@ CReferenceCreation::CReferenceCreation(const IImageFolder& lister, const IImageR
 
 std::optional<ReferenceImageCount> CReferenceCreation::CountImages(const std::filesystem::path& folder, std::stop_token stopToken) const
 {
-    const std::expected<std::vector<std::filesystem::path>, ListFailure> found = FindImages(m_lister, folder, stopToken);
-    if (!found && found.error() == ListFailure::Stopped)
+    const std::expected<FolderFiles, ListFailure> found = FindImages(m_lister, folder, stopToken);
+    if (!found && std::holds_alternative<ListStopped>(found.error()))
     {
         return std::nullopt;
     }
 
-    const size_t foundCount = found ? found->size() : 0;
+    const size_t foundCount = found ? found->files.size() : 0;
     return ReferenceImageCount{.foundCount = foundCount, .usedCount = std::min(foundCount, MAXIMUM_IMAGES)};
 }
 
@@ -206,15 +230,10 @@ std::expected<ReferenceCreated, ReferenceCreationFailure> CReferenceCreation::Ru
         throw std::invalid_argument{"A reference needs a name."};
     }
 
-    const std::expected<std::vector<std::filesystem::path>, ListFailure> found = FindImages(m_lister, folder, stopToken);
-    if (!found && found.error() == ListFailure::Stopped)
+    const std::expected<std::vector<std::filesystem::path>, ReferenceCreationFailure> found = FindImagesOrReport(m_lister, folder, m_logger, stopToken);
+    if (!found)
     {
-        return std::unexpected{CreationCancelled{}};
-    }
-
-    if (!found || found->empty())
-    {
-        return std::unexpected{ReportTooFewImages(m_logger, 0, (found ? "no image files in " : "cannot read ") + folder.string())};
+        return std::unexpected{found.error()};
     }
 
     const std::vector<std::filesystem::path> files = ChooseImages(folder, *found);

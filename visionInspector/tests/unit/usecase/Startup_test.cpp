@@ -228,7 +228,33 @@ TEST_F(CStartupTest, shouldSelectNoFolderAndTellWhenTheLastOneIsMissing)
     EXPECT_THAT(outcome->notices, ElementsAre(IsLastFolderMissing()));
     EXPECT_THAT(m_session.GetItems(), IsEmpty());
     EXPECT_THAT(m_settingsRepository.GetSaves(), ElementsAre(Equals(withoutFolder)));
-    EXPECT_THAT(m_logger.GetLines(), ElementsAre(R"([warning] last_folder_missing folder=/datasets/metal_nut cause="the folder does not exist or cannot be read")"));
+    EXPECT_THAT(m_logger.GetLines(), ElementsAre(R"([warning] last_folder_missing folder=/datasets/metal_nut cause="the folder does not exist or cannot be read: No such file or directory")"));
+}
+
+TEST_F(CStartupTest, shouldLogWhenTheLastFolderMayNotBeRead)
+{
+    m_settingsRepository.SetLoadResult(MakeUsedSettings(Mode::Dataset));
+    m_lister.SetUnreadable(FOLDER, "Operation not permitted");
+
+    const std::optional<StartupOutcome> outcome = Run(true);
+
+    ASSERT_TRUE(outcome);
+    EXPECT_THAT(outcome->notices, ElementsAre(IsLastFolderMissing()));
+    EXPECT_THAT(m_logger.GetLines(), ElementsAre(R"([warning] last_folder_missing folder=/datasets/metal_nut cause="the folder does not exist or cannot be read: Operation not permitted")"));
+}
+
+TEST_F(CStartupTest, shouldLogTheFoldersBelowThatCannotBeReadAndGoOnWithTheRest)
+{
+    m_settingsRepository.SetLoadResult(MakeUsedSettings(Mode::Dataset));
+    m_lister.SetFiles(FOLDER, {"good/001.png"}, {{.folder = FOLDER / "bent", .sCause = "Permission denied"}, {.folder = FOLDER / "scratch", .sCause = "Permission denied"}});
+
+    const std::optional<StartupOutcome> outcome = Run(true);
+
+    ASSERT_TRUE(outcome);
+    EXPECT_THAT(outcome->settings, Equals(MakeUsedSettings(Mode::Dataset)));
+    EXPECT_THAT(outcome->notices, IsEmpty());
+    EXPECT_THAT(m_session.GetItems(), SizeIs(1));
+    EXPECT_THAT(m_logger.GetLines(), ElementsAre(R"([warning] folders_skipped skipped_count=2 folder=/datasets/metal_nut/bent cause="Permission denied")"));
 }
 
 TEST_F(CStartupTest, shouldUseTheReferencesWhenTheSettingsCannotBeRead)

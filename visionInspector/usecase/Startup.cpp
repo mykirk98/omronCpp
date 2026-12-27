@@ -4,13 +4,14 @@
 #include <filesystem>
 #include <optional>
 #include <stop_token>
+#include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "IImageFolder.h"
 #include "ILogger.h"
 #include "ImageList.h"
-#include "InspectionItem.h"
 #include "InspectionSession.h"
 #include "Mode.h"
 #include "Notice.h"
@@ -19,11 +20,11 @@
 #include "SettingsKeeper.h"
 
 /** @brief List the images of the selected folder, which are none when no folder is selected. */
-static std::expected<std::vector<InspectionItem>, ListFailure> ListImages(const IImageFolder& lister, const std::optional<std::filesystem::path>& folder, const std::stop_token& stopToken)
+static std::expected<images::DatasetItems, ListFailure> ListImages(const IImageFolder& lister, const std::optional<std::filesystem::path>& folder, const std::stop_token& stopToken)
 {
     if (!folder)
     {
-        return std::vector<InspectionItem>{};
+        return images::DatasetItems{};
     }
 
     return images::MakeDatasetItems(lister, *folder, stopToken);
@@ -52,7 +53,7 @@ std::optional<StartupOutcome> CStartup::Run(std::stop_token stopToken)
     }
 
     const std::optional<std::filesystem::path> folder = m_settings.Get().datasetFolder;
-    std::expected<std::vector<InspectionItem>, ListFailure> items = ListImages(m_ports.lister, folder, stopToken);
+    std::expected<images::DatasetItems, ListFailure> found = ListImages(m_ports.lister, folder, stopToken);
 
     // The changes begin here. No stop is looked at after this, so that it never leaves only some of them,
     // and a search that was stopped is not taken for a missing folder.
@@ -66,20 +67,22 @@ std::optional<StartupOutcome> CStartup::Run(std::stop_token stopToken)
         m_settings.SetMode(Mode::Dataset);
     }
 
-    if (!items)
+    if (!found)
     {
-        notices.emplace_back(ForgetFolder(*folder));
+        notices.emplace_back(ForgetFolder(*folder, std::get<FolderUnreadable>(found.error()).sCause));
+        found = images::DatasetItems{};
     }
 
-    m_datasetSession.Replace(std::move(items).value_or(std::vector<InspectionItem>{}));
+    images::LogSkippedFolders(m_ports.logger, found->skippedFolders);
+    m_datasetSession.Replace(std::move(found->items));
     LoadReferences(notices);
     return StartupOutcome{.settings = m_settings.Get(), .datasetReference = m_references.GetInfo(Mode::Dataset), .liveReference = m_references.GetInfo(Mode::Live), .notices = std::move(notices)};
 }
 
-LastFolderMissing CStartup::ForgetFolder(const std::filesystem::path& folder)
+LastFolderMissing CStartup::ForgetFolder(const std::filesystem::path& folder, const std::string& sCause)
 {
     LastFolderMissing notice{.folder = folder};
-    LogNotice(m_ports.logger, notice, "the folder does not exist or cannot be read");
+    LogNotice(m_ports.logger, notice, "the folder does not exist or cannot be read: " + sCause);
     m_settings.SetDatasetFolder(std::nullopt);
     return notice;
 }

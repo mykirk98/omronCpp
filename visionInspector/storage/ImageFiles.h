@@ -4,7 +4,6 @@
 #include <filesystem>
 #include <optional>
 #include <stop_token>
-#include <vector>
 
 #include <opencv2/core.hpp>
 
@@ -20,6 +19,6 @@ public:
     /** @brief Read an image turned as its file tells and without its transparency, which leaves black behind in some TIFF files. */
     [[nodiscard]] std::optional<cv::Mat> Read(const std::filesystem::path& file) const override;
 
-    /** @brief Leave out links to folders, which could lead back up, and folders below that cannot be read. */
-    [[nodiscard]] std::expected<std::vector<std::filesystem::path>, ListFailure> ListFiles(const std::filesystem::path& folder, std::stop_token stopToken) const override;
+    /** @brief Leave out links to folders, which could lead back up, and keep the files found before a folder below stopped being readable. */
+    [[nodiscard]] std::expected<FolderFiles, ListFailure> ListFiles(const std::filesystem::path& folder, std::stop_token stopToken) const override;
 };

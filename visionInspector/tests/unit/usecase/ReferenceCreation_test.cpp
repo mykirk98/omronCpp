@@ -24,6 +24,7 @@
 #include "FakeImageReader.h"
 #include "FakeLogger.h"
 #include "FakeReferenceRepository.h"
+#include "IImageFolder.h"
 #include "LocalTime.h"
 #include "Mode.h"
 #include "NutImage.h"
@@ -93,8 +94,8 @@ protected:
         m_oldSaveCount = m_repository.GetSaves().size();
     }
 
-    /** @brief Fill the folder with images that are numbered from 1 and cannot be read yet. */
-    void AddFiles(size_t count)
+    /** @brief Fill the folder with images that are numbered from 1 and cannot be read yet, and maybe with folders that cannot be read. */
+    void AddFiles(size_t count, const std::vector<SkippedFolder>& skippedFolders = {})
     {
         // Listed backwards, so a list that is not sorted is found out.
         std::vector<std::filesystem::path> files{"notes.txt"};
@@ -102,13 +103,13 @@ protected:
         {
             files.push_back(NameFile(number).filename());
         }
-        m_lister.SetFiles(FOLDER, files);
+        m_lister.SetFiles(FOLDER, files, skippedFolders);
     }
 
-    /** @brief Fill the folder with images of nuts that are numbered from 1. */
-    void AddNuts(size_t count)
+    /** @brief Fill the folder with images of nuts that are numbered from 1, and maybe with folders that cannot be read. */
+    void AddNuts(size_t count, const std::vector<SkippedFolder>& skippedFolders = {})
     {
-        AddFiles(count);
+        AddFiles(count, skippedFolders);
         const cv::Mat nut = DrawSubject(NutSubject::Nut);
         for (size_t number = 1; number <= count; ++number)
         {
@@ -183,6 +184,15 @@ TEST_F(CReferenceCreationTest, shouldCountTheImagesAndHowManyAreUsed)
 TEST_F(CReferenceCreationTest, shouldCountNoImageInAFolderThatCannotBeRead)
 {
     EXPECT_THAT(m_creation.CountImages("/missing", {}), Optional(FieldsAre(0U, 0U)));
+}
+
+TEST_F(CReferenceCreationTest, shouldLeaveTheFoldersBelowThatCannotBeReadToTheLogOfTheRun)
+{
+    AddFiles(1, {{.folder = FOLDER / "locked", .sCause = "Permission denied"}});
+
+    EXPECT_THAT(m_creation.CountImages(FOLDER, {}), Optional(FieldsAre(1U, 1U)));
+
+    EXPECT_THAT(m_logger.GetLines(), IsEmpty());
 }
 
 TEST_F(CReferenceCreationTest, shouldNotCountTheImagesAfterAStop)
@@ -335,7 +345,36 @@ TEST_F(CReferenceCreationTest, shouldHaveNoUsableImageInAFolderWithoutImages)
     EXPECT_THAT(m_reports, IsEmpty());
     ExpectNothingChanged();
     EXPECT_THAT(m_logger.GetLines(), ElementsAre(R"([warning] too_few_images usable_count=0 cause="no image files in /images/nuts")",
-                                                 R"([warning] too_few_images usable_count=0 cause="cannot read /missing")"));
+                                                 R"([warning] too_few_images usable_count=0 cause="cannot read /missing: No such file or directory")"));
+}
+
+TEST_F(CReferenceCreationTest, shouldLogWhenTheFolderMayNotBeRead)
+{
+    m_lister.SetUnreadable(FOLDER, "Operation not permitted");
+
+    EXPECT_FALSE(Run().has_value());
+
+    EXPECT_THAT(m_logger.GetLines(), ElementsAre(R"([warning] too_few_images usable_count=0 cause="cannot read /images/nuts: Operation not permitted")"));
+}
+
+TEST_F(CReferenceCreationTest, shouldLogTheFoldersBelowThatCannotBeReadAndUseTheRest)
+{
+    AddNuts(ENOUGH, {{.folder = FOLDER / "locked", .sCause = "Permission denied"}, {.folder = FOLDER / "z", .sCause = "Permission denied"}});
+
+    EXPECT_TRUE(Run().has_value());
+
+    EXPECT_THAT(m_logger.GetLines(), ElementsAre(R"([warning] folders_skipped skipped_count=2 folder=/images/nuts/locked cause="Permission denied")",
+                                                 "[info] reference_created mode=dataset reference=너트 image_count=20 excluded_count=0"));
+}
+
+TEST_F(CReferenceCreationTest, shouldLogTheFoldersBelowEvenWhenTheRestHasNoImages)
+{
+    AddFiles(0, {{.folder = FOLDER / "locked", .sCause = "Permission denied"}});
+
+    EXPECT_FALSE(Run().has_value());
+
+    EXPECT_THAT(m_logger.GetLines(), ElementsAre(R"([warning] folders_skipped skipped_count=1 folder=/images/nuts/locked cause="Permission denied")",
+                                                 R"([warning] too_few_images usable_count=0 cause="no image files in /images/nuts")"));
 }
 
 TEST_F(CReferenceCreationTest, shouldNameTheFirstImageOfAnotherSize)
