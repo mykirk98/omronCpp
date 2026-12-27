@@ -7,7 +7,6 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
-#include <functional>
 #include <latch>
 #include <memory>
 #include <optional>
@@ -26,6 +25,7 @@
 #include "LocalTime.h"
 #include "SpdLogger.h"
 #include "TempFolder.h"
+#include "WaitUntil.h"
 
 using testing::AllOf;
 using testing::ElementsAre;
@@ -36,6 +36,9 @@ using testing::MatchesRegex;
 using testing::UnorderedElementsAreArray;
 
 static constexpr LocalTime STARTED_AT{.iYear = 2026, .iMonth = 12, .iDay = 27, .iHour = 21, .iMinute = 17, .iSecond = 17};
+
+/** @brief Longest time until a line is in the file, long enough on any computer. */
+static constexpr std::chrono::seconds LONGEST_WAIT{10};
 
 /** @brief Regular expression for the time at the start of a line. */
 static const std::string TIME = R"(\[[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}\])";
@@ -60,23 +63,6 @@ static std::string FormatTime(std::chrono::system_clock::time_point time)
     std::string sTime(19, '\0');
     std::strftime(sTime.data(), sTime.size() + 1, "%Y-%m-%d %H:%M:%S", std::localtime(&seconds));
     return std::format("{}.{:03}", sTime, std::chrono::duration_cast<std::chrono::milliseconds>(time.time_since_epoch()).count() % 1000);
-}
-
-/** @brief Wait until something is true, or tell that it did not get true in a time that is long enough on any computer. */
-static bool WaitUntil(const std::function<bool()>& isTrue)
-{
-    const std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + std::chrono::seconds{10};
-    while (!isTrue())
-    {
-        if (std::chrono::steady_clock::now() > deadline)
-        {
-            return false;
-        }
-
-        std::this_thread::sleep_for(std::chrono::milliseconds{1});
-    }
-
-    return true;
 }
 
 /** @brief Be a program that logs one line and ends. */
@@ -234,10 +220,10 @@ TEST_F(CLogFileTest, shouldShowEachLineWhileTheProgramRuns)
     const CLogFile logFile{m_logs, STARTED_AT};
 
     logFile.GetLogger()->error("unexpected_error");
-    EXPECT_TRUE(WaitUntil([&] { return ReadText(logFile.GetPath()).ends_with("[error] unexpected_error\n"); }));
+    EXPECT_TRUE(WaitUntil([&] { return ReadText(logFile.GetPath()).ends_with("[error] unexpected_error\n"); }, LONGEST_WAIT));
 
     logFile.GetLogger()->info("light_off");
-    EXPECT_TRUE(WaitUntil([&] { return ReadText(logFile.GetPath()).ends_with("[info] light_off\n"); }));
+    EXPECT_TRUE(WaitUntil([&] { return ReadText(logFile.GetPath()).ends_with("[info] light_off\n"); }, LONGEST_WAIT));
 }
 
 TEST_F(CLogFileTest, shouldHaveEveryLineOnceItIsGone)
@@ -297,7 +283,7 @@ TEST_F(CLogFileTest, shouldGoOnWhenTheDiskIsFull)
         {
             const CFullDisk fullDisk{ROOM};
             logFile.GetLogger()->info("image_saved");
-            ASSERT_TRUE(WaitUntil([&] { return std::filesystem::file_size(logFile.GetPath()) == ROOM; }));
+            ASSERT_TRUE(WaitUntil([&] { return std::filesystem::file_size(logFile.GetPath()) == ROOM; }, LONGEST_WAIT));
         }
         logFile.GetLogger()->info("app_stopped");
     }

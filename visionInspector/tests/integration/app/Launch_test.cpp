@@ -1,18 +1,13 @@
 #include <cerrno>
-#include <chrono>
 #include <csignal>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
-#include <functional>
-#include <ios>
-#include <iterator>
 #include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <thread>
 #include <vector>
 
 #include <fcntl.h>
@@ -23,36 +18,15 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "TempFolder.h"
+#include "WaitUntil.h"
+
 using testing::ElementsAre;
 using testing::EndsWith;
 using testing::HasSubstr;
 using testing::SizeIs;
 
 static constexpr std::string_view STARTED_LINE = "] [info] app_started camera_sdk=false";
-
-static std::string ReadText(const std::filesystem::path& file)
-{
-    std::ifstream stream{file, std::ios::binary};
-    return std::string(std::istreambuf_iterator<char>{stream}, std::istreambuf_iterator<char>{});
-}
-
-/** @brief Wait until something is true, or tell that it did not get true in a time that is long enough on any computer. */
-static bool WaitUntil(const std::function<bool()>& isTrue)
-{
-    // Shorter than the time limit of ctest, so that a test which fails can still end the program that it started.
-    const std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + std::chrono::seconds{60};
-    while (!isTrue())
-    {
-        if (std::chrono::steady_clock::now() > deadline)
-        {
-            return false;
-        }
-
-        std::this_thread::sleep_for(std::chrono::milliseconds{10});
-    }
-
-    return true;
-}
 
 /** @brief Turn this process into the program, which opens no window on the screen. */
 [[noreturn]] static void BecomeProgram(const std::optional<std::filesystem::path>& home, const std::filesystem::path& errorFile)
@@ -152,27 +126,14 @@ private:
 class CLaunchTest : public testing::Test
 {
 protected:
-    void SetUp() override
-    {
-        // ctest runs tests at the same time, so each gets a folder of its own.
-        std::string sFolder = std::filesystem::path{testing::TempDir()} / "vision-launch-XXXXXX";
-        ASSERT_NE(mkdtemp(sFolder.data()), nullptr);
-        m_folder = sFolder;
-    }
-
-    void TearDown() override
-    {
-        std::filesystem::remove_all(m_folder);
-    }
-
     [[nodiscard]] std::filesystem::path GetHome() const
     {
-        return m_folder / "home";
+        return m_folder.GetPath() / "home";
     }
 
     [[nodiscard]] std::filesystem::path GetErrorFile() const
     {
-        return m_folder / "stderr.txt";
+        return m_folder.GetPath() / "stderr.txt";
     }
 
     [[nodiscard]] std::filesystem::path GetProgramFolder() const
@@ -209,7 +170,7 @@ protected:
     }
 
 private:
-    std::filesystem::path m_folder;
+    const CTempFolder m_folder;
 };
 
 TEST_F(CLaunchTest, shouldLogItsStartToOneFileInTheHomeFolder)

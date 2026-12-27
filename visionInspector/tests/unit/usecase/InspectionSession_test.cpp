@@ -44,17 +44,6 @@ static VerdictBasis MakeBasis(int iLevel, std::shared_ptr<const CReference> pRef
     return VerdictBasis{.pReference = std::move(pReference), .sensitivity = CSensitivity::FromLevel(iLevel).value()};
 }
 
-static std::vector<std::string> GetNames(const std::vector<InspectionItem>& items)
-{
-    std::vector<std::string> names;
-    for (const InspectionItem& item : items)
-    {
-        names.push_back(item.sName);
-    }
-
-    return names;
-}
-
 static std::string Describe(const std::optional<Rate>& rate)
 {
     return rate ? std::format("{}/{}", rate->count, rate->total) : "none";
