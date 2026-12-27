@@ -1,6 +1,5 @@
 #include "InspectorViewModel.h"
 
-#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <expected>
@@ -9,7 +8,6 @@
 #include <optional>
 #include <stop_token>
 #include <utility>
-#include <vector>
 
 #include <QMetaObject>
 #include <QObject>
@@ -20,9 +18,7 @@
 #include "AllowedActions.h"
 #include "DatasetInspection.h"
 #include "FolderSelection.h"
-#include "InspectionItem.h"
 #include "InspectionListModel.h"
-#include "InspectionResult.h"
 #include "JobThread.h"
 #include "Mode.h"
 #include "Notice.h"
@@ -58,12 +54,10 @@ static QString GetCountText(size_t done, size_t total)
     return u"%1 / %2"_s.arg(done).arg(total);
 }
 
-/** @brief Tell whether the images of a list were inspected without a reference. */
-static bool IsInspectedWithoutReference(const std::vector<InspectionItem>& items)
+/** @brief Write what a person can do to get new verdicts for the images that were inspected. */
+static QString GetReinspectHint()
 {
-    // All verdicts have the same basis, so the first image that could be read tells it for all.
-    const auto firstRead = std::ranges::find_if(items, [](const InspectionItem& item) { return item.result && item.result->GetVerdict() != Verdict::Unreadable; });
-    return firstRead != items.end() && firstRead->result->GetReason() == NotJudgedReason::NoReference;
+    return u"「다시 검사」를 누르면 지금 목록을 판정합니다."_s;
 }
 
 CInspectorViewModel::CInspectorViewModel(CJobThread& jobThread, const InspectorUseCases& useCases, const InspectorParts& parts, bool bCameraSdk, std::filesystem::path logFile)
@@ -109,13 +103,20 @@ void CInspectorViewModel::SelectFolder(const QUrl& folder)
 void CInspectorViewModel::SetSensitivity(int iLevel)
 {
     const std::optional<CSensitivity> sensitivity = CSensitivity::FromLevel(iLevel);
-    if (!CanChangeSettings() || !sensitivity)
+    if (!CanChangeSettings() || !sensitivity || sensitivity == m_sensitivity)
     {
         return;
     }
 
     m_sensitivity = sensitivity;
     PostJob([this, value = *sensitivity](const std::stop_token&) { m_useCases.settings.SetSensitivity(value); }, [] {});
+    if (m_parts.datasetList.GetSummary().inspectedCount > 0)
+    {
+        // The text before may say that the inspection goes on, but with another sensitivity it starts over.
+        const QString status = u"민감도 %1"_s.arg(iLevel);
+        m_statusText = CanReinspect() ? status + u" · "_s + GetReinspectHint() : status;
+    }
+
     emit Changed();
 }
 
@@ -331,7 +332,7 @@ QString CInspectorViewModel::GetRatesNoteText() const
         return {};
     }
 
-    return IsInspectedWithoutReference(m_parts.datasetList.GetItems()) ? u"검사 기준이 없어 비율을 계산하지 않습니다"_s : u"정답을 알 수 없어 비율은 계산하지 않습니다"_s;
+    return summary.withoutReferenceCount > 0 ? u"검사 기준이 없어 비율을 계산하지 않습니다"_s : u"정답을 알 수 없어 비율은 계산하지 않습니다"_s;
 }
 
 QString CInspectorViewModel::GetStatusText() const
@@ -464,6 +465,7 @@ void CInspectorViewModel::FinishSaving(const std::expected<std::filesystem::path
         return;
     }
 
+    m_parts.notice.ClearResultNotSaved();
     ShowStatus(u"결과를 저장했습니다: %1"_s.arg(GetPathText(*result)));
 }
 
@@ -503,7 +505,8 @@ void CInspectorViewModel::OnCreatingChanged()
 
 void CInspectorViewModel::OnReferenceCreated(const QString& status)
 {
-    ShowStatus(CanReinspect() ? status + u" 「다시 검사」를 누르면 지금 목록을 판정합니다."_s : status);
+    m_parts.notice.ClearReferenceUnreadable(Mode::Dataset);
+    ShowStatus(CanReinspect() ? status + u" "_s + GetReinspectHint() : status);
 }
 
 void CInspectorViewModel::QuitWhenIdle()

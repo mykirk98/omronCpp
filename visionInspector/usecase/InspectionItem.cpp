@@ -6,7 +6,8 @@
 
 std::optional<Mismatch> GetMismatch(const InspectionItem& item) noexcept
 {
-    if (!item.truth || !item.result)
+    // Without a reference nothing was looked for, so nothing was missed.
+    if (!item.truth || !item.result || item.result->GetReason() == NotJudgedReason::NoReference)
     {
         return std::nullopt;
     }

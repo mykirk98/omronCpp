@@ -41,15 +41,19 @@ void CSummaryCounter::Remove(const InspectionItem& item)
 
 Summary CSummaryCounter::GetSummary() const
 {
+    const size_t withoutReferenceCount = CountLines([](const LineKind& kind) { return kind.reason == NotJudgedReason::NoReference; });
+    const bool bRates = withoutReferenceCount == 0;
+
     return Summary{
         .imageCount = CountLines([](const LineKind&) { return true; }),
         .inspectedCount = CountLines([](const LineKind& kind) { return kind.verdict.has_value(); }),
         .okCount = CountVerdict(Verdict::Ok),
         .ngCount = CountVerdict(Verdict::Ng),
         .notJudgedCount = CountVerdict(Verdict::NotJudged),
+        .withoutReferenceCount = withoutReferenceCount,
         .unreadableCount = CountVerdict(Verdict::Unreadable),
-        .caught = GetNgRate(Truth::Defect),
-        .falseAlarm = GetNgRate(Truth::Good)};
+        .caught = bRates ? GetNgRate(Truth::Defect) : std::nullopt,
+        .falseAlarm = bRates ? GetNgRate(Truth::Good) : std::nullopt};
 }
 
 CSummaryCounter::LineKind CSummaryCounter::GetKind(const InspectionItem& item) noexcept
@@ -84,9 +88,8 @@ size_t CSummaryCounter::CountVerdict(Verdict verdict) const
 
 std::optional<Rate> CSummaryCounter::GetNgRate(Truth truth) const
 {
-    const size_t withoutReferenceCount = CountLines([](const LineKind& kind) { return kind.reason == NotJudgedReason::NoReference; });
     const size_t total = CountLines([truth](const LineKind& kind) { return kind.truth == truth && kind.verdict && kind.verdict != Verdict::Unreadable; });
-    if (withoutReferenceCount > 0 || total == 0)
+    if (total == 0)
     {
         return std::nullopt;
     }

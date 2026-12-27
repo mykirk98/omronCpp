@@ -216,6 +216,19 @@ protected:
         EXPECT_FALSE(m_viewModel.IsInspecting());
     }
 
+    /** @brief Inspect the list and stop at an image, which still gets its verdict. */
+    void InspectAndStopAt(const std::filesystem::path& image)
+    {
+        CGate gate;
+        HoldAt(image, gate);
+        m_viewModel.Start();
+        gate.WaitForJob();
+        m_viewModel.Stop();
+        gate.Open();
+        FinishJobs();
+        m_reader.SetOnRead({});
+    }
+
     /** @brief Show a list that no job made. */
     void ShowList(const std::vector<InspectionItem>& items)
     {
@@ -797,6 +810,26 @@ TEST_F(CInspectorViewModelTest, shouldTellThatTheResultsWereNotSavedAndSaveThemA
     EXPECT_EQ(GetStatus(), "결과를 저장했습니다: /results/2026-01-02_03-04-59.csv");
 }
 
+TEST_F(CInspectorViewModelTest, shouldTakeOnlyTheNoticeAboutTheResultsAwayWhenTheyAreSaved)
+{
+    StartUpWithImages({"1.png"});
+    InspectAll();
+    m_writer.SetWriteResult(std::unexpected{StorageFailure{.folder = "/results", .sCause = "disk full"}});
+    m_viewModel.SaveResults();
+    FinishJobs();
+    EXPECT_TRUE(m_notice.IsVisible());
+
+    m_writer.SetWriteResult("/results/2026-01-02_03-04-59.csv");
+    m_viewModel.SaveResults();
+    FinishJobs();
+    EXPECT_FALSE(m_notice.IsVisible());
+
+    m_notice.Show(SettingsUnreadable{});
+    m_viewModel.SaveResults();
+    FinishJobs();
+    EXPECT_TRUE(m_notice.IsVisible());
+}
+
 // The sensitivity
 
 TEST_F(CInspectorViewModelTest, shouldShowAnotherSensitivityAtOnceAndSaveIt)
@@ -814,6 +847,43 @@ TEST_F(CInspectorViewModelTest, shouldShowAnotherSensitivityAtOnceAndSaveIt)
 
     ASSERT_THAT(m_settingsRepository.GetSaves(), SizeIs(1));
     EXPECT_EQ(m_settingsRepository.GetSaves()[0].sensitivity.GetLevel(), 8);
+}
+
+TEST_F(CInspectorViewModelTest, shouldOfferToJudgeAgainInsteadOfGoingOnWithAnotherSensitivity)
+{
+    StartUpWithImages({"1.png", "2.png", "3.png"}, true);
+    InspectAndStopAt("2.png");
+    EXPECT_EQ(GetStatus(), STOPPED);
+
+    // This is the sensitivity that the verdicts have, so the inspection would go on.
+    m_viewModel.SetSensitivity(7);
+    EXPECT_EQ(GetStatus(), STOPPED);
+
+    m_viewModel.SetSensitivity(8);
+    EXPECT_EQ(GetStatus(), "민감도 8 · 「다시 검사」를 누르면 지금 목록을 판정합니다.");
+}
+
+TEST_F(CInspectorViewModelTest, shouldNotOfferToGoOnWithAnotherSensitivityWithoutAReferenceEither)
+{
+    StartUpWithImages({"1.png", "2.png", "3.png"});
+    InspectAndStopAt("2.png");
+
+    m_viewModel.SetSensitivity(8);
+
+    EXPECT_FALSE(m_viewModel.CanReinspect());
+    EXPECT_EQ(GetStatus(), "민감도 8");
+    // The next inspection does begin with the first image.
+    InspectAll();
+    EXPECT_THAT(m_reader.GetReadFiles(), ElementsAre(FOLDER / "1.png", FOLDER / "2.png", FOLDER / "1.png", FOLDER / "2.png", FOLDER / "3.png"));
+}
+
+TEST_F(CInspectorViewModelTest, shouldKeepTheStatusWhenTheSensitivityChangesBeforeAnyInspection)
+{
+    StartUp();
+
+    m_viewModel.SetSensitivity(8);
+
+    EXPECT_EQ(GetStatus(), "이미지 폴더를 고르면 시작할 수 있습니다.");
 }
 
 TEST_F(CInspectorViewModelTest, shouldChangeNeitherTheSensitivityNorTheFolderDuringAnInspection)
@@ -938,6 +1008,23 @@ TEST_F(CInspectorViewModelTest, shouldNotOfferToJudgeAgainWhenNothingWasInspecte
     emit m_reference.Created(QStringLiteral("검사 기준을 만들었습니다: 너트 (정상 이미지 20장)."));
 
     EXPECT_EQ(GetStatus(), "검사 기준을 만들었습니다: 너트 (정상 이미지 20장).");
+}
+
+TEST_F(CInspectorViewModelTest, shouldTakeOnlyTheNoticeAboutTheReferenceOfTheModeAwayWhenThereIsANewOne)
+{
+    m_referenceRepository.SetLoadResult(Mode::Dataset, std::unexpected{"broken"});
+    StartUp();
+    EXPECT_EQ(GetNotice(), "데이터셋 모드의 검사 기준을 읽지 못했습니다. 다시 만들어 주세요.");
+
+    emit m_reference.Created(QStringLiteral("검사 기준을 만들었습니다: 너트 (정상 이미지 20장)."));
+    EXPECT_FALSE(m_notice.IsVisible());
+
+    for (const Notice& other : std::vector<Notice>{ReferenceUnreadable{.mode = Mode::Live}, SettingsUnreadable{}})
+    {
+        m_notice.Show(other);
+        emit m_reference.Created(QStringLiteral("검사 기준을 만들었습니다: 너트 (정상 이미지 20장)."));
+        EXPECT_TRUE(m_notice.IsVisible());
+    }
 }
 
 TEST_F(CInspectorViewModelTest, shouldTellThatAReferenceWasCancelledButNotThatItFailed)

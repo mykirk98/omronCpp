@@ -275,7 +275,7 @@ Item {
                 {
                     "tag": "no-reference",
                     "index": 2,
-                    "texts": ["good/001.png", "검사 기준 없음 · 판정하지 않았습니다"]
+                    "texts": ["bent/000.png", "검사 기준 없음 · 판정하지 않았습니다"]
                 },
                 {
                     "tag": "unreadable",

@@ -188,6 +188,44 @@ TEST(NoticeViewModelTest, shouldRemoveTheNoticeBeforeItAsksForTheAction)
     EXPECT_TRUE(viewModel.IsVisible());
 }
 
+TEST(NoticeViewModelTest, shouldTakeAwayOnlyThatTheResultsWereNotSaved)
+{
+    CNoticeViewModel viewModel;
+
+    viewModel.Show(ResultNotSaved{.folder = "/results"});
+    viewModel.ClearResultNotSaved();
+    EXPECT_FALSE(viewModel.IsVisible());
+
+    for (const Notice& other : std::vector<Notice>{ImageNotSaved{}, ReferenceUnreadable{}, SettingsUnreadable{}, UnexpectedError{}})
+    {
+        viewModel.Show(other);
+        viewModel.ClearResultNotSaved();
+        EXPECT_TRUE(viewModel.IsVisible()) << GetRow(viewModel);
+    }
+}
+
+TEST(NoticeViewModelTest, shouldTakeAwayOnlyThatTheReferenceOfAModeIsUnreadable)
+{
+    for (const Mode mode : {Mode::Dataset, Mode::Live})
+    {
+        CNoticeViewModel viewModel;
+        const Mode otherMode = mode == Mode::Dataset ? Mode::Live : Mode::Dataset;
+
+        viewModel.Show(ReferenceUnreadable{.mode = mode});
+        viewModel.ClearReferenceUnreadable(otherMode);
+        EXPECT_TRUE(viewModel.IsVisible()) << GetRow(viewModel);
+        viewModel.ClearReferenceUnreadable(mode);
+        EXPECT_FALSE(viewModel.IsVisible()) << GetRow(viewModel);
+
+        for (const Notice& other : std::vector<Notice>{ResultNotSaved{}, SettingsUnreadable{}, UnexpectedError{}})
+        {
+            viewModel.Show(other);
+            viewModel.ClearReferenceUnreadable(mode);
+            EXPECT_TRUE(viewModel.IsVisible()) << GetRow(viewModel);
+        }
+    }
+}
+
 TEST(NoticeViewModelTest, shouldTellOnlyRealChanges)
 {
     CNoticeViewModel viewModel;
@@ -195,6 +233,8 @@ TEST(NoticeViewModelTest, shouldTellOnlyRealChanges)
     QObject::connect(&viewModel, &CNoticeViewModel::Changed, [&] { visibleAtChange.push_back(viewModel.IsVisible()); });
 
     viewModel.Clear();
+    viewModel.ClearResultNotSaved();
+    viewModel.ClearReferenceUnreadable(Mode::Dataset);
     EXPECT_THAT(visibleAtChange, IsEmpty());
 
     viewModel.Show(LightNotResponding{});
@@ -202,6 +242,10 @@ TEST(NoticeViewModelTest, shouldTellOnlyRealChanges)
     viewModel.Clear();
     viewModel.Clear();
     EXPECT_THAT(visibleAtChange, ElementsAre(true, true, false));
+
+    viewModel.Show(ResultNotSaved{});
+    viewModel.ClearResultNotSaved();
+    EXPECT_THAT(visibleAtChange, ElementsAre(true, true, false, true, false));
 }
 
 TEST(NoticeViewModelTest, shouldBeATypeThatQmlReceivesAndFollows)

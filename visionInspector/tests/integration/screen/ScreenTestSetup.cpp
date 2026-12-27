@@ -403,7 +403,7 @@ void CScreenTestSetup::ShowExamples()
     const std::vector<InspectionItem> items{
         MakeItem("color/000.png", Truth::Defect, MakeNg(manySpots)),
         MakeItem("good/000.png", Truth::Good, OK),
-        MakeItem("good/001.png", Truth::Good, CInspectionResult::NotJudged(NotJudgedReason::NoReference, nut.size)),
+        MakeItem("bent/000.png", Truth::Defect, CInspectionResult::NotJudged(NotJudgedReason::NoReference, nut.size)),
         MakeItem("scratch/000.png", Truth::Defect, CInspectionResult::Unreadable()),
         MakeItem("scratch/001.png", Truth::Defect, std::nullopt),
         MakeItem("scratch/002.png", Truth::Defect, OK),
