@@ -1,14 +1,13 @@
 #include "LogFile.h"
 
 #include <chrono>
-#include <csignal>
+#include <cstddef>
 #include <cstdlib>
 #include <ctime>
 #include <filesystem>
 #include <format>
 #include <fstream>
 #include <functional>
-#include <iterator>
 #include <latch>
 #include <memory>
 #include <optional>
@@ -20,12 +19,13 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <spdlog/logger.h>
-#include <sys/resource.h>
 #include <unistd.h>
 
+#include "FullDisk.h"
 #include "ILogger.h"
 #include "LocalTime.h"
 #include "SpdLogger.h"
+#include "TempFolder.h"
 
 using testing::AllOf;
 using testing::ElementsAre;
@@ -40,12 +40,6 @@ static constexpr LocalTime STARTED_AT{.iYear = 2026, .iMonth = 12, .iDay = 27, .
 /** @brief Regular expression for the time at the start of a line. */
 static const std::string TIME = R"(\[[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}\])";
 
-static std::string ReadText(const std::filesystem::path& file)
-{
-    std::ifstream stream{file, std::ios::binary};
-    return std::string(std::istreambuf_iterator<char>{stream}, std::istreambuf_iterator<char>{});
-}
-
 /** @brief Read the lines of a log file without their times, such as `[info] app_started`. */
 static std::vector<std::string> ReadLines(const std::filesystem::path& file)
 {
@@ -57,17 +51,6 @@ static std::vector<std::string> ReadLines(const std::filesystem::path& file)
     }
 
     return lines;
-}
-
-static std::vector<std::string> ListNames(const std::filesystem::path& folder)
-{
-    std::vector<std::string> names;
-    for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator{folder})
-    {
-        names.push_back(entry.path().filename().string());
-    }
-
-    return names;
 }
 
 /** @brief Write a time the way a line of the log file does. */
@@ -107,59 +90,9 @@ static bool WaitUntil(const std::function<bool()>& isTrue)
     std::exit(0);
 }
 
-namespace
-{
-/**
- * @brief Lets this process write only a few bytes to a file while this object lives, as if the disk were full.
- */
-class CFullDisk final
-{
-public:
-    static constexpr rlim_t ROOM = 10; ///< Bytes that still fit in a file
-
-    CFullDisk()
-        : m_fnOldHandler{std::signal(SIGXFSZ, SIG_IGN)} // The signal would end the process before the write could fail.
-    {
-        getrlimit(RLIMIT_FSIZE, &m_oldLimit);
-        rlimit limit = m_oldLimit;
-        limit.rlim_cur = ROOM;
-        setrlimit(RLIMIT_FSIZE, &limit);
-    }
-
-    ~CFullDisk()
-    {
-        setrlimit(RLIMIT_FSIZE, &m_oldLimit);
-        std::signal(SIGXFSZ, m_fnOldHandler);
-    }
-
-    CFullDisk(const CFullDisk&) = delete;
-    CFullDisk& operator=(const CFullDisk&) = delete;
-    CFullDisk(CFullDisk&&) = delete;
-    CFullDisk& operator=(CFullDisk&&) = delete;
-
-private:
-    void (*m_fnOldHandler)(int);
-    rlimit m_oldLimit{};
-};
-} // namespace
-
 class CLogFileTest : public testing::Test
 {
 protected:
-    void SetUp() override
-    {
-        // ctest runs tests at the same time, so each gets a folder of its own.
-        std::string sFolder = std::filesystem::path{testing::TempDir()} / "vision-log-file-XXXXXX";
-        ASSERT_NE(mkdtemp(sFolder.data()), nullptr);
-        m_folder = sFolder;
-        m_logs = m_folder / "VisionInspector" / "logs";
-    }
-
-    void TearDown() override
-    {
-        std::filesystem::remove_all(m_folder);
-    }
-
     /** @brief Start and end a program, and tell the name of its log file. */
     [[nodiscard]] std::string RunProgram(const LocalTime& startedAt = STARTED_AT) const
     {
@@ -173,8 +106,9 @@ protected:
         std::ofstream{m_logs / sName, std::ios::binary} << sText;
     }
 
-    std::filesystem::path m_folder;
-    std::filesystem::path m_logs;
+    const CTempFolder m_tempFolder;
+    const std::filesystem::path m_folder = m_tempFolder.GetPath();
+    const std::filesystem::path m_logs = m_folder / "VisionInspector" / "logs";
 };
 
 TEST_F(CLogFileTest, shouldCreateTheFileAndItsFolder)
@@ -357,12 +291,13 @@ TEST_F(CLogFileTest, shouldTakeTheLinesOfTheInspectionAndOfTheCameraAtOnce)
 
 TEST_F(CLogFileTest, shouldGoOnWhenTheDiskIsFull)
 {
+    constexpr size_t ROOM = 10;
     {
         const CLogFile logFile{m_logs, STARTED_AT};
         {
-            const CFullDisk fullDisk;
+            const CFullDisk fullDisk{ROOM};
             logFile.GetLogger()->info("image_saved");
-            ASSERT_TRUE(WaitUntil([&] { return std::filesystem::file_size(logFile.GetPath()) == CFullDisk::ROOM; }));
+            ASSERT_TRUE(WaitUntil([&] { return std::filesystem::file_size(logFile.GetPath()) == ROOM; }));
         }
         logFile.GetLogger()->info("app_stopped");
     }

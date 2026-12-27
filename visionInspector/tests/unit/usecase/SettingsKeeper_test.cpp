@@ -10,34 +10,16 @@
 #include "FakeLogger.h"
 #include "FakeSettingsRepository.h"
 #include "Mode.h"
-#include "Sensitivity.h"
+#include "SampleSettings.h"
 #include "Settings.h"
 
 using testing::ElementsAre;
-using testing::FieldsAre;
 using testing::IsEmpty;
-
-static CSensitivity MakeSensitivity(int iLevel)
-{
-    return CSensitivity::FromLevel(iLevel).value();
-}
 
 /** @brief Make what the program starts with when it was never used before. */
 static Settings MakeInitialSettings()
 {
     return Settings{.mode = Mode::Dataset, .datasetFolder = std::nullopt, .cameraSerial = std::nullopt, .sensitivity = MakeSensitivity(5)};
-}
-
-/** @brief Make settings of which every value differs from the initial one. */
-static Settings MakeUsedSettings()
-{
-    return Settings{.mode = Mode::Live, .datasetFolder = "/images/metal_nut", .cameraSerial = "SERIAL_A", .sensitivity = MakeSensitivity(8)};
-}
-
-/** @brief Match settings by all their values; a new value in `Settings` breaks the build here. */
-static testing::Matcher<const Settings&> Equals(const Settings& expected)
-{
-    return FieldsAre(expected.mode, expected.datasetFolder, expected.cameraSerial, expected.sensitivity);
 }
 
 class CSettingsKeeperTest : public testing::Test

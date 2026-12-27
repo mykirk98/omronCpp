@@ -1,13 +1,10 @@
 #include "CsvResultWriter.h"
 
-#include <csignal>
 #include <cstddef>
-#include <cstdlib>
 #include <expected>
 #include <filesystem>
 #include <format>
 #include <fstream>
-#include <iterator>
 #include <locale>
 #include <map>
 #include <optional>
@@ -19,14 +16,15 @@
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
-#include <sys/resource.h>
 #include <unistd.h>
 
+#include "FullDisk.h"
 #include "IResultWriter.h"
 #include "InspectionItem.h"
 #include "InspectionResult.h"
 #include "LocalTime.h"
 #include "StorageFailure.h"
+#include "TempFolder.h"
 
 using testing::ElementsAre;
 using testing::IsEmpty;
@@ -43,54 +41,6 @@ static ResultRow MakeRow()
 {
     return ResultRow{.number = 1, .image = "/images/1.png", .verdict = Verdict::Ok, .reason = std::nullopt, .defectCount = 0, .truth = Truth::Good, .iSensitivity = 5, .sReferenceName = "metal_nut"};
 }
-
-static std::string ReadText(const std::filesystem::path& file)
-{
-    std::ifstream stream{file, std::ios::binary};
-    return std::string(std::istreambuf_iterator<char>{stream}, std::istreambuf_iterator<char>{});
-}
-
-static std::vector<std::string> ListNames(const std::filesystem::path& folder)
-{
-    std::vector<std::string> names;
-    for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator{folder})
-    {
-        names.push_back(entry.path().filename().string());
-    }
-
-    return names;
-}
-
-/**
- * @brief Lets this process write only a few bytes to a file while this object lives, as if the disk were full.
- */
-class CFullDisk final
-{
-public:
-    CFullDisk()
-        : m_fnOldHandler{std::signal(SIGXFSZ, SIG_IGN)} // The signal would end the process before the write could fail.
-    {
-        getrlimit(RLIMIT_FSIZE, &m_oldLimit);
-        rlimit limit = m_oldLimit;
-        limit.rlim_cur = 10;
-        setrlimit(RLIMIT_FSIZE, &limit);
-    }
-
-    ~CFullDisk()
-    {
-        setrlimit(RLIMIT_FSIZE, &m_oldLimit);
-        std::signal(SIGXFSZ, m_fnOldHandler);
-    }
-
-    CFullDisk(const CFullDisk&) = delete;
-    CFullDisk& operator=(const CFullDisk&) = delete;
-    CFullDisk(CFullDisk&&) = delete;
-    CFullDisk& operator=(CFullDisk&&) = delete;
-
-private:
-    void (*m_fnOldHandler)(int);
-    rlimit m_oldLimit{};
-};
 
 /**
  * @brief The way of a country that writes 1234 as `1.234`.
@@ -112,20 +62,6 @@ protected:
 class CCsvResultWriterTest : public testing::Test
 {
 protected:
-    void SetUp() override
-    {
-        // ctest runs tests at the same time, so each gets a folder of its own.
-        std::string sFolder = std::filesystem::path{testing::TempDir()} / "vision-csv-result-writer-XXXXXX";
-        ASSERT_NE(mkdtemp(sFolder.data()), nullptr);
-        m_folder = sFolder;
-        m_results = m_folder / "VisionInspector" / "results";
-    }
-
-    void TearDown() override
-    {
-        std::filesystem::remove_all(m_folder);
-    }
-
     [[nodiscard]] std::expected<std::filesystem::path, StorageFailure> Write(std::span<const ResultRow> rows) const
     {
         return CCsvResultWriter{m_results}.Write(SAVED_AT, rows);
@@ -146,8 +82,9 @@ protected:
         std::ofstream{m_results / sName, std::ios::binary} << sText;
     }
 
-    std::filesystem::path m_folder;
-    std::filesystem::path m_results;
+    const CTempFolder m_tempFolder;
+    const std::filesystem::path m_folder = m_tempFolder.GetPath();
+    const std::filesystem::path m_results = m_folder / "VisionInspector" / "results";
 };
 
 TEST_F(CCsvResultWriterTest, shouldNameTheFileAfterTheTimeInAFolderThatItCreates)
@@ -304,7 +241,7 @@ TEST_F(CCsvResultWriterTest, shouldLeaveOnlyTheFilesBeforeWhenTheDiskGetsFull)
     std::expected<std::filesystem::path, StorageFailure> written;
 
     {
-        const CFullDisk fullDisk;
+        const CFullDisk fullDisk{10};
         written = Write({});
     }
 

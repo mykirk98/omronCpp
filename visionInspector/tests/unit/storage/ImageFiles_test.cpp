@@ -5,15 +5,12 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 #include <ctime>
 #include <expected>
 #include <filesystem>
 #include <fstream>
-#include <functional>
 #include <future>
 #include <limits>
-#include <numeric>
 #include <optional>
 #include <stop_token>
 #include <string>
@@ -25,11 +22,13 @@
 #include <opencv2/core.hpp>
 #include <opencv2/imgcodecs.hpp>
 #include <sys/stat.h>
-#include <unistd.h>
 
 #include "IImageFolder.h"
 #include "IImageReader.h"
+#include "MapCompare.h"
 #include "NutImage.h"
+#include "ScarceMemory.h"
+#include "TempFolder.h"
 
 using testing::ElementsAre;
 using testing::Field;
@@ -103,12 +102,6 @@ static cv::Mat WidenTo16Bits(const cv::Mat& image)
     cv::Mat wide;
     image.convertTo(wide, CV_16U, 257.0);
     return wide;
-}
-
-/** @brief Tell whether two images have the same size, the same channels and the same pixels. */
-static bool AreSame(const cv::Mat& left, const cv::Mat& right)
-{
-    return left.type() == right.type() && left.size() == right.size() && cv::norm(left, right, cv::NORM_INF) == 0.0;
 }
 
 /** @brief Read the files again and again, and tell whether every image was the expected one. */
@@ -245,75 +238,9 @@ private:
     std::filesystem::path m_path;
 };
 
-/**
- * @brief Leaves OpenCV too little memory for large images while this object lives.
- */
-class CScarceMemory final : public cv::MatAllocator
-{
-public:
-    /**
-     * @param largestSize Number of bytes that an image may still have.
-     */
-    explicit CScarceMemory(std::size_t largestSize)
-        : m_largestSize{largestSize}
-    {
-        cv::Mat::setDefaultAllocator(this);
-    }
-
-    ~CScarceMemory() override
-    {
-        cv::Mat::setDefaultAllocator(cv::Mat::getStdAllocator());
-    }
-
-    CScarceMemory(const CScarceMemory&) = delete;
-    CScarceMemory& operator=(const CScarceMemory&) = delete;
-    CScarceMemory(CScarceMemory&&) = delete;
-    CScarceMemory& operator=(CScarceMemory&&) = delete;
-
-    // OpenCV decides how many parameters there are.
-    // NOLINTNEXTLINE(readability-function-size)
-    cv::UMatData* allocate(int iDimensions, const int* pSizes, int iType, void* pData, std::size_t* pStep, cv::AccessFlag flags, cv::UMatUsageFlags usageFlags) const override
-    {
-        const std::size_t size = std::accumulate(pSizes, pSizes + iDimensions, static_cast<std::size_t>(CV_ELEM_SIZE(iType)), std::multiplies<>{});
-        if (size > m_largestSize)
-        {
-            // As OpenCV itself does.
-            throw cv::Exception{cv::Error::StsNoMem, "Failed to allocate", "allocate", __FILE__, __LINE__};
-        }
-
-        return cv::Mat::getStdAllocator()->allocate(iDimensions, pSizes, iType, pData, pStep, flags, usageFlags);
-    }
-
-    bool allocate(cv::UMatData* pData, cv::AccessFlag flags, cv::UMatUsageFlags usageFlags) const override
-    {
-        return cv::Mat::getStdAllocator()->allocate(pData, flags, usageFlags);
-    }
-
-    void deallocate(cv::UMatData* pData) const override
-    {
-        cv::Mat::getStdAllocator()->deallocate(pData);
-    }
-
-private:
-    std::size_t m_largestSize;
-};
-
 class CImageFilesTest : public testing::Test
 {
 protected:
-    void SetUp() override
-    {
-        // ctest runs tests at the same time, so each gets a folder of its own.
-        std::string sFolder = std::filesystem::path{testing::TempDir()} / "vision-image-files-XXXXXX";
-        ASSERT_NE(mkdtemp(sFolder.data()), nullptr);
-        m_folder = sFolder;
-    }
-
-    void TearDown() override
-    {
-        std::filesystem::remove_all(m_folder);
-    }
-
     /** @brief Write a file, whose name may start with folders, and return its full path. */
     [[nodiscard]] std::filesystem::path Write(const std::filesystem::path& name, const std::string& sBytes) const
     {
@@ -359,7 +286,8 @@ protected:
         return m_files.ListFiles(folder, std::stop_token{});
     }
 
-    std::filesystem::path m_folder;
+    const CTempFolder m_tempFolder;
+    const std::filesystem::path m_folder = m_tempFolder.GetPath();
     CImageFiles m_files;
 };
 

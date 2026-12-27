@@ -13,30 +13,19 @@
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
-#include <opencv2/core/types.hpp>
 
 #include "FakeSessionObserver.h"
 #include "InspectionItem.h"
 #include "InspectionResult.h"
 #include "Reference.h"
+#include "SampleItems.h"
 #include "SampleReference.h"
+#include "SampleResults.h"
 #include "Sensitivity.h"
 #include "Summary.h"
 #include "VerdictBasis.h"
 
 using testing::ElementsAre;
-
-static const cv::Size IMAGE_SIZE{700, 700};
-static const CInspectionResult OK = CInspectionResult::Ok(IMAGE_SIZE);
-static const CInspectionResult NG = CInspectionResult::Ng(IMAGE_SIZE, {DefectRegion{.outline = {{0.0F, 0.0F}, {5.0F, 0.0F}, {0.0F, 5.0F}}, .iArea = 12}});
-static const CInspectionResult NO_REFERENCE = CInspectionResult::NotJudged(NotJudgedReason::NoReference, IMAGE_SIZE);
-static const CInspectionResult PART_NOT_FOUND = CInspectionResult::NotJudged(NotJudgedReason::PartNotFound, IMAGE_SIZE);
-static const CInspectionResult UNREADABLE = CInspectionResult::Unreadable();
-
-static InspectionItem MakeItem(const std::string& sName, std::optional<Truth> truth)
-{
-    return InspectionItem{.file = "/images/" + sName, .sName = sName, .truth = truth, .capturedAt = std::nullopt, .result = std::nullopt};
-}
 
 /** @brief Make lines without a verdict that are named `0.png`, `1.png` and so on, defective and good in turn. */
 static std::vector<InspectionItem> MakeItems(size_t count)
@@ -64,17 +53,6 @@ static std::vector<std::string> GetNames(const std::vector<InspectionItem>& item
     }
 
     return names;
-}
-
-static std::vector<std::optional<CInspectionResult>> GetResults(const std::vector<InspectionItem>& items)
-{
-    std::vector<std::optional<CInspectionResult>> results;
-    for (const InspectionItem& item : items)
-    {
-        results.push_back(item.result);
-    }
-
-    return results;
 }
 
 static std::string Describe(const std::optional<Rate>& rate)

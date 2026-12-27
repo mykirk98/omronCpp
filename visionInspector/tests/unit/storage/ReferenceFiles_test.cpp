@@ -2,17 +2,13 @@
 
 #include <algorithm>
 #include <array>
-#include <csignal>
 #include <cstddef>
 #include <cstdint>
-#include <cstdlib>
 #include <expected>
 #include <filesystem>
 #include <fstream>
 #include <functional>
-#include <iterator>
 #include <limits>
-#include <numeric>
 #include <optional>
 #include <ostream>
 #include <span>
@@ -23,13 +19,14 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <opencv2/core.hpp>
-#include <sys/resource.h>
-#include <unistd.h>
 
+#include "FullDisk.h"
 #include "LocalTime.h"
 #include "Mode.h"
 #include "Reference.h"
 #include "SampleReference.h"
+#include "ScarceMemory.h"
+#include "TempFolder.h"
 
 using testing::ElementsAre;
 using testing::Field;
@@ -150,133 +147,9 @@ static void WriteValues(const std::filesystem::path& path, const ReferenceData& 
     }
 }
 
-static std::string ReadBytes(const std::filesystem::path& file)
-{
-    std::ifstream stream{file, std::ios::binary};
-    return std::string(std::istreambuf_iterator<char>{stream}, std::istreambuf_iterator<char>{});
-}
-
-static std::vector<std::string> ListNames(const std::filesystem::path& folder)
-{
-    std::vector<std::string> names;
-    for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator{folder})
-    {
-        names.push_back(entry.path().filename().string());
-    }
-
-    return names;
-}
-
-// Other tests in the same program have classes of the same names.
-namespace
-{
-/**
- * @brief Lets this process write only so many bytes to a file while this object lives, as if the disk were full.
- */
-class CFullDisk final
-{
-public:
-    /**
-     * @param room Bytes that a file can still take.
-     */
-    explicit CFullDisk(size_t room)
-        : m_fnOldHandler{std::signal(SIGXFSZ, SIG_IGN)} // The signal would end the process before the write could fail.
-    {
-        getrlimit(RLIMIT_FSIZE, &m_oldLimit);
-        rlimit limit = m_oldLimit;
-        limit.rlim_cur = room;
-        setrlimit(RLIMIT_FSIZE, &limit);
-    }
-
-    ~CFullDisk()
-    {
-        setrlimit(RLIMIT_FSIZE, &m_oldLimit);
-        std::signal(SIGXFSZ, m_fnOldHandler);
-    }
-
-    CFullDisk(const CFullDisk&) = delete;
-    CFullDisk& operator=(const CFullDisk&) = delete;
-    CFullDisk(CFullDisk&&) = delete;
-    CFullDisk& operator=(CFullDisk&&) = delete;
-
-private:
-    void (*m_fnOldHandler)(int);
-    rlimit m_oldLimit{};
-};
-
-/**
- * @brief Leaves OpenCV too little memory for large maps while this object lives.
- */
-class CScarceMemory final : public cv::MatAllocator
-{
-public:
-    /**
-     * @param largestSize Number of bytes that a map may still have.
-     */
-    explicit CScarceMemory(size_t largestSize)
-        : m_largestSize{largestSize}
-    {
-        cv::Mat::setDefaultAllocator(this);
-    }
-
-    ~CScarceMemory() override
-    {
-        cv::Mat::setDefaultAllocator(cv::Mat::getStdAllocator());
-    }
-
-    CScarceMemory(const CScarceMemory&) = delete;
-    CScarceMemory& operator=(const CScarceMemory&) = delete;
-    CScarceMemory(CScarceMemory&&) = delete;
-    CScarceMemory& operator=(CScarceMemory&&) = delete;
-
-    // OpenCV decides how many parameters there are.
-    // NOLINTNEXTLINE(readability-function-size)
-    cv::UMatData* allocate(int iDimensions, const int* pSizes, int iType, void* pData, size_t* pStep, cv::AccessFlag flags, cv::UMatUsageFlags usageFlags) const override
-    {
-        const size_t size = std::accumulate(pSizes, pSizes + iDimensions, static_cast<size_t>(CV_ELEM_SIZE(iType)), std::multiplies<>{});
-        if (size > m_largestSize)
-        {
-            // As OpenCV itself does.
-            throw cv::Exception{cv::Error::StsNoMem, "Failed to allocate", "allocate", __FILE__, __LINE__};
-        }
-
-        return cv::Mat::getStdAllocator()->allocate(iDimensions, pSizes, iType, pData, pStep, flags, usageFlags);
-    }
-
-    bool allocate(cv::UMatData* pData, cv::AccessFlag flags, cv::UMatUsageFlags usageFlags) const override
-    {
-        return cv::Mat::getStdAllocator()->allocate(pData, flags, usageFlags);
-    }
-
-    void deallocate(cv::UMatData* pData) const override
-    {
-        cv::Mat::getStdAllocator()->deallocate(pData);
-    }
-
-private:
-    size_t m_largestSize;
-};
-} // namespace
-
 class CReferenceFilesTest : public testing::Test
 {
 protected:
-    void SetUp() override
-    {
-        // ctest runs tests at the same time, so each gets a folder of its own.
-        std::string sFolder = std::filesystem::path{testing::TempDir()} / "vision-reference-files-XXXXXX";
-        ASSERT_NE(mkdtemp(sFolder.data()), nullptr);
-        m_folder = sFolder;
-        m_programFolder = m_folder / "VisionInspector";
-        m_references = m_programFolder / "references";
-        m_file = m_references / "dataset.yml.gz";
-    }
-
-    void TearDown() override
-    {
-        std::filesystem::remove_all(m_folder);
-    }
-
     /** @brief Load like the next start of the program, which knows nothing but the files. */
     [[nodiscard]] std::expected<std::optional<CReference>, std::string> Load(Mode mode = Mode::Dataset) const
     {
@@ -309,12 +182,12 @@ protected:
     /** @brief Expect that the file cannot be read, for a cause with this part, and that it stays as it is. */
     void ExpectUnreadable(const std::string& sCause) const
     {
-        const std::string sBytes = ReadBytes(m_file);
+        const std::string sBytes = ReadText(m_file);
         const std::expected<std::optional<CReference>, std::string> loaded = Load();
         ASSERT_FALSE(loaded.has_value());
         EXPECT_THAT(loaded.error(), StartsWith("cannot read " + m_file.string() + ": "));
         EXPECT_THAT(loaded.error(), HasSubstr(sCause));
-        EXPECT_TRUE(ReadBytes(m_file) == sBytes);
+        EXPECT_TRUE(ReadText(m_file) == sBytes);
         EXPECT_THAT(ListNames(m_references), ElementsAre("dataset.yml.gz"));
     }
 
@@ -325,10 +198,11 @@ protected:
         std::ofstream{m_file, std::ios::binary} << sBytes;
     }
 
-    std::filesystem::path m_folder;
-    std::filesystem::path m_programFolder;
-    std::filesystem::path m_references;
-    std::filesystem::path m_file;
+    const CTempFolder m_tempFolder;
+    const std::filesystem::path m_folder = m_tempFolder.GetPath();
+    const std::filesystem::path m_programFolder = m_folder / "VisionInspector";
+    const std::filesystem::path m_references = m_programFolder / "references";
+    const std::filesystem::path m_file = m_references / "dataset.yml.gz";
 };
 
 TEST_F(CReferenceFilesTest, shouldHaveNoReferenceBeforeTheFirstSave)
@@ -431,7 +305,7 @@ TEST_F(CReferenceFilesTest, shouldSaveTheValuesOfTheDataModel)
     const ReferenceData data = MakeDifficultData();
     ASSERT_TRUE(Save(MakeReference(data)));
 
-    EXPECT_THAT(ReadBytes(m_file), StartsWith("\x1f\x8b")); // gzip
+    EXPECT_THAT(ReadText(m_file), StartsWith("\x1f\x8b")); // gzip
     const cv::FileStorage file{m_file.string(), cv::FileStorage::READ};
     const std::vector<std::string> names = file.root().keys();
     EXPECT_THAT(names, UnorderedElementsAre("format", "name", "created_at", "image_count", "image_width", "image_height", "level", "scale", "symmetry", "solid", "open", "mean", "spread", "limits", "other_shapes"));
@@ -583,7 +457,7 @@ TEST_F(CReferenceFilesTest, shouldNotTakeAFolderForAReference)
 TEST_F(CReferenceFilesTest, shouldNotReadAFileThatIsCutOff)
 {
     ASSERT_TRUE(Save(MakeSampleReference("nut")));
-    const std::string sBytes = ReadBytes(m_file);
+    const std::string sBytes = ReadText(m_file);
 
     std::vector<size_t> sizes{0, 1, 5, 10, 100, 1000, sBytes.size() / 4, sBytes.size() / 2, sBytes.size() - 1000};
     // Not closer to the end, where only the checksum is lost and every value is still there.
@@ -604,7 +478,7 @@ TEST_F(CReferenceFilesTest, shouldNotReadADamagedFile)
 {
     // Its maps never repeat, so that every bit counts.
     ASSERT_TRUE(Save(MakeReference(MakeDifficultData())));
-    const std::string sBytes = ReadBytes(m_file);
+    const std::string sBytes = ReadText(m_file);
 
     for (size_t part = 1; part <= 15; ++part)
     {
