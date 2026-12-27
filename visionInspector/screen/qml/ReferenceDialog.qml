@@ -5,7 +5,7 @@ import QtQuick.Controls.Basic
 import QtQuick.Dialogs
 
 // The window for making a reference. It opens empty, and whatever closes it also stops what it started.
-Popup {
+ModalWindow {
     id: root
 
     property url folder
@@ -51,21 +51,8 @@ Popup {
     }
     onOpened: nameField.forceActiveFocus()
 
-    anchors.centerIn: Overlay.overlay
     closePolicy: Popup.NoAutoClose
-    focus: true
-    horizontalPadding: 20
-    modal: true
-    verticalPadding: 18
     width: 470
-
-    Overlay.modal: Rectangle {
-        color: "#7314171c"
-    }
-    background: Rectangle {
-        color: Theme.panel
-        radius: 10
-    }
 
     component Label: Text {
         bottomPadding: 4

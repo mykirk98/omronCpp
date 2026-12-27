@@ -21,6 +21,7 @@ QtObject {
     readonly property color ok: "#1c8a4a"
     readonly property color okBackground: "#e3f4ea"
     readonly property color panel: "#ffffff"
+    readonly property color shade: "#7314171c"
     readonly property color view: "#14171c"
     readonly property color viewText: "#aab2bd"
 

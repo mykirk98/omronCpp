@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls.Basic
 
 // The question whether to quit while an inspection runs, which goes on behind it.
-Popup {
+ModalWindow {
     id: root
 
     required property InspectorViewModel inspector
@@ -10,23 +10,10 @@ Popup {
     // The answer that changes nothing is the first one for the keyboard.
     onOpened: keepButton.forceActiveFocus()
 
-    anchors.centerIn: Overlay.overlay
     // Only an answer closes it, because the view model has to know the answer.
     closePolicy: Popup.NoAutoClose
-    focus: true
-    horizontalPadding: 20
-    modal: true
-    verticalPadding: 18
     visible: inspector.quitPromptVisible
     width: 330
-
-    Overlay.modal: Rectangle {
-        color: "#7314171c"
-    }
-    background: Rectangle {
-        color: Theme.panel
-        radius: 10
-    }
 
     Shortcut {
         enabled: root.visible
