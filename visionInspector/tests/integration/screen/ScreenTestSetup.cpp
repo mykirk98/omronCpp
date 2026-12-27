@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <expected>
 #include <filesystem>
 #include <format>
 #include <limits>
@@ -32,24 +33,151 @@
 #include <QTextDocumentFragment>
 #include <QUrl>
 #include <QVariant>
+#include <QVariantMap>
 #include <Qt>
 #include <QtEnvironmentVariables>
 #include <QtQuickTest>
 #include <opencv2/core.hpp>
 #include <opencv2/core/types.hpp>
 
+#include "CurrentBasis.h"
+#include "DatasetInspection.h"
+#include "FakeReferenceRepository.h"
+#include "FakeResultWriter.h"
+#include "FakeSettingsRepository.h"
+#include "FolderSelection.h"
+#include "IClock.h"
+#include "IImageFolder.h"
+#include "IImageReader.h"
+#include "ILogger.h"
 #include "ImageProvider.h"
 #include "InspectionItem.h"
 #include "InspectionListModel.h"
 #include "InspectionResult.h"
+#include "InspectionSession.h"
+#include "InspectorViewModel.h"
+#include "JobThread.h"
 #include "LocalTime.h"
 #include "Mode.h"
+#include "NoticeViewModel.h"
 #include "NutImage.h"
 #include "NutReference.h"
+#include "Reference.h"
+#include "ReferenceCreation.h"
 #include "ReferenceInfo.h"
+#include "ReferenceShelf.h"
 #include "ReferenceViewModel.h"
+#include "Reinspection.h"
+#include "ResultExport.h"
 #include "SelectionViewModel.h"
+#include "Settings.h"
+#include "SettingsKeeper.h"
+#include "Startup.h"
+#include "StorageFailure.h"
 #include "Summary.h"
+
+static const std::filesystem::path LOG_FILE = "/home/inspector/Documents/VisionInspector/logs/2026-12-28-01.log";
+
+namespace
+{
+/**
+ * @brief What the program of a test uses in place of files and the clock of the computer.
+ */
+struct ProgramPorts
+{
+    const IImageFolder& lister; ///< Lists the files of image folders
+    const IImageReader& reader; ///< Reads images to inspect and to make a reference from
+    const IClock& clock;        ///< Tells the time
+    ILogger& logger;            ///< Collects the log
+};
+
+/**
+ * @brief An image of a nut in the folder that a test inspects.
+ */
+struct TestImage
+{
+    std::string sName;           ///< Path in the image folder
+    std::optional<NutImage> nut; ///< How the image looks, or nothing when it cannot be read
+};
+} // namespace
+
+/**
+ * @brief The whole program without its window and its files, put together as `main.cpp` does.
+ */
+class CTestProgram final
+{
+public:
+    /**
+     * @param ports Must outlive this object.
+     * @param settings What a person left the last time, or nothing at the very first start.
+     * @param reference Reference of the dataset mode that a person left, or nothing for none.
+     */
+    CTestProgram(const ProgramPorts& ports, const std::optional<Settings>& settings, const std::optional<CReference>& reference)
+        : m_ports{ports}
+    {
+        m_settingsRepository.SetLoadResult(settings);
+        m_referenceRepository.SetLoadResult(Mode::Dataset, reference);
+    }
+
+    ~CTestProgram()
+    {
+        // The jobs use the other members, so they end first.
+        m_jobThread.Shutdown();
+    }
+
+    CTestProgram(const CTestProgram&) = delete;
+    CTestProgram& operator=(const CTestProgram&) = delete;
+    CTestProgram(CTestProgram&&) = delete;
+    CTestProgram& operator=(CTestProgram&&) = delete;
+
+    /** @brief Load what a person left the last time. */
+    void StartUp()
+    {
+        m_inspector.StartUp();
+    }
+
+    /** @brief Get what the window needs, by the names of its properties. */
+    [[nodiscard]] QVariantMap GetWindowProperties()
+    {
+        return {
+            {"inspector", QVariant::fromValue(&m_inspector)},
+            {"notice", QVariant::fromValue(&m_notice)},
+            {"reference", QVariant::fromValue(&m_reference)},
+            {"selection", QVariant::fromValue(&m_selection)},
+        };
+    }
+
+    /** @brief Choose what comes of saving the results from now on: the full path of the file, or why there is none. */
+    void SetWriteResult(const std::expected<std::filesystem::path, StorageFailure>& result)
+    {
+        m_writer.SetWriteResult(result);
+    }
+
+private:
+    const ProgramPorts m_ports;
+    CFakeSettingsRepository m_settingsRepository;
+    CFakeReferenceRepository m_referenceRepository;
+    CFakeResultWriter m_writer;
+
+    CSettingsKeeper m_settings{m_settingsRepository, m_ports.logger};
+    CReferenceShelf m_references{m_referenceRepository, m_ports.logger};
+    const CCurrentBasis m_basis{Mode::Dataset, m_references, m_settings};
+    CInspectionListModel m_list;
+    CInspectionSession m_session{m_list};
+    CStartup m_startup{m_settings, m_references, m_session, StartupPorts{.lister = m_ports.lister, .logger = m_ports.logger}, false};
+    CFolderSelection m_folderSelection{m_ports.lister, m_session, m_settings, m_ports.logger};
+    CDatasetInspection m_inspection{m_session, m_basis, m_ports.reader, m_ports.logger};
+    CReinspection m_reinspection{m_session, m_basis, m_ports.reader, m_ports.logger};
+    CResultExport m_export{m_session, m_writer, m_ports.clock, m_ports.logger};
+    CReferenceCreation m_creation{m_ports.lister, m_ports.reader, m_references, m_ports.clock, m_ports.logger};
+    const InspectorUseCases m_useCases{.startup = m_startup, .folderSelection = m_folderSelection, .datasetInspection = m_inspection, .datasetReinspection = m_reinspection, .datasetExport = m_export, .settings = m_settings};
+
+    CJobThread m_jobThread{m_ports.logger};
+    CSelectionViewModel m_selection{m_list};
+    CNoticeViewModel m_notice;
+    CReferenceViewModel m_reference{m_jobThread, m_creation, LOG_FILE};
+    CInspectorViewModel m_inspector{m_jobThread, m_useCases, {.datasetList = m_list, .selection = m_selection, .notice = m_notice, .reference = m_reference}, false, LOG_FILE};
+};
 
 static constexpr LocalTime NOW{.iYear = 2026, .iMonth = 12, .iDay = 27, .iHour = 12, .iMinute = 40, .iUtcOffsetMinutes = 540};
 static const cv::Size NUT_IMAGE_SIZE = NutImage{}.size;
@@ -122,6 +250,61 @@ static const QQuickItem& GetItem(const QObject& part)
     return pItem != nullptr ? *pItem : *part.property("contentItem").value<QQuickItem*>();
 }
 
+/** @brief Make a reference that nuts from `DescribeNut` fit, with a name of its own. */
+static CReference MakeNamedReference(const std::string& sName)
+{
+    // Only the first call calculates it.
+    static const ReferenceData calculated = MakeNutReference().GetData();
+
+    ReferenceData data = calculated;
+    data.sName = sName;
+    data.createdAt = NOW;
+    data.iImageCount = 220;
+    return CReference::Create(std::move(data)).value();
+}
+
+/** @brief Describe a turned nut that fits the reference, except for its spots. */
+static NutImage DescribeTurnedNut(double angle, std::vector<NutSpot> stains = {}, std::vector<NutSpot> discolorations = {})
+{
+    NutImage nut = DescribeNut();
+    nut.angle = angle;
+    nut.stains = std::move(stains);
+    nut.discolorations = std::move(discolorations);
+    return nut;
+}
+
+/** @brief Describe a turned nut that fits the reference, except for a scratch. */
+static NutImage DescribeScratchedNut(double angle, const NutLine& scratch)
+{
+    NutImage nut = DescribeTurnedNut(angle);
+    nut.blackLine = scratch;
+    return nut;
+}
+
+/** @brief List the images of a folder that a person inspects, in the order of the program. */
+static std::vector<TestImage> MakeTestImages()
+{
+    return {
+        {.sName = "color/000.png", .nut = DescribeTurnedNut(12.0, {{{160.0, 0.0}, 42.0}, {{-100.0, 125.0}, 36.0}, {{0.0, -160.0}, 32.0}, {{-165.0, -10.0}, 28.0}, {{95.0, 135.0}, 25.0}, {{-115.0, -115.0}, 22.0}, {{120.0, -115.0}, 20.0}})},
+        {.sName = "color/001.png", .nut = DescribeTurnedNut(200.0, {}, {{{55.0, 150.0}, 40.0}})},
+        {.sName = "color/002.png", .nut = DescribeTurnedNut(75.0, {}, {{{-150.0, 60.0}, 35.0}, {{140.0, -80.0}, 45.0}})},
+        {.sName = "color/003.png", .nut = DescribeTurnedNut(310.0, {{{0.0, 160.0}, 30.0}})},
+        {.sName = "good/000.png", .nut = DescribeTurnedNut(33.0)},
+        {.sName = "good/001.png", .nut = DescribeTurnedNut(120.0)},
+        {.sName = "good/002.png", .nut = DescribeTurnedNut(250.0)},
+        {.sName = "good/003.png", .nut = DescribeTurnedNut(5.0, {{{140.0, 90.0}, 26.0}})},
+        {.sName = "good/004.png", .nut = DescribeTurnedNut(171.0)},
+        {.sName = "good/005.png", .nut = DescribeTurnedNut(80.0)},
+        {.sName = "good/006.png", .nut = DescribeTurnedNut(290.0)},
+        {.sName = "scratch/000.png", .nut = DescribeScratchedNut(48.0, {.start = {-190.0, -60.0}, .end = {-90.0, -150.0}, .width = 9.0})},
+        {.sName = "scratch/001.png", .nut = DescribeTurnedNut(150.0)},
+        {.sName = "scratch/002.png", .nut = std::nullopt},
+        {.sName = "scratch/003.png", .nut = DescribeScratchedNut(222.0, {.start = {60.0, 190.0}, .end = {180.0, 90.0}, .width = 9.0})},
+        {.sName = "scratch/004.png", .nut = DescribeScratchedNut(300.0, {.start = {130.0, -40.0}, .end = {190.0, 70.0}, .width = 9.0})},
+        {.sName = "scratch/005.png", .nut = DescribeScratchedNut(15.0, {.start = {-60.0, 150.0}, .end = {50.0, 190.0}, .width = 9.0})},
+    };
+}
+
 /** @brief Collect the visible items with a name in an item, from the back to the front. */
 static void CollectItems(const QQuickItem& item, const QString& name, QList<QObject*>& items)
 {
@@ -171,7 +354,8 @@ static void CollectTexts(const QQuickItem& item, QStringList& texts)
 }
 
 CScreenTestSetup::CScreenTestSetup()
-    : m_clock{NOW}
+    : m_clock{NOW},
+      m_reference{m_jobThread, m_creation, LOG_FILE}
 {
     // Qt reads this when it makes the application, right after this object. Set here and not in CMake, so that no window opens when this program is started by hand either.
     qputenv("QT_QPA_PLATFORM", "offscreen");
@@ -353,6 +537,11 @@ void CScreenTestSetup::HoldBeforeCalculation()
     HoldAfterReads(std::numeric_limits<int>::max());
 }
 
+bool CScreenTestSetup::IsWaiting() const noexcept
+{
+    return m_bHeld && m_bWaiting;
+}
+
 void CScreenTestSetup::Continue()
 {
     m_bHeld = false;
@@ -369,6 +558,44 @@ void CScreenTestSetup::Compose(QQuickItem* pField, const QString& letter)
 {
     QInputMethodEvent event{letter, {}};
     QCoreApplication::sendEvent(pField, &event);
+}
+
+void CScreenTestSetup::AddTestImages(const QUrl& folder)
+{
+    const std::filesystem::path path = GetPath(folder);
+    std::vector<std::filesystem::path> names;
+    for (const TestImage& image : MakeTestImages())
+    {
+        names.emplace_back(image.sName);
+        if (image.nut)
+        {
+            const cv::Mat pixels = DrawNutImage(*image.nut);
+            m_reader.SetImage(path / image.sName, pixels);       // To show it
+            m_normalReader.SetImage(path / image.sName, pixels); // To inspect it
+        }
+    }
+
+    m_normalFolders.SetFiles(path, std::move(names));
+}
+
+QVariantMap CScreenTestSetup::StartProgram(const QUrl& folder, const QString& referenceName)
+{
+    const std::optional<Settings> settings = folder.isEmpty() ? std::nullopt : std::optional{Settings{.mode = Mode::Dataset, .datasetFolder = GetPath(folder), .cameraSerial = std::nullopt, .sensitivity = {}}};
+    const std::optional<CReference> reference = referenceName.isEmpty() ? std::nullopt : std::optional{MakeNamedReference(referenceName.toStdString())};
+
+    // The program before cannot end while one of its jobs waits.
+    Continue();
+    m_pProgram.reset();
+    m_pProgram = std::make_unique<CTestProgram>(ProgramPorts{.lister = m_normalFolders, .reader = m_normalReader, .clock = m_clock, .logger = m_logger}, settings, reference);
+    m_pProgram->StartUp();
+    return m_pProgram->GetWindowProperties();
+}
+
+void CScreenTestSetup::SetResultFolder(const QString& folder, bool bWritable)
+{
+    const std::filesystem::path path = folder.toStdString();
+    const std::expected<std::filesystem::path, StorageFailure> refused = std::unexpected{StorageFailure{.folder = path, .sCause = "no space left"}};
+    m_pProgram->SetWriteResult(bWritable ? path / "2026-12-27_12-40-00.csv" : refused);
 }
 
 QStringList CScreenTestSetup::GetTexts(QObject* pPart) const
@@ -402,7 +629,9 @@ void CScreenTestSetup::Show(const std::vector<InspectionItem>& items)
 
 void CScreenTestSetup::WaitWhileHeld()
 {
+    m_bWaiting = true;
     m_bHeld.wait(true);
+    m_bWaiting = false;
     if (m_bFailing.exchange(false))
     {
         throw std::runtime_error{"broken"};

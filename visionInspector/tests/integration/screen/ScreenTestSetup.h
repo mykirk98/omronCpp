@@ -13,6 +13,7 @@
 #include <QString>
 #include <QStringList>
 #include <QUrl>
+#include <QVariantMap>
 
 #include "FakeClock.h"
 #include "FakeImageFolder.h"
@@ -26,6 +27,7 @@
 #include "ReferenceViewModel.h"
 #include "SelectionViewModel.h"
 
+class CTestProgram;
 struct InspectionItem;
 
 /**
@@ -146,8 +148,8 @@ public:
     Q_INVOKABLE void AddBrokenImages(const QUrl& folder, int iCount);
 
     /**
-     * @brief Make the next reference wait while it is being made, until `Continue` or `Fail` is called.
-     * @param iReadCount Images that are read before the wait; every second one moves the bar by one.
+     * @brief Make the next inspection, or the next reference while it is being made, wait in the middle of a read until `Continue` or `Fail` is called.
+     * @param iReadCount Images that are read before the wait; every second one moves the bar of a reference by one.
      */
     Q_INVOKABLE void HoldAfterReads(int iReadCount);
 
@@ -155,6 +157,11 @@ public:
      * @brief Make the next reference wait when all images are read and only the calculation is left, until `Continue` or `Fail` is called.
      */
     Q_INVOKABLE void HoldBeforeCalculation();
+
+    /**
+     * @brief Tell whether the wait has begun that one of the two functions above asked for.
+     */
+    Q_INVOKABLE [[nodiscard]] bool IsWaiting() const noexcept;
 
     /**
      * @brief End the wait, if there is one.
@@ -188,6 +195,27 @@ public:
      */
     Q_INVOKABLE [[nodiscard]] QList<QObject*> FindItems(QObject* pPart, const QString& name) const;
 
+    /**
+     * @brief Fill an image folder with 17 images of nuts: 9 with a defect, of which one looks normal, 7 good ones, of which one looks defective, and one that cannot be read.
+     * @param folder Address of the folder.
+     */
+    Q_INVOKABLE void AddTestImages(const QUrl& folder);
+
+    /**
+     * @brief Start the whole program without its window, in place of the one that was started before.
+     * @param folder Image folder that a person used the last time, or an empty address for none.
+     * @param referenceName Name of the reference that a person made the last time, or an empty text for none.
+     * @return Objects that the program gives to `Main.qml`, by the names of its properties.
+     */
+    Q_INVOKABLE [[nodiscard]] QVariantMap StartProgram(const QUrl& folder, const QString& referenceName);
+
+    /**
+     * @brief Choose where the program saves results from now on.
+     * @param folder Full path of the folder.
+     * @param bWritable Whether the program may write there.
+     */
+    Q_INVOKABLE void SetResultFolder(const QString& folder, bool bWritable);
+
 public slots:
     /**
      * @brief Give a new engine what the QML files need. Qt Quick Test calls this for each test file.
@@ -210,14 +238,17 @@ private:
     CSelectionViewModel m_selection{m_list};
 
     std::atomic<bool> m_bHeld = false;
+    std::atomic<bool> m_bWaiting = false; ///< A job is at the place where it waits while it is held
     std::atomic<bool> m_bFailing = false;
-    std::atomic<size_t> m_unheldReads = 0; ///< Reads of normal images since the start of the program that do not wait
+    std::atomic<size_t> m_unheldReads = 0; ///< Reads by `m_normalReader` since this object was made that do not wait
     CFakeImageFolder m_normalFolders;
-    CFakeImageReader m_normalReader;
+    CFakeImageReader m_normalReader; ///< Reads what a reference is made from and what a program inspects
     CFakeReferenceRepository m_repository;
     CFakeClock m_clock;
     CReferenceShelf m_references{m_repository, m_logger};
     CReferenceCreation m_creation{m_normalFolders, m_normalReader, m_references, m_clock, m_logger};
     CJobThread m_jobThread{m_logger};
-    CReferenceViewModel m_reference{m_jobThread, m_creation, "/home/inspector/Documents/VisionInspector/logs/2026-12-28-01.log"};
+    CReferenceViewModel m_reference;
+
+    std::unique_ptr<CTestProgram> m_pProgram; ///< The last one, so that it ends before the objects above
 };
