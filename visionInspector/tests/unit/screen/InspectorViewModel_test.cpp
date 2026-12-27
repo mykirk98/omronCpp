@@ -1,0 +1,1211 @@
+#include "InspectorViewModel.h"
+
+#include <cstddef>
+#include <expected>
+#include <filesystem>
+#include <format>
+#include <latch>
+#include <memory>
+#include <optional>
+#include <stdexcept>
+#include <stop_token>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <QByteArray>
+#include <QCoreApplication>
+#include <QMetaObject>
+#include <QObject>
+#include <QQmlComponent>
+#include <QQmlEngine>
+#include <QString>
+#include <QUrl>
+#include <QVariant>
+#include <gmock/gmock.h>
+#include <gtest/gtest.h>
+#include <opencv2/core.hpp>
+
+#include "CurrentBasis.h"
+#include "DatasetInspection.h"
+#include "FakeClock.h"
+#include "FakeImageFolder.h"
+#include "FakeImageReader.h"
+#include "FakeLogger.h"
+#include "FakeReferenceRepository.h"
+#include "FakeResultWriter.h"
+#include "FakeSettingsRepository.h"
+#include "FolderSelection.h"
+#include "InspectionItem.h"
+#include "InspectionListModel.h"
+#include "InspectionResult.h"
+#include "InspectionSession.h"
+#include "JobThread.h"
+#include "LocalTime.h"
+#include "Mode.h"
+#include "Notice.h"
+#include "NoticeViewModel.h"
+#include "NutImage.h"
+#include "ReferenceCreation.h"
+#include "ReferenceInfo.h"
+#include "ReferenceShelf.h"
+#include "ReferenceViewModel.h"
+#include "Reinspection.h"
+#include "ResultExport.h"
+#include "SampleReference.h"
+#include "SelectionViewModel.h"
+#include "Sensitivity.h"
+#include "Settings.h"
+#include "SettingsKeeper.h"
+#include "Startup.h"
+#include "StorageFailure.h"
+#include "Summary.h"
+
+using testing::Each;
+using testing::ElementsAre;
+using testing::HasSubstr;
+using testing::IsEmpty;
+using testing::SizeIs;
+
+static constexpr LocalTime NOW{.iYear = 2026, .iMonth = 1, .iDay = 2, .iHour = 3, .iMinute = 4, .iSecond = 59, .iUtcOffsetMinutes = 540};
+static const std::filesystem::path FOLDER = "/images/nuts";
+static const std::filesystem::path LOG_FILE = "/logs/2026-12-28-01.log";
+static const std::string UNEXPECTED_ERROR = "예상하지 못한 오류로 하던 일을 멈췄습니다. 자세한 내용은 로그 파일에 있습니다: /logs/2026-12-28-01.log";
+static const std::string NO_IMAGES = "고른 폴더에 이미지가 없습니다. png, jpg, bmp, tif 파일이 든 폴더를 골라 주세요.";
+static const std::string STOPPED = "멈췄습니다. 「시작」을 누르면 이어서 검사합니다.";
+
+// So small that judging takes no time, and of another size than the reference.
+static const cv::Size IMAGE_SIZE{4, 3};
+static const CInspectionResult OK = CInspectionResult::Ok(IMAGE_SIZE);
+static const CInspectionResult NG = CInspectionResult::Ng(IMAGE_SIZE, {{.outline = {{0.0F, 0.0F}, {2.0F, 0.0F}, {0.0F, 2.0F}}, .iArea = 2}});
+static const CInspectionResult NO_REFERENCE = CInspectionResult::NotJudged(NotJudgedReason::NoReference, IMAGE_SIZE);
+static const CInspectionResult SIZE_DIFFERS = CInspectionResult::NotJudged(NotJudgedReason::SizeDiffers, IMAGE_SIZE);
+static const CInspectionResult UNREADABLE = CInspectionResult::Unreadable();
+
+/** @brief Write a folder the way the window for choosing one gives it. */
+static QUrl GetUrl(const std::filesystem::path& folder)
+{
+    return QUrl::fromLocalFile(QString::fromStdString(folder.string()));
+}
+
+/** @brief Name the buttons that can be pressed. */
+static std::string GetButtons(const CInspectorViewModel& viewModel)
+{
+    std::string sButtons;
+    const auto add = [&sButtons](bool bAllowed, std::string_view name) {
+        if (bAllowed)
+        {
+            sButtons.append(sButtons.empty() ? "" : " ").append(name);
+        }
+    };
+    add(viewModel.CanChangeMode(), "mode");
+    add(viewModel.CanEnterLive(), "live");
+    add(viewModel.CanSelectFolder(), "folder");
+    add(viewModel.CanSelectCamera(), "camera");
+    add(viewModel.CanStart(), "start");
+    add(viewModel.CanStop(), "stop");
+    add(viewModel.CanChangeSettings(), "settings");
+    add(viewModel.CanReinspect(), "reinspect");
+    add(viewModel.CanSaveResults(), "save");
+    return sButtons;
+}
+
+/** @brief Write what the window shows of the two rates and the reason why there is none. */
+static std::string GetRates(const CInspectorViewModel& viewModel)
+{
+    return std::format("{} | {} | {}", viewModel.GetCaughtRateText().toStdString(), viewModel.GetFalseAlarmRateText().toStdString(), viewModel.GetRatesNoteText().toStdString());
+}
+
+/** @brief Make lines that all have the same result. */
+static std::vector<InspectionItem> MakeItems(size_t count, std::optional<Truth> truth, const std::optional<CInspectionResult>& result)
+{
+    return {count, InspectionItem{.file = "/images/a.png", .sName = "a.png", .truth = truth, .capturedAt = std::nullopt, .result = result}};
+}
+
+/** @brief Join lists of lines to one list. */
+static std::vector<InspectionItem> Join(const std::vector<std::vector<InspectionItem>>& parts)
+{
+    std::vector<InspectionItem> items;
+    for (const std::vector<InspectionItem>& part : parts)
+    {
+        items.insert(items.end(), part.begin(), part.end());
+    }
+
+    return items;
+}
+
+/** @brief Make a QML component that knows the types of the program. */
+static std::unique_ptr<QQmlComponent> MakeComponent(QQmlEngine& engine, const std::string& sBody)
+{
+    std::unique_ptr<QQmlComponent> pComponent = std::make_unique<QQmlComponent>(&engine);
+    pComponent->setData(QByteArray::fromStdString("import QtQml\nimport VisionInspector\n" + sBody), QUrl{});
+    return pComponent;
+}
+
+/**
+ * @brief A place in a job where the job waits until the test lets it go on.
+ */
+class CGate final
+{
+public:
+    /** @brief Wait for `Open`, on the job thread and only once. */
+    void Pass()
+    {
+        m_reached.count_down();
+        m_opened.wait();
+    }
+
+    /** @brief Wait until the job is at the gate. */
+    void WaitForJob()
+    {
+        m_reached.wait();
+    }
+
+    /** @brief Let the job go on. */
+    void Open()
+    {
+        m_opened.count_down();
+    }
+
+private:
+    std::latch m_reached{1};
+    std::latch m_opened{1};
+};
+
+/**
+ * @brief The whole program without its window, its files and its first start.
+ */
+class CInspectorViewModelTest : public testing::Test
+{
+protected:
+    void TearDown() override
+    {
+        // The jobs use the view model, so they end first, as in the program.
+        m_jobThread.Shutdown();
+    }
+
+    /** @brief Fill a folder with images that can be read. */
+    void AddImages(const std::filesystem::path& folder, const std::vector<std::filesystem::path>& names)
+    {
+        m_lister.SetFiles(folder, names);
+        for (const std::filesystem::path& name : names)
+        {
+            m_reader.SetImage(folder / name, cv::Mat::zeros(IMAGE_SIZE, CV_8UC3));
+        }
+    }
+
+    /** @brief Wait until all jobs posted before have ended. What they reported still waits for this thread. */
+    void WaitForJobs()
+    {
+        const std::shared_ptr<std::latch> pEnded = std::make_shared<std::latch>(1);
+        m_jobThread.Post([pEnded](std::stop_token) { pEnded->count_down(); }, [] {});
+        pEnded->wait();
+    }
+
+    /** @brief Wait until all jobs have ended and the window shows what they reported. */
+    void FinishJobs()
+    {
+        WaitForJobs();
+        QCoreApplication::processEvents();
+    }
+
+    /** @brief Start the program with images in `FOLDER`, which was used the last time, and with a reference if asked for. */
+    void StartUpWithImages(const std::vector<std::filesystem::path>& names, bool bReference = false)
+    {
+        AddImages(FOLDER, names);
+        m_settingsRepository.SetLoadResult(Settings{.mode = Mode::Dataset, .datasetFolder = FOLDER, .cameraSerial = std::nullopt, .sensitivity = CSensitivity::FromLevel(7).value()});
+        if (bReference)
+        {
+            m_referenceRepository.SetLoadResult(Mode::Dataset, MakeSampleReference("너트"));
+        }
+
+        StartUp();
+    }
+
+    /** @brief Start the program and wait until it did. */
+    void StartUp()
+    {
+        m_viewModel.StartUp();
+        FinishJobs();
+    }
+
+    /** @brief Inspect the list until the end. */
+    void InspectAll()
+    {
+        m_viewModel.Start();
+        FinishJobs();
+        EXPECT_FALSE(m_viewModel.IsInspecting());
+    }
+
+    /** @brief Show a list that no job made. */
+    void ShowList(const std::vector<InspectionItem>& items)
+    {
+        m_list.OnListReplaced(items, Summarize(items));
+        QCoreApplication::processEvents();
+    }
+
+    /** @brief Hold the inspection while it reads an image. */
+    void HoldAt(const std::filesystem::path& image, CGate& gate)
+    {
+        m_reader.SetOnRead([image, &gate](const std::filesystem::path& file) {
+            if (file == FOLDER / image)
+            {
+                gate.Pass();
+            }
+        });
+    }
+
+    /** @brief Read the results of the list on the screen. */
+    std::vector<std::optional<CInspectionResult>> GetResults() const
+    {
+        std::vector<std::optional<CInspectionResult>> results;
+        for (const InspectionItem& item : m_list.GetItems())
+        {
+            results.push_back(item.result);
+        }
+
+        return results;
+    }
+
+    std::string GetStatus() const
+    {
+        return m_viewModel.GetStatusText().toStdString();
+    }
+
+    std::string GetProgress() const
+    {
+        return m_viewModel.GetProgressText().toStdString();
+    }
+
+    std::string GetNotice() const
+    {
+        return m_notice.GetText().toStdString();
+    }
+
+    CFakeImageFolder m_lister;
+    CFakeImageReader m_reader;
+    CFakeSettingsRepository m_settingsRepository;
+    CFakeReferenceRepository m_referenceRepository;
+    CFakeResultWriter m_writer;
+    CFakeLogger m_logger;
+    const CFakeClock m_clock{NOW};
+
+    CSettingsKeeper m_settings{m_settingsRepository, m_logger};
+    CReferenceShelf m_references{m_referenceRepository, m_logger};
+    const CCurrentBasis m_basis{Mode::Dataset, m_references, m_settings};
+    CInspectionListModel m_list;
+    CInspectionSession m_session{m_list};
+    CStartup m_startup{m_settings, m_references, m_session, StartupPorts{.lister = m_lister, .logger = m_logger}, false};
+    CFolderSelection m_folderSelection{m_lister, m_session, m_settings, m_logger};
+    CDatasetInspection m_inspection{m_session, m_basis, m_reader, m_logger};
+    CReinspection m_reinspection{m_session, m_basis, m_reader, m_logger};
+    CResultExport m_export{m_session, m_writer, m_clock, m_logger};
+    CReferenceCreation m_creation{m_lister, m_reader, m_references, m_clock, m_logger};
+    const InspectorUseCases m_useCases{.startup = m_startup, .folderSelection = m_folderSelection, .datasetInspection = m_inspection, .datasetReinspection = m_reinspection, .datasetExport = m_export, .settings = m_settings};
+
+    CJobThread m_jobThread{m_logger};
+    CSelectionViewModel m_selection{m_list};
+    CNoticeViewModel m_notice;
+    CReferenceViewModel m_reference{m_jobThread, m_creation, LOG_FILE};
+    const InspectorParts m_parts{.datasetList = m_list, .selection = m_selection, .notice = m_notice, .reference = m_reference};
+    CInspectorViewModel m_viewModel{m_jobThread, m_useCases, m_parts, false, LOG_FILE};
+};
+
+// The start of the program
+
+TEST_F(CInspectorViewModelTest, shouldAskForAnImageFolderAtTheVeryFirstStart)
+{
+    StartUp();
+
+    EXPECT_FALSE(m_viewModel.IsLiveMode());
+    EXPECT_FALSE(m_viewModel.IsInspecting());
+    EXPECT_EQ(GetButtons(m_viewModel), "mode folder settings");
+    EXPECT_EQ(m_viewModel.GetDatasetFolder().toStdString(), "");
+    EXPECT_EQ(m_viewModel.GetSensitivity(), 5);
+    EXPECT_EQ(m_viewModel.GetSummaryText().toStdString(), "이미지 0장 · 검사함 0장");
+    EXPECT_EQ(GetRates(m_viewModel), " |  | ");
+    EXPECT_EQ(GetStatus(), "이미지 폴더를 고르면 시작할 수 있습니다.");
+    EXPECT_EQ(GetProgress(), "");
+    EXPECT_FALSE(m_viewModel.IsQuitPromptVisible());
+    EXPECT_FALSE(m_notice.IsVisible());
+}
+
+TEST_F(CInspectorViewModelTest, shouldGoOnWhereAPersonLeftTheProgram)
+{
+    m_referenceRepository.SetLoadResult(Mode::Live, MakeSampleReference("너트 (카메라)"));
+    StartUpWithImages({"good/1.png", "good/2.png"}, true);
+
+    EXPECT_EQ(m_viewModel.GetDatasetFolder().toStdString(), "/images/nuts");
+    EXPECT_EQ(m_viewModel.GetSensitivity(), 7);
+    EXPECT_EQ(m_viewModel.GetSummaryText().toStdString(), "이미지 2장 · 검사함 0장");
+    EXPECT_EQ(GetProgress(), "0 / 2");
+    EXPECT_EQ(GetStatus(), "");
+    EXPECT_EQ(m_reference.GetName().toStdString(), "너트");
+    EXPECT_TRUE(m_reference.Has(Mode::Live));
+    EXPECT_FALSE(m_notice.IsVisible());
+    // Nothing is inspected before somebody asks for it.
+    EXPECT_FALSE(m_viewModel.IsInspecting());
+    EXPECT_THAT(m_reader.GetReadFiles(), IsEmpty());
+    EXPECT_EQ(GetButtons(m_viewModel), "mode folder start settings");
+}
+
+TEST_F(CInspectorViewModelTest, shouldAskForAnotherFolderWhenTheLastOneIsEmpty)
+{
+    StartUpWithImages({});
+
+    EXPECT_EQ(m_viewModel.GetDatasetFolder().toStdString(), "/images/nuts");
+    EXPECT_EQ(GetButtons(m_viewModel), "mode folder settings");
+    EXPECT_EQ(GetStatus(), "이미지 폴더를 고르면 시작할 수 있습니다.");
+}
+
+TEST_F(CInspectorViewModelTest, shouldShowTheLastOfTheProblemsAtTheStart)
+{
+    m_settingsRepository.SetLoadResult(Settings{.mode = Mode::Dataset, .datasetFolder = "/missing", .cameraSerial = std::nullopt, .sensitivity = {}});
+    m_referenceRepository.SetLoadResult(Mode::Dataset, std::unexpected{"broken"});
+
+    StartUp();
+
+    EXPECT_EQ(GetNotice(), "데이터셋 모드의 검사 기준을 읽지 못했습니다. 다시 만들어 주세요.");
+    EXPECT_EQ(m_viewModel.GetDatasetFolder().toStdString(), "");
+    // Who logs the problems logs them once.
+    EXPECT_THAT(m_logger.GetLines(), ElementsAre(HasSubstr("last_folder_missing"), HasSubstr("reference_unreadable")));
+}
+
+TEST_F(CInspectorViewModelTest, shouldKeepTheSensitivityThatWasChosenBeforeTheStartEnded)
+{
+    AddImages(FOLDER, {"1.png"});
+    m_settingsRepository.SetLoadResult(Settings{.mode = Mode::Dataset, .datasetFolder = FOLDER, .cameraSerial = std::nullopt, .sensitivity = CSensitivity::FromLevel(7).value()});
+
+    m_viewModel.StartUp();
+    m_viewModel.SetSensitivity(3);
+    FinishJobs();
+
+    EXPECT_EQ(m_viewModel.GetSensitivity(), 3);
+    ASSERT_THAT(m_settingsRepository.GetSaves(), SizeIs(1));
+    EXPECT_EQ(m_settingsRepository.GetSaves()[0].sensitivity.GetLevel(), 3);
+    EXPECT_EQ(m_settingsRepository.GetSaves()[0].datasetFolder, FOLDER);
+}
+
+TEST_F(CInspectorViewModelTest, shouldOfferTheLiveModeOnlyWithTheCameraSdk)
+{
+    const CInspectorViewModel withSdk{m_jobThread, m_useCases, m_parts, true, LOG_FILE};
+
+    EXPECT_FALSE(m_viewModel.IsCameraSdkAvailable());
+    EXPECT_FALSE(m_viewModel.CanEnterLive());
+    EXPECT_TRUE(withSdk.IsCameraSdkAvailable());
+    EXPECT_TRUE(withSdk.CanEnterLive());
+}
+
+// The image folder
+
+TEST_F(CInspectorViewModelTest, shouldShowTheImagesOfTheSelectedFolder)
+{
+    StartUpWithImages({"1.png"});
+    InspectAll();
+    const std::filesystem::path folder = "/images/금속 너트 #1 (50%25)?";
+    AddImages(folder, {"good/1.png", "good/2.png", "bent/1.png"});
+
+    m_viewModel.SelectFolder(GetUrl(folder));
+    FinishJobs();
+
+    EXPECT_EQ(m_viewModel.GetDatasetFolder().toStdString(), folder.string());
+    EXPECT_EQ(m_settingsRepository.GetSaves().back().datasetFolder, folder);
+    EXPECT_EQ(m_viewModel.GetSummaryText().toStdString(), "이미지 3장 · 검사함 0장");
+    EXPECT_EQ(GetStatus(), "이미지 3장을 찾았습니다.");
+    EXPECT_EQ(GetProgress(), "0 / 3");
+    EXPECT_FALSE(m_notice.IsVisible());
+}
+
+TEST_F(CInspectorViewModelTest, shouldKeepTheListWhenTheSelectedFolderHasNoImages)
+{
+    StartUpWithImages({"1.png"});
+    InspectAll();
+    m_lister.SetFiles("/images/empty", {"notes.txt"});
+
+    m_viewModel.SelectFolder(GetUrl("/images/empty"));
+    FinishJobs();
+
+    EXPECT_EQ(GetNotice(), NO_IMAGES);
+    EXPECT_EQ(m_viewModel.GetDatasetFolder().toStdString(), "/images/nuts");
+    EXPECT_THAT(GetResults(), ElementsAre(NO_REFERENCE));
+    EXPECT_THAT(m_settingsRepository.GetSaves(), IsEmpty());
+    EXPECT_EQ(GetStatus(), "검사를 마쳤습니다.");
+}
+
+TEST_F(CInspectorViewModelTest, shouldTakeTheNoticeAboutTheOldListAwayWithThatList)
+{
+    StartUpWithImages({"1.png", "2.png"});
+    m_reader.RemoveImage(FOLDER / "2.png");
+    InspectAll();
+    const std::string sUnreadable = "이미지 1장을 읽지 못해 건너뛰었습니다. 나머지 1장은 검사했습니다.";
+    EXPECT_EQ(GetNotice(), sUnreadable);
+    AddImages("/images/other", {"3.png"});
+
+    m_viewModel.SelectFolder(GetUrl("/images/other"));
+    // The old list is still there, and so is what the notice is about.
+    EXPECT_EQ(GetNotice(), sUnreadable);
+    FinishJobs();
+
+    EXPECT_EQ(m_viewModel.GetSummaryText().toStdString(), "이미지 1장 · 검사함 0장");
+    EXPECT_FALSE(m_notice.IsVisible());
+}
+
+TEST_F(CInspectorViewModelTest, shouldNotUseTheListWhileAnotherOneIsOnItsWay)
+{
+    StartUpWithImages({"1.png"}, true);
+    InspectAll();
+    EXPECT_EQ(GetButtons(m_viewModel), "mode folder start settings reinspect save");
+    CGate gate;
+    m_lister.SetOnList([this, &gate] {
+        if (m_lister.GetListedFolders().back() == "/images/second")
+        {
+            gate.Pass();
+        }
+    });
+
+    m_viewModel.SelectFolder(GetUrl("/images/first"));
+    m_viewModel.SelectFolder(GetUrl("/images/second"));
+    EXPECT_EQ(GetButtons(m_viewModel), "mode folder settings");
+    gate.WaitForJob();
+    // The first folder is done, but the second one is not.
+    QCoreApplication::processEvents();
+    EXPECT_EQ(GetNotice(), NO_IMAGES);
+    EXPECT_EQ(GetButtons(m_viewModel), "mode folder settings");
+    m_viewModel.Start();
+    m_viewModel.Reinspect();
+    m_viewModel.SaveResults();
+    EXPECT_FALSE(m_viewModel.IsInspecting());
+    gate.Open();
+    FinishJobs();
+
+    // Neither folder has images, so the old list is still there to be used.
+    EXPECT_EQ(GetButtons(m_viewModel), "mode folder start settings reinspect save");
+    EXPECT_THAT(m_writer.GetWrites(), IsEmpty());
+    EXPECT_THAT(m_reader.GetReadFiles(), SizeIs(1));
+}
+
+TEST_F(CInspectorViewModelTest, shouldSaveTheResultsThatWereOnTheScreenBeforeAnotherFolder)
+{
+    StartUpWithImages({"1.png", "2.png"});
+    InspectAll();
+    AddImages("/images/other", {"3.png"});
+
+    m_viewModel.SaveResults();
+    m_viewModel.SelectFolder(GetUrl("/images/other"));
+    FinishJobs();
+
+    ASSERT_THAT(m_writer.GetWrites(), SizeIs(1));
+    EXPECT_THAT(m_writer.GetWrites()[0].rows, SizeIs(2));
+    EXPECT_EQ(m_viewModel.GetSummaryText().toStdString(), "이미지 1장 · 검사함 0장");
+}
+
+// The inspection
+
+TEST_F(CInspectorViewModelTest, shouldInspectFromThePressOfTheButtonUntilTheEnd)
+{
+    StartUpWithImages({"1.png", "2.png"}, true);
+    CGate gate;
+    HoldAt("2.png", gate);
+    m_notice.Show(FolderHasNoImages{});
+
+    m_viewModel.Start();
+    // It counts as inspecting before the job had its turn.
+    EXPECT_TRUE(m_viewModel.IsInspecting());
+    EXPECT_FALSE(m_notice.IsVisible());
+    gate.WaitForJob();
+    QCoreApplication::processEvents();
+    EXPECT_TRUE(m_viewModel.IsInspecting());
+    EXPECT_EQ(GetButtons(m_viewModel), "stop");
+    EXPECT_EQ(GetStatus(), "검사 중");
+    EXPECT_EQ(GetProgress(), "1 / 2");
+    EXPECT_THAT(GetResults(), ElementsAre(SIZE_DIFFERS, std::nullopt));
+    gate.Open();
+    FinishJobs();
+
+    EXPECT_FALSE(m_viewModel.IsInspecting());
+    EXPECT_EQ(GetButtons(m_viewModel), "mode folder start settings reinspect save");
+    EXPECT_EQ(GetStatus(), "검사를 마쳤습니다.");
+    EXPECT_EQ(GetProgress(), "2 / 2");
+    EXPECT_THAT(GetResults(), Each(SIZE_DIFFERS));
+    EXPECT_FALSE(m_notice.IsVisible());
+}
+
+TEST_F(CInspectorViewModelTest, shouldFinishTheImageAtAStopAndGoOnAfterIt)
+{
+    StartUpWithImages({"1.png", "2.png", "3.png"});
+    CGate gate;
+    HoldAt("2.png", gate);
+
+    m_viewModel.Start();
+    gate.WaitForJob();
+    m_viewModel.Stop();
+    EXPECT_TRUE(m_viewModel.IsInspecting());
+    gate.Open();
+    FinishJobs();
+    EXPECT_FALSE(m_viewModel.IsInspecting());
+    EXPECT_EQ(GetStatus(), STOPPED);
+    EXPECT_THAT(GetResults(), ElementsAre(NO_REFERENCE, NO_REFERENCE, std::nullopt));
+
+    m_reader.SetOnRead({});
+    InspectAll();
+    EXPECT_THAT(m_reader.GetReadFiles(), ElementsAre(FOLDER / "1.png", FOLDER / "2.png", FOLDER / "3.png"));
+    EXPECT_EQ(GetStatus(), "검사를 마쳤습니다.");
+
+    // All images have a verdict now, so the next start begins with the first one.
+    InspectAll();
+    EXPECT_THAT(m_reader.GetReadFiles(), SizeIs(6));
+}
+
+TEST_F(CInspectorViewModelTest, shouldHearAStopRightAfterTheStart)
+{
+    StartUpWithImages({"1.png"});
+    CGate gate;
+    m_jobThread.Post([&gate](std::stop_token) { gate.Pass(); }, [] {});
+    m_viewModel.SetSensitivity(8);
+
+    m_viewModel.Start();
+    m_viewModel.Stop();
+    gate.Open();
+    FinishJobs();
+
+    EXPECT_FALSE(m_viewModel.IsInspecting());
+    EXPECT_EQ(GetStatus(), STOPPED);
+    EXPECT_THAT(m_reader.GetReadFiles(), IsEmpty());
+    EXPECT_THAT(GetResults(), ElementsAre(std::nullopt));
+    // The stop is only for the inspection.
+    EXPECT_THAT(m_settingsRepository.GetSaves(), SizeIs(1));
+}
+
+TEST_F(CInspectorViewModelTest, shouldNotInspectTwiceAtOnce)
+{
+    StartUpWithImages({"1.png"}, true);
+    InspectAll();
+
+    m_viewModel.Start();
+    m_viewModel.Start();
+    m_viewModel.Reinspect();
+    FinishJobs();
+
+    EXPECT_THAT(m_reader.GetReadFiles(), SizeIs(2));
+}
+
+TEST_F(CInspectorViewModelTest, shouldFollowTheInspectionAgainAfterTheNextStart)
+{
+    StartUpWithImages({"1.png", "2.png", "3.png"});
+    InspectAll();
+    m_selection.Select(0);
+
+    InspectAll();
+
+    EXPECT_EQ(m_selection.GetIndex(), 2);
+}
+
+TEST_F(CInspectorViewModelTest, shouldTellAboutUnreadableImagesAndShowTheFirstOne)
+{
+    StartUpWithImages({"1.png", "2.png", "3.png", "4.png"});
+    m_reader.RemoveImage(FOLDER / "2.png");
+    m_reader.RemoveImage(FOLDER / "3.png");
+
+    InspectAll();
+    EXPECT_EQ(GetNotice(), "이미지 2장을 읽지 못해 건너뛰었습니다. 나머지 2장은 검사했습니다.");
+    EXPECT_EQ(GetStatus(), "검사를 마쳤습니다.");
+
+    m_notice.InvokeAction();
+    EXPECT_EQ(m_selection.GetIndex(), 1);
+    EXPECT_FALSE(m_notice.IsVisible());
+}
+
+// The repeated judgement
+
+TEST_F(CInspectorViewModelTest, shouldReplaceTheVerdictsWhenAllImagesWereJudgedAgain)
+{
+    StartUpWithImages({"1.png", "2.png"}, true);
+    InspectAll();
+    m_reader.RemoveImage(FOLDER / "1.png");
+    m_viewModel.SetSensitivity(9);
+    CGate gate;
+    HoldAt("2.png", gate);
+    m_notice.Show(FolderHasNoImages{});
+    std::vector<std::string> steps;
+    QObject::connect(&m_viewModel, &CInspectorViewModel::Changed, [this, &steps] { steps.push_back(GetProgress()); });
+
+    m_viewModel.Reinspect();
+    EXPECT_THAT(steps, ElementsAre("0 / 2"));
+    gate.WaitForJob();
+    QCoreApplication::processEvents();
+    EXPECT_TRUE(m_viewModel.IsInspecting());
+    EXPECT_EQ(GetButtons(m_viewModel), "stop");
+    EXPECT_EQ(GetStatus(), "검사 중");
+    EXPECT_THAT(steps, ElementsAre("0 / 2", "0 / 2", "1 / 2"));
+    EXPECT_THAT(GetResults(), Each(SIZE_DIFFERS));
+    gate.Open();
+    FinishJobs();
+
+    EXPECT_FALSE(m_viewModel.IsInspecting());
+    EXPECT_THAT(GetResults(), ElementsAre(UNREADABLE, SIZE_DIFFERS));
+    EXPECT_EQ(GetStatus(), "2장을 다시 검사했습니다 · 민감도 9");
+    EXPECT_EQ(GetProgress(), "2 / 2");
+    EXPECT_FALSE(m_notice.IsVisible());
+}
+
+TEST_F(CInspectorViewModelTest, shouldLeaveNoButtonOfANoticeThatDoesNothingWhileImagesAreJudgedAgain)
+{
+    std::vector<std::string> requests;
+    QObject::connect(&m_viewModel, &CInspectorViewModel::FolderDialogRequested, [&requests] { requests.emplace_back("folder"); });
+    StartUpWithImages({"1.png"}, true);
+    InspectAll();
+
+    m_writer.SetWriteResult(std::unexpected{StorageFailure{.folder = "/results", .sCause = "disk full"}});
+    m_viewModel.SaveResults();
+    FinishJobs();
+    EXPECT_TRUE(m_notice.IsVisible());
+    m_viewModel.Reinspect();
+    EXPECT_FALSE(m_notice.IsVisible());
+    FinishJobs();
+
+    m_viewModel.SelectFolder(GetUrl("/images/empty"));
+    FinishJobs();
+    EXPECT_EQ(GetNotice(), NO_IMAGES);
+    m_viewModel.Reinspect();
+    EXPECT_FALSE(m_notice.IsVisible());
+    m_notice.InvokeAction();
+    EXPECT_THAT(requests, IsEmpty());
+}
+
+TEST_F(CInspectorViewModelTest, shouldKeepTheVerdictsWhenTheRepeatedJudgementIsStopped)
+{
+    StartUpWithImages({"1.png", "2.png", "3.png"}, true);
+    CGate first;
+    HoldAt("2.png", first);
+    m_viewModel.Start();
+    first.WaitForJob();
+    m_viewModel.Stop();
+    first.Open();
+    FinishJobs();
+    m_reader.RemoveImage(FOLDER / "1.png");
+    CGate second;
+    HoldAt("1.png", second);
+
+    m_viewModel.Reinspect();
+    second.WaitForJob();
+    m_viewModel.Stop();
+    second.Open();
+    FinishJobs();
+
+    EXPECT_FALSE(m_viewModel.IsInspecting());
+    EXPECT_THAT(GetResults(), ElementsAre(SIZE_DIFFERS, SIZE_DIFFERS, std::nullopt));
+    EXPECT_EQ(GetStatus(), "멈췄습니다.");
+    // The number of inspected images is back in place of that of the repeated judgement.
+    EXPECT_EQ(GetProgress(), "2 / 3");
+}
+
+// The summary
+
+TEST_F(CInspectorViewModelTest, shouldSumUpTheVerdictsThatOccur)
+{
+    ShowList(MakeItems(3, std::nullopt, std::nullopt));
+    EXPECT_EQ(m_viewModel.GetSummaryText().toStdString(), "이미지 3장 · 검사함 0장");
+
+    ShowList(Join({MakeItems(1, std::nullopt, NG), MakeItems(2, std::nullopt, std::nullopt)}));
+    EXPECT_EQ(m_viewModel.GetSummaryText().toStdString(), "이미지 3장 · 검사함 1장 · OK 0 · NG 1");
+
+    ShowList(Join({MakeItems(4, std::nullopt, OK), MakeItems(3, std::nullopt, NG), MakeItems(2, std::nullopt, SIZE_DIFFERS), MakeItems(1, std::nullopt, UNREADABLE)}));
+    EXPECT_EQ(m_viewModel.GetSummaryText().toStdString(), "이미지 10장 · 검사함 10장 · OK 4 · NG 3 · 판정 안 함 2 · 읽지 못함 1");
+}
+
+TEST_F(CInspectorViewModelTest, shouldShowTheRatesInWholePercentWithTheirNumbers)
+{
+    ShowList(Join({MakeItems(89, Truth::Defect, NG), MakeItems(4, Truth::Defect, OK), MakeItems(1, Truth::Good, NG), MakeItems(21, Truth::Good, OK)}));
+    EXPECT_EQ(GetRates(m_viewModel), "96% (89/93) | 5% (1/22) | ");
+
+    // A half is rounded up. Without good parts there is only one rate, which needs no reason.
+    ShowList(Join({MakeItems(1, Truth::Defect, NG), MakeItems(7, Truth::Defect, OK)}));
+    EXPECT_EQ(GetRates(m_viewModel), "13% (1/8) |  | ");
+
+    ShowList(MakeItems(2, Truth::Good, OK));
+    EXPECT_EQ(GetRates(m_viewModel), " | 0% (0/2) | ");
+}
+
+TEST_F(CInspectorViewModelTest, shouldTellWhyThereAreNoRates)
+{
+    // Images that could not be read say nothing about the reference, even when they come first.
+    ShowList(Join({MakeItems(1, Truth::Defect, UNREADABLE), MakeItems(1, Truth::Defect, NO_REFERENCE), MakeItems(1, Truth::Good, std::nullopt)}));
+    EXPECT_EQ(GetRates(m_viewModel), " |  | 검사 기준이 없어 비율을 계산하지 않습니다");
+
+    ShowList(Join({MakeItems(1, std::nullopt, SIZE_DIFFERS), MakeItems(1, std::nullopt, OK)}));
+    EXPECT_EQ(GetRates(m_viewModel), " |  | 정답을 알 수 없어 비율은 계산하지 않습니다");
+
+    ShowList(Join({MakeItems(1, Truth::Defect, UNREADABLE), MakeItems(1, Truth::Good, std::nullopt)}));
+    EXPECT_EQ(GetRates(m_viewModel), " |  | ");
+}
+
+TEST_F(CInspectorViewModelTest, shouldTellEveryChangeOfTheListAndOfTheReference)
+{
+    std::vector<std::string> changes;
+    QObject::connect(&m_viewModel, &CInspectorViewModel::Changed, [this, &changes] { changes.push_back(GetProgress() + ": " + GetButtons(m_viewModel)); });
+
+    ShowList(MakeItems(2, std::nullopt, std::nullopt));
+    m_list.OnItemJudged(0, OK, Summarize(Join({MakeItems(1, std::nullopt, OK), MakeItems(1, std::nullopt, std::nullopt)})));
+    QCoreApplication::processEvents();
+    m_reference.SetInfo(Mode::Dataset, ReferenceInfo{.sName = "너트", .iImageCount = 20, .createdAt = NOW});
+
+    EXPECT_THAT(changes, ElementsAre("0 / 2: mode folder start settings",
+                                     "1 / 2: mode folder start settings save",
+                                     "1 / 2: mode folder start settings reinspect save"));
+}
+
+// The results
+
+TEST_F(CInspectorViewModelTest, shouldTellWhereTheResultsWereSaved)
+{
+    StartUpWithImages({"1.png"});
+    m_viewModel.SaveResults();
+    InspectAll();
+    m_writer.SetWriteResult("/results/%1 너트.csv");
+
+    m_viewModel.SaveResults();
+    FinishJobs();
+
+    // Before the inspection there was nothing to save.
+    EXPECT_THAT(m_writer.GetWrites(), SizeIs(1));
+    EXPECT_EQ(GetStatus(), "결과를 저장했습니다: /results/%1 너트.csv");
+    EXPECT_FALSE(m_notice.IsVisible());
+}
+
+TEST_F(CInspectorViewModelTest, shouldTellThatTheResultsWereNotSavedAndSaveThemAgain)
+{
+    StartUpWithImages({"1.png"});
+    InspectAll();
+    m_writer.SetWriteResult(std::unexpected{StorageFailure{.folder = "/results", .sCause = "disk full"}});
+
+    m_viewModel.SaveResults();
+    FinishJobs();
+    EXPECT_EQ(GetNotice(), "결과를 저장하지 못했습니다. 디스크의 남은 공간과 /results에 쓸 수 있는지 확인해 주세요.");
+    EXPECT_EQ(GetStatus(), "검사를 마쳤습니다.");
+    EXPECT_THAT(GetResults(), ElementsAre(NO_REFERENCE));
+
+    m_writer.SetWriteResult("/results/2026-01-02_03-04-59.csv");
+    m_notice.InvokeAction();
+    FinishJobs();
+    EXPECT_FALSE(m_notice.IsVisible());
+    EXPECT_EQ(GetStatus(), "결과를 저장했습니다: /results/2026-01-02_03-04-59.csv");
+}
+
+// The sensitivity
+
+TEST_F(CInspectorViewModelTest, shouldShowAnotherSensitivityAtOnceAndSaveIt)
+{
+    StartUpWithImages({"1.png"});
+
+    m_viewModel.SetSensitivity(8);
+    EXPECT_EQ(m_viewModel.GetSensitivity(), 8);
+    for (const int iOutside : {0, 11})
+    {
+        m_viewModel.SetSensitivity(iOutside);
+        EXPECT_EQ(m_viewModel.GetSensitivity(), 8);
+    }
+    FinishJobs();
+
+    ASSERT_THAT(m_settingsRepository.GetSaves(), SizeIs(1));
+    EXPECT_EQ(m_settingsRepository.GetSaves()[0].sensitivity.GetLevel(), 8);
+}
+
+TEST_F(CInspectorViewModelTest, shouldChangeNeitherTheSensitivityNorTheFolderDuringAnInspection)
+{
+    StartUpWithImages({"1.png"});
+    AddImages("/images/other", {"2.png"});
+
+    m_viewModel.Start();
+    m_viewModel.SetSensitivity(8);
+    m_viewModel.SelectFolder(GetUrl("/images/other"));
+    FinishJobs();
+
+    EXPECT_EQ(m_viewModel.GetSensitivity(), 7);
+    EXPECT_EQ(m_viewModel.GetDatasetFolder().toStdString(), "/images/nuts");
+    EXPECT_THAT(m_settingsRepository.GetSaves(), IsEmpty());
+}
+
+// The buttons of the notices
+
+TEST_F(CInspectorViewModelTest, shouldOpenTheWindowThatANoticeAsksFor)
+{
+    std::vector<std::string> requests;
+    QObject::connect(&m_viewModel, &CInspectorViewModel::FolderDialogRequested, [&requests] { requests.emplace_back("folder"); });
+    QObject::connect(&m_viewModel, &CInspectorViewModel::ReferenceDialogRequested, [&requests] { requests.emplace_back("reference"); });
+
+    m_notice.Show(FolderHasNoImages{});
+    m_notice.InvokeAction();
+    m_notice.Show(ReferenceUnreadable{.mode = Mode::Dataset});
+    m_notice.InvokeAction();
+    m_notice.Show(LastFolderMissing{.folder = FOLDER});
+    m_notice.InvokeAction();
+    m_notice.Show(SettingsUnreadable{});
+    m_notice.InvokeAction();
+
+    EXPECT_THAT(requests, ElementsAre("folder", "reference", "folder"));
+    EXPECT_FALSE(m_notice.IsVisible());
+}
+
+// Unexpected errors
+
+TEST_F(CInspectorViewModelTest, shouldKeepTheVerdictsAndGoOnAfterAnUnexpectedError)
+{
+    StartUpWithImages({"1.png", "2.png"});
+    m_reader.SetOnRead([](const std::filesystem::path& file) {
+        if (file.filename() == "2.png")
+        {
+            throw std::runtime_error{"broken"};
+        }
+    });
+
+    InspectAll();
+    EXPECT_EQ(GetNotice(), UNEXPECTED_ERROR);
+    EXPECT_TRUE(m_notice.IsError());
+    EXPECT_EQ(GetStatus(), "멈췄습니다.");
+    EXPECT_THAT(GetResults(), ElementsAre(NO_REFERENCE, std::nullopt));
+    EXPECT_EQ(GetButtons(m_viewModel), "mode folder start settings save");
+    EXPECT_THAT(m_logger.GetLines(), ElementsAre(HasSubstr("inspection_started"), HasSubstr("inspection_finished"), "[error] unexpected_error cause=broken"));
+
+    m_reader.SetOnRead({});
+    InspectAll();
+    EXPECT_THAT(GetResults(), Each(NO_REFERENCE));
+    EXPECT_FALSE(m_notice.IsVisible());
+}
+
+TEST_F(CInspectorViewModelTest, shouldShowTheListAgainAfterAnUnexpectedErrorOfTheRepeatedJudgement)
+{
+    StartUpWithImages({"1.png", "2.png"}, true);
+    InspectAll();
+    m_reader.SetOnRead([](const std::filesystem::path&) { throw std::runtime_error{"broken"}; });
+
+    m_viewModel.Reinspect();
+    FinishJobs();
+
+    EXPECT_FALSE(m_viewModel.IsInspecting());
+    EXPECT_EQ(GetNotice(), UNEXPECTED_ERROR);
+    EXPECT_THAT(GetResults(), Each(SIZE_DIFFERS));
+    EXPECT_EQ(GetProgress(), "2 / 2");
+}
+
+TEST_F(CInspectorViewModelTest, shouldLetTheListBeUsedAfterAnUnexpectedErrorOfAFolder)
+{
+    StartUpWithImages({"1.png"});
+    m_lister.SetOnList([] { throw std::runtime_error{"broken"}; });
+
+    m_viewModel.SelectFolder(GetUrl("/images/other"));
+    FinishJobs();
+
+    EXPECT_EQ(GetNotice(), UNEXPECTED_ERROR);
+    EXPECT_EQ(GetButtons(m_viewModel), "mode folder start settings");
+    EXPECT_EQ(m_viewModel.GetDatasetFolder().toStdString(), "/images/nuts");
+}
+
+// A new reference
+
+TEST_F(CInspectorViewModelTest, shouldTellAboutANewReferenceAndLeaveTheVerdictsAsTheyAre)
+{
+    StartUpWithImages({"1.png"});
+    InspectAll();
+    const std::filesystem::path normalFolder = "/images/normal";
+    std::vector<std::filesystem::path> names;
+    for (int iNumber = 1; iNumber <= 22; ++iNumber)
+    {
+        names.emplace_back(std::format("{}.png", iNumber));
+        m_reader.SetImage(normalFolder / names.back(), DrawNutImage({.scale = 0.9}));
+    }
+    m_lister.SetFiles(normalFolder, names);
+    m_reader.RemoveImage(normalFolder / "1.png");
+    m_reader.RemoveImage(normalFolder / "2.png");
+
+    m_reference.Create(QStringLiteral("너트"), GetUrl(normalFolder));
+    FinishJobs();
+
+    EXPECT_EQ(GetStatus(), "검사 기준을 만들었습니다: 너트 (정상 이미지 20장). 읽지 못했거나 부품을 찾지 못한 2장은 뺐습니다. 「다시 검사」를 누르면 지금 목록을 판정합니다.");
+    EXPECT_THAT(GetResults(), ElementsAre(NO_REFERENCE));
+    EXPECT_EQ(GetButtons(m_viewModel), "mode folder start settings reinspect save");
+}
+
+TEST_F(CInspectorViewModelTest, shouldNotOfferToJudgeAgainWhenNothingWasInspected)
+{
+    StartUpWithImages({"1.png"}, true);
+
+    emit m_reference.Created(QStringLiteral("검사 기준을 만들었습니다: 너트 (정상 이미지 20장)."));
+
+    EXPECT_EQ(GetStatus(), "검사 기준을 만들었습니다: 너트 (정상 이미지 20장).");
+}
+
+TEST_F(CInspectorViewModelTest, shouldTellThatAReferenceWasCancelledButNotThatItFailed)
+{
+    StartUpWithImages({"1.png"});
+    InspectAll();
+
+    // The window for the reference shows this problem itself.
+    m_reference.Create(QStringLiteral("너트"), GetUrl(FOLDER));
+    FinishJobs();
+    EXPECT_NE(m_reference.GetErrorText(), QString{});
+    EXPECT_EQ(GetStatus(), "검사를 마쳤습니다.");
+
+    m_reference.Create(QStringLiteral("너트"), GetUrl(FOLDER));
+    m_reference.Cancel();
+    EXPECT_EQ(GetStatus(), "검사를 마쳤습니다.");
+    FinishJobs();
+    EXPECT_EQ(GetStatus(), "검사 기준 만들기를 취소했습니다. 전에 쓰던 검사 기준은 그대로입니다.");
+    EXPECT_FALSE(m_notice.IsVisible());
+}
+
+/**
+ * @brief The program with somebody who waits for its end.
+ */
+class CInspectorViewModelQuitTest : public CInspectorViewModelTest
+{
+protected:
+    CInspectorViewModelQuitTest()
+    {
+        QObject::connect(&m_viewModel, &CInspectorViewModel::ReadyToQuit, [this] {
+            // The window asks again when the program ends, and must not be held back then.
+            EXPECT_TRUE(m_viewModel.RequestClose());
+            ++m_iReadyCount;
+        });
+    }
+
+    int m_iReadyCount = 0;
+};
+
+TEST_F(CInspectorViewModelQuitTest, shouldCloseAtOnceWhenNothingRuns)
+{
+    StartUpWithImages({"1.png"});
+    InspectAll();
+
+    EXPECT_TRUE(m_viewModel.RequestClose());
+
+    EXPECT_FALSE(m_viewModel.IsQuitPromptVisible());
+    EXPECT_EQ(m_iReadyCount, 0);
+}
+
+TEST_F(CInspectorViewModelQuitTest, shouldGoOnInspectingWhileItAsksAndWhenThePersonStays)
+{
+    StartUpWithImages({"1.png", "2.png"});
+    CGate gate;
+    HoldAt("1.png", gate);
+
+    m_viewModel.Start();
+    gate.WaitForJob();
+    EXPECT_FALSE(m_viewModel.RequestClose());
+    EXPECT_TRUE(m_viewModel.IsQuitPromptVisible());
+    gate.Open();
+    WaitForJobs();
+    m_viewModel.KeepRunning();
+    EXPECT_FALSE(m_viewModel.IsQuitPromptVisible());
+    QCoreApplication::processEvents();
+
+    EXPECT_THAT(GetResults(), Each(NO_REFERENCE));
+    EXPECT_EQ(GetStatus(), "검사를 마쳤습니다.");
+    EXPECT_EQ(m_iReadyCount, 0);
+}
+
+TEST_F(CInspectorViewModelQuitTest, shouldFinishTheImageBeforeItQuits)
+{
+    StartUpWithImages({"1.png", "2.png", "3.png"});
+    CGate gate;
+    HoldAt("2.png", gate);
+
+    m_viewModel.Start();
+    gate.WaitForJob();
+    EXPECT_FALSE(m_viewModel.RequestClose());
+    m_viewModel.ConfirmQuit();
+    EXPECT_FALSE(m_viewModel.IsQuitPromptVisible());
+    // Somebody who already answered is not asked again.
+    EXPECT_FALSE(m_viewModel.RequestClose());
+    EXPECT_FALSE(m_viewModel.IsQuitPromptVisible());
+    QCoreApplication::processEvents();
+    EXPECT_EQ(m_iReadyCount, 0);
+    gate.Open();
+    FinishJobs();
+
+    EXPECT_EQ(m_iReadyCount, 1);
+    EXPECT_THAT(GetResults(), ElementsAre(NO_REFERENCE, NO_REFERENCE, std::nullopt));
+}
+
+TEST_F(CInspectorViewModelQuitTest, shouldQuitAtOnceWhenTheInspectionEndedWhileItAsked)
+{
+    StartUpWithImages({"1.png"});
+    m_viewModel.Start();
+    EXPECT_FALSE(m_viewModel.RequestClose());
+    FinishJobs();
+    EXPECT_TRUE(m_viewModel.IsQuitPromptVisible());
+    EXPECT_EQ(m_iReadyCount, 0);
+
+    m_viewModel.ConfirmQuit();
+
+    EXPECT_EQ(m_iReadyCount, 1);
+    EXPECT_FALSE(m_viewModel.IsQuitPromptVisible());
+}
+
+TEST_F(CInspectorViewModelQuitTest, shouldQuitEvenWhenTheInspectionFailsMeanwhile)
+{
+    StartUpWithImages({"1.png"});
+    CGate gate;
+    m_reader.SetOnRead([&gate](const std::filesystem::path&) {
+        gate.Pass();
+        throw std::runtime_error{"broken"};
+    });
+
+    m_viewModel.Start();
+    gate.WaitForJob();
+    EXPECT_FALSE(m_viewModel.RequestClose());
+    m_viewModel.ConfirmQuit();
+    gate.Open();
+    FinishJobs();
+
+    EXPECT_EQ(m_iReadyCount, 1);
+}
+
+TEST_F(CInspectorViewModelQuitTest, shouldCancelAReferenceWithoutAskingAndThenQuit)
+{
+    StartUpWithImages({"1.png", "2.png"}, true);
+    InspectAll();
+    CGate gate;
+    HoldAt("1.png", gate);
+
+    m_reference.Create(QStringLiteral("너트"), GetUrl(FOLDER));
+    gate.WaitForJob();
+    EXPECT_FALSE(m_viewModel.RequestClose());
+    EXPECT_FALSE(m_viewModel.IsQuitPromptVisible());
+    // Nothing new begins while the program ends.
+    m_viewModel.Start();
+    m_viewModel.Reinspect();
+    EXPECT_FALSE(m_viewModel.IsInspecting());
+    EXPECT_EQ(m_iReadyCount, 0);
+    gate.Open();
+    FinishJobs();
+
+    EXPECT_EQ(m_iReadyCount, 1);
+    EXPECT_THAT(m_reader.GetReadFiles(), ElementsAre(FOLDER / "1.png", FOLDER / "2.png", FOLDER / "1.png"));
+    EXPECT_THAT(m_referenceRepository.GetSaves(), IsEmpty());
+}
+
+TEST_F(CInspectorViewModelQuitTest, shouldWaitForAnInspectionBehindAReference)
+{
+    StartUpWithImages({"1.png", "2.png"});
+    CGate gate;
+    HoldAt("1.png", gate);
+
+    m_reference.Create(QStringLiteral("너트"), GetUrl(FOLDER));
+    m_viewModel.Start();
+    gate.WaitForJob();
+    EXPECT_FALSE(m_viewModel.RequestClose());
+    EXPECT_TRUE(m_viewModel.IsQuitPromptVisible());
+    m_viewModel.ConfirmQuit();
+    gate.Open();
+    FinishJobs();
+
+    EXPECT_EQ(m_iReadyCount, 1);
+    // The reference read one image, and the inspection none.
+    EXPECT_THAT(m_reader.GetReadFiles(), SizeIs(1));
+}
+
+TEST_F(CInspectorViewModelQuitTest, shouldWaitForAReferenceBehindAnInspection)
+{
+    StartUpWithImages({"1.png"});
+
+    m_viewModel.Start();
+    m_reference.Create(QStringLiteral("너트"), GetUrl(FOLDER));
+    EXPECT_FALSE(m_viewModel.RequestClose());
+    m_viewModel.ConfirmQuit();
+    FinishJobs();
+
+    EXPECT_EQ(m_iReadyCount, 1);
+    EXPECT_FALSE(m_reference.IsCreating());
+}
+
+// QML
+
+TEST_F(CInspectorViewModelTest, shouldBeATypeThatQmlReceivesAndFollows)
+{
+    QQmlEngine engine;
+    // Each property has its own binding, so each one must tell its changes itself.
+    const std::unique_ptr<QQmlComponent> pComponent = MakeComponent(engine, R"(QtObject {
+        required property InspectorViewModel inspector
+        property list<string> requests: []
+        readonly property string mode: [inspector.liveMode, inspector.cameraSdkAvailable].join(" ")
+        readonly property string buttons: [
+            inspector.canChangeMode, inspector.canEnterLive, inspector.canSelectFolder, inspector.canSelectCamera, inspector.canStart,
+            inspector.canStop, inspector.canChangeSettings, inspector.canReinspect, inspector.canSaveResults
+        ].map(can => can ? "1" : "0").join("")
+        readonly property bool inspecting: inspector.inspecting
+        readonly property string datasetFolder: inspector.datasetFolder
+        readonly property int sensitivity: inspector.sensitivity
+        readonly property InspectionListModel list: inspector.list
+        readonly property string summary: inspector.summaryText
+        readonly property string rates: [inspector.caughtRateText, inspector.falseAlarmRateText, inspector.ratesNoteText].join(" | ")
+        readonly property string status: inspector.statusText
+        readonly property string progress: inspector.progressText
+        readonly property bool asking: inspector.quitPromptVisible
+        Component.onCompleted: {
+            // The signals begin with a capital letter, so QML finds no handler such as `onReadyToQuit` for them.
+            inspector.FolderDialogRequested.connect(() => requests.push("folder"))
+            inspector.ReferenceDialogRequested.connect(() => requests.push("reference"))
+            inspector.ReadyToQuit.connect(() => requests.push("quit"))
+        }
+        function selectFolder(folder: url) { inspector.SelectFolder(folder) }
+        function start() { inspector.Start() }
+        function stopAndSave() { inspector.Stop(); inspector.Reinspect(); inspector.SaveResults() }
+        function setSensitivity(level: int) { inspector.SetSensitivity(level) }
+        function askToClose(): bool { return inspector.RequestClose() }
+        function stay() { inspector.KeepRunning() }
+        function quit() { inspector.ConfirmQuit() }
+    })");
+    const std::unique_ptr<QObject> pObject{pComponent->createWithInitialProperties({{"inspector", QVariant::fromValue(&m_viewModel)}})};
+    ASSERT_NE(pObject, nullptr) << pComponent->errorString().toStdString();
+    const auto getText = [&pObject](const char* pszName) { return pObject->property(pszName).toString().toStdString(); };
+    AddImages(FOLDER, {"good/1.png"});
+    EXPECT_EQ(getText("mode"), "false false");
+    EXPECT_EQ(getText("buttons"), "101000100");
+    EXPECT_EQ(pObject->property("list").value<CInspectionListModel*>(), &m_list);
+
+    QMetaObject::invokeMethod(pObject.get(), "selectFolder", GetUrl(FOLDER));
+    QMetaObject::invokeMethod(pObject.get(), "setSensitivity", 6);
+    FinishJobs();
+    EXPECT_EQ(getText("buttons"), "101010100");
+    EXPECT_EQ(getText("datasetFolder"), "/images/nuts");
+    EXPECT_EQ(getText("sensitivity"), "6");
+    EXPECT_EQ(getText("status"), "이미지 1장을 찾았습니다.");
+    EXPECT_EQ(getText("progress"), "0 / 1");
+
+    QMetaObject::invokeMethod(pObject.get(), "start");
+    EXPECT_EQ(getText("inspecting"), "true");
+    EXPECT_EQ(getText("buttons"), "000001000");
+    bool bClose = true;
+    QMetaObject::invokeMethod(pObject.get(), "askToClose", qReturnArg(bClose));
+    EXPECT_FALSE(bClose);
+    EXPECT_EQ(getText("asking"), "true");
+    QMetaObject::invokeMethod(pObject.get(), "stay");
+    EXPECT_EQ(getText("asking"), "false");
+    FinishJobs();
+    EXPECT_EQ(getText("inspecting"), "false");
+    EXPECT_EQ(getText("buttons"), "101010101");
+    EXPECT_EQ(getText("summary"), "이미지 1장 · 검사함 1장 · 판정 안 함 1");
+    EXPECT_EQ(getText("rates"), " |  | 검사 기준이 없어 비율을 계산하지 않습니다");
+
+    QMetaObject::invokeMethod(pObject.get(), "stopAndSave");
+    FinishJobs();
+    EXPECT_EQ(getText("status"), "결과를 저장했습니다: /results/results.csv");
+    m_notice.Show(FolderHasNoImages{});
+    m_notice.InvokeAction();
+    m_notice.Show(ReferenceUnreadable{.mode = Mode::Dataset});
+    m_notice.InvokeAction();
+    QMetaObject::invokeMethod(pObject.get(), "quit");
+    EXPECT_EQ(pObject->property("requests").toStringList().join(" ").toStdString(), "folder reference quit");
+}
+
+TEST(InspectorViewModelTest, shouldNotBeMadeInQml)
+{
+    QQmlEngine engine;
+    const std::unique_ptr<QQmlComponent> pComponent = MakeComponent(engine, "InspectorViewModel {}");
+
+    const std::unique_ptr<QObject> pObject{pComponent->create()};
+
+    EXPECT_EQ(pObject, nullptr);
+    // QML knows the type, so the reason is not an unknown name.
+    EXPECT_THAT(pComponent->errorString().toStdString(), HasSubstr("made in C++"));
+}

@@ -1,0 +1,544 @@
+#include "InspectorViewModel.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <expected>
+#include <filesystem>
+#include <functional>
+#include <optional>
+#include <stop_token>
+#include <utility>
+#include <vector>
+
+#include <QMetaObject>
+#include <QObject>
+#include <QString>
+#include <QUrl>
+#include <Qt>
+
+#include "AllowedActions.h"
+#include "DatasetInspection.h"
+#include "FolderSelection.h"
+#include "InspectionItem.h"
+#include "InspectionListModel.h"
+#include "InspectionResult.h"
+#include "JobThread.h"
+#include "Mode.h"
+#include "Notice.h"
+#include "NoticeViewModel.h"
+#include "Progress.h"
+#include "ReferenceViewModel.h"
+#include "Reinspection.h"
+#include "ResultExport.h"
+#include "SelectionViewModel.h"
+#include "Sensitivity.h"
+#include "SettingsKeeper.h"
+#include "Startup.h"
+#include "Summary.h"
+
+using namespace Qt::StringLiterals;
+
+/** @brief Write a path for a person to read. */
+static QString GetPathText(const std::filesystem::path& path)
+{
+    return QString::fromStdString(path.string());
+}
+
+/** @brief Write a rate as whole percent and with its numbers, or an empty text when there is none. */
+static QString GetRateText(const std::optional<Rate>& rate)
+{
+    if (!rate)
+    {
+        return {};
+    }
+
+    const long lPercent = std::lround(100.0 * static_cast<double>(rate->count) / static_cast<double>(rate->total));
+    return u"%1% (%2/%3)"_s.arg(lPercent).arg(rate->count).arg(rate->total);
+}
+
+/** @brief Write how many images of all are done. */
+static QString GetCountText(size_t done, size_t total)
+{
+    return u"%1 / %2"_s.arg(done).arg(total);
+}
+
+/** @brief Tell whether the images of a list were inspected without a reference. */
+static bool IsInspectedWithoutReference(const std::vector<InspectionItem>& items)
+{
+    // All verdicts have the same basis, so the first image that could be read tells it for all.
+    const auto firstRead = std::ranges::find_if(items, [](const InspectionItem& item) { return item.result && item.result->GetVerdict() != Verdict::Unreadable; });
+    return firstRead != items.end() && firstRead->result->GetReason() == NotJudgedReason::NoReference;
+}
+
+CInspectorViewModel::CInspectorViewModel(CJobThread& jobThread, const InspectorUseCases& useCases, const InspectorParts& parts, bool bCameraSdk, std::filesystem::path logFile)
+    : m_jobThread{jobThread},
+      m_useCases{useCases},
+      m_parts{parts},
+      m_bCameraSdk{bCameraSdk},
+      m_logFile{std::move(logFile)}
+{
+    connect(&m_parts.datasetList, &CInspectionListModel::ListReplaced, this, &CInspectorViewModel::Changed);
+    connect(&m_parts.datasetList, &CInspectionListModel::ItemJudged, this, &CInspectorViewModel::Changed);
+    connect(&m_parts.reference, &CReferenceViewModel::InfoChanged, this, &CInspectorViewModel::Changed);
+    connect(&m_parts.reference, &CReferenceViewModel::CreatingChanged, this, &CInspectorViewModel::OnCreatingChanged);
+    connect(&m_parts.reference, &CReferenceViewModel::Created, this, &CInspectorViewModel::OnReferenceCreated);
+    connect(&m_parts.notice, &CNoticeViewModel::ActionRequested, this, &CInspectorViewModel::OnNoticeAction);
+}
+
+// The jobs below run on the job thread. They touch no member that changes and only queue copies, which Qt hands over in
+// their order and drops when this object is destroyed first.
+
+void CInspectorViewModel::StartUp()
+{
+    BeginListChange([this](const std::stop_token& stopToken) {
+        const std::optional<StartupOutcome> outcome = m_useCases.startup.Run(stopToken);
+        QueueOnScreen([this, outcome] { FinishStartUp(outcome); });
+    });
+}
+
+void CInspectorViewModel::SelectFolder(const QUrl& folder)
+{
+    if (!CanSelectFolder())
+    {
+        return;
+    }
+
+    const std::filesystem::path path = folder.toLocalFile().toStdString();
+    BeginListChange([this, path](const std::stop_token& stopToken) {
+        const FolderSelectionOutcome outcome = m_useCases.folderSelection.Run(path, stopToken);
+        QueueOnScreen([this, path, outcome] { FinishFolderSelection(path, outcome); });
+    });
+}
+
+void CInspectorViewModel::SetSensitivity(int iLevel)
+{
+    const std::optional<CSensitivity> sensitivity = CSensitivity::FromLevel(iLevel);
+    if (!CanChangeSettings() || !sensitivity)
+    {
+        return;
+    }
+
+    m_sensitivity = sensitivity;
+    PostJob([this, value = *sensitivity](const std::stop_token&) { m_useCases.settings.SetSensitivity(value); }, [] {});
+    emit Changed();
+}
+
+void CInspectorViewModel::Start()
+{
+    if (!CanStart() || m_bQuitting)
+    {
+        return;
+    }
+
+    m_parts.notice.Clear();
+    m_parts.selection.FollowLatest();
+    BeginInspection([this](const std::stop_token& stopToken) {
+        const InspectionOutcome outcome = m_useCases.datasetInspection.Run(stopToken);
+        QueueOnScreen([this, outcome] { FinishStart(outcome); });
+    });
+}
+
+void CInspectorViewModel::Stop()
+{
+    if (m_inspectionStop)
+    {
+        m_inspectionStop->request_stop();
+    }
+}
+
+void CInspectorViewModel::Reinspect()
+{
+    if (!CanReinspect() || m_bQuitting)
+    {
+        return;
+    }
+
+    m_parts.notice.Clear();
+    m_reinspectionProgress = Progress{.done = 0, .total = m_parts.datasetList.GetSummary().inspectedCount};
+    BeginInspection([this](const std::stop_token& stopToken) {
+        const ProgressCallback onProgress = [this](size_t done, size_t total) {
+            QueueOnScreen([this, done, total] {
+                m_reinspectionProgress = Progress{.done = done, .total = total};
+                emit Changed();
+            });
+        };
+        const bool bCompleted = m_useCases.datasetReinspection.Run(onProgress, stopToken);
+        QueueOnScreen([this, bCompleted] { FinishReinspection(bCompleted); });
+    });
+}
+
+void CInspectorViewModel::SaveResults()
+{
+    if (!CanSaveResults())
+    {
+        return;
+    }
+
+    const CJobThread::Job job = [this](const std::stop_token&) {
+        const std::expected<std::filesystem::path, Notice> result = m_useCases.datasetExport.Run();
+        QueueOnScreen([this, result] { FinishSaving(result); });
+    };
+    PostJob(job, [] {});
+}
+
+bool CInspectorViewModel::RequestClose()
+{
+    if (IsInspecting())
+    {
+        // Somebody who already answered is not asked again.
+        m_bQuitPromptVisible = !m_bQuitting;
+        emit Changed();
+        return false;
+    }
+
+    if (m_parts.reference.IsCreating())
+    {
+        m_bQuitting = true;
+        m_parts.reference.Cancel();
+        return false;
+    }
+
+    return true;
+}
+
+void CInspectorViewModel::ConfirmQuit()
+{
+    m_bQuitPromptVisible = false;
+    m_bQuitting = true;
+    emit Changed();
+
+    Stop();
+    m_parts.reference.Cancel();
+    // The inspection may have ended while the question was open.
+    QuitWhenIdle();
+}
+
+void CInspectorViewModel::KeepRunning()
+{
+    m_bQuitPromptVisible = false;
+    emit Changed();
+}
+
+bool CInspectorViewModel::IsLiveMode() const noexcept
+{
+    return false;
+}
+
+bool CInspectorViewModel::IsCameraSdkAvailable() const noexcept
+{
+    return m_bCameraSdk;
+}
+
+bool CInspectorViewModel::IsInspecting() const noexcept
+{
+    return m_inspectionStop.has_value();
+}
+
+bool CInspectorViewModel::CanChangeMode() const noexcept
+{
+    return GetAllowed().bChangeMode;
+}
+
+bool CInspectorViewModel::CanEnterLive() const noexcept
+{
+    return GetAllowed().bEnterLive;
+}
+
+bool CInspectorViewModel::CanSelectFolder() const noexcept
+{
+    return GetAllowed().bSelectFolder;
+}
+
+bool CInspectorViewModel::CanSelectCamera() const noexcept
+{
+    return GetAllowed().bSelectCamera;
+}
+
+bool CInspectorViewModel::CanStart() const noexcept
+{
+    return GetAllowed().bStart;
+}
+
+bool CInspectorViewModel::CanStop() const noexcept
+{
+    return GetAllowed().bStop;
+}
+
+bool CInspectorViewModel::CanChangeSettings() const noexcept
+{
+    return GetAllowed().bChangeSettings;
+}
+
+bool CInspectorViewModel::CanReinspect() const noexcept
+{
+    return GetAllowed().bReinspect;
+}
+
+bool CInspectorViewModel::CanSaveResults() const noexcept
+{
+    return GetAllowed().bSaveResults;
+}
+
+QString CInspectorViewModel::GetDatasetFolder() const
+{
+    return m_datasetFolder;
+}
+
+int CInspectorViewModel::GetSensitivity() const noexcept
+{
+    return m_sensitivity.value_or(CSensitivity{}).GetLevel();
+}
+
+CInspectionListModel* CInspectorViewModel::GetList() const noexcept
+{
+    return &m_parts.datasetList;
+}
+
+QString CInspectorViewModel::GetSummaryText() const
+{
+    const Summary& summary = m_parts.datasetList.GetSummary();
+    QString text = u"이미지 %1장 · 검사함 %2장"_s.arg(summary.imageCount).arg(summary.inspectedCount);
+    if (summary.okCount + summary.ngCount > 0)
+    {
+        text += u" · OK %1 · NG %2"_s.arg(summary.okCount).arg(summary.ngCount);
+    }
+
+    if (summary.notJudgedCount > 0)
+    {
+        text += u" · 판정 안 함 %1"_s.arg(summary.notJudgedCount);
+    }
+
+    if (summary.unreadableCount > 0)
+    {
+        text += u" · 읽지 못함 %1"_s.arg(summary.unreadableCount);
+    }
+
+    return text;
+}
+
+QString CInspectorViewModel::GetCaughtRateText() const
+{
+    return GetRateText(m_parts.datasetList.GetSummary().caught);
+}
+
+QString CInspectorViewModel::GetFalseAlarmRateText() const
+{
+    return GetRateText(m_parts.datasetList.GetSummary().falseAlarm);
+}
+
+QString CInspectorViewModel::GetRatesNoteText() const
+{
+    const Summary& summary = m_parts.datasetList.GetSummary();
+    const bool bAnyRead = summary.inspectedCount > summary.unreadableCount;
+    if (summary.caught || summary.falseAlarm || !bAnyRead)
+    {
+        return {};
+    }
+
+    return IsInspectedWithoutReference(m_parts.datasetList.GetItems()) ? u"검사 기준이 없어 비율을 계산하지 않습니다"_s : u"정답을 알 수 없어 비율은 계산하지 않습니다"_s;
+}
+
+QString CInspectorViewModel::GetStatusText() const
+{
+    return m_statusText;
+}
+
+QString CInspectorViewModel::GetProgressText() const
+{
+    if (m_reinspectionProgress)
+    {
+        return GetCountText(m_reinspectionProgress->done, m_reinspectionProgress->total);
+    }
+
+    const Summary& summary = m_parts.datasetList.GetSummary();
+    return summary.imageCount > 0 ? GetCountText(summary.inspectedCount, summary.imageCount) : QString{};
+}
+
+bool CInspectorViewModel::IsQuitPromptVisible() const noexcept
+{
+    return m_bQuitPromptVisible;
+}
+
+void CInspectorViewModel::QueueOnScreen(std::function<void()> show)
+{
+    QMetaObject::invokeMethod(this, std::move(show), Qt::QueuedConnection);
+}
+
+std::stop_source CInspectorViewModel::PostJob(CJobThread::Job job, std::function<void()> onFailed)
+{
+    const auto showFailure = [this, onFailed = std::move(onFailed)] {
+        onFailed();
+        m_parts.notice.Show(UnexpectedError{.logFile = m_logFile});
+    };
+    return m_jobThread.Post(std::move(job), [this, showFailure] { QueueOnScreen(showFailure); });
+}
+
+void CInspectorViewModel::BeginInspection(CJobThread::Job job)
+{
+    m_inspectionStop = PostJob(std::move(job), [this] { EndInspection(u"멈췄습니다."_s); });
+    ShowStatus(u"검사 중"_s);
+}
+
+void CInspectorViewModel::EndInspection(const QString& status)
+{
+    m_inspectionStop.reset();
+    m_reinspectionProgress.reset();
+    ShowStatus(status);
+    QuitWhenIdle();
+}
+
+void CInspectorViewModel::BeginListChange(CJobThread::Job job)
+{
+    ++m_iListChanges;
+    PostJob(std::move(job), [this] { EndListChange(); });
+    emit Changed();
+}
+
+void CInspectorViewModel::EndListChange()
+{
+    --m_iListChanges;
+    emit Changed();
+}
+
+void CInspectorViewModel::FinishStartUp(const std::optional<StartupOutcome>& outcome)
+{
+    if (outcome)
+    {
+        m_datasetFolder = outcome->settings.datasetFolder ? GetPathText(*outcome->settings.datasetFolder) : QString{};
+        if (!m_sensitivity)
+        {
+            m_sensitivity = outcome->settings.sensitivity;
+        }
+
+        m_parts.reference.SetInfo(Mode::Dataset, outcome->datasetReference);
+        m_parts.reference.SetInfo(Mode::Live, outcome->liveReference);
+        if (!outcome->notices.empty())
+        {
+            m_parts.notice.Show(outcome->notices.back());
+        }
+
+        if (m_parts.datasetList.GetItems().empty())
+        {
+            m_statusText = u"이미지 폴더를 고르면 시작할 수 있습니다."_s;
+        }
+    }
+
+    EndListChange();
+}
+
+void CInspectorViewModel::FinishFolderSelection(const std::filesystem::path& folder, const FolderSelectionOutcome& outcome)
+{
+    if (outcome.imageCount)
+    {
+        // It may be about the list that is gone now.
+        m_parts.notice.Clear();
+        m_datasetFolder = GetPathText(folder);
+        m_statusText = u"이미지 %1장을 찾았습니다."_s.arg(*outcome.imageCount);
+    }
+
+    if (outcome.notice)
+    {
+        m_parts.notice.Show(*outcome.notice);
+    }
+
+    EndListChange();
+}
+
+void CInspectorViewModel::FinishStart(const InspectionOutcome& outcome)
+{
+    if (outcome.notice)
+    {
+        m_parts.notice.Show(*outcome.notice);
+    }
+
+    EndInspection(outcome.bCompleted ? u"검사를 마쳤습니다."_s : u"멈췄습니다. 「시작」을 누르면 이어서 검사합니다."_s);
+}
+
+void CInspectorViewModel::FinishReinspection(bool bCompleted)
+{
+    const size_t imageCount = m_parts.datasetList.GetSummary().inspectedCount;
+    EndInspection(bCompleted ? u"%1장을 다시 검사했습니다 · 민감도 %2"_s.arg(imageCount).arg(GetSensitivity()) : u"멈췄습니다."_s);
+}
+
+void CInspectorViewModel::FinishSaving(const std::expected<std::filesystem::path, Notice>& result)
+{
+    if (!result)
+    {
+        m_parts.notice.Show(result.error());
+        return;
+    }
+
+    ShowStatus(u"결과를 저장했습니다: %1"_s.arg(GetPathText(*result)));
+}
+
+void CInspectorViewModel::OnNoticeAction(NoticeAction action)
+{
+    switch (action)
+    {
+    case NoticeAction::SelectFolder:
+        emit FolderDialogRequested();
+        break;
+    case NoticeAction::CreateReference:
+        emit ReferenceDialogRequested();
+        break;
+    case NoticeAction::ShowInList:
+        m_parts.selection.SelectFirstUnreadable();
+        break;
+    case NoticeAction::SaveAgain:
+        SaveResults();
+        break;
+    case NoticeAction::FindCameras: // Only notices of the live mode ask for this one and the next.
+    case NoticeAction::Restart:
+    case NoticeAction::Close:
+        break;
+    }
+}
+
+void CInspectorViewModel::OnCreatingChanged()
+{
+    // Without a problem in its window, somebody cancelled the reference. If it was made all the same, `Created` follows and tells so.
+    if (!m_parts.reference.IsCreating() && m_parts.reference.GetErrorText().isEmpty())
+    {
+        ShowStatus(u"검사 기준 만들기를 취소했습니다. 전에 쓰던 검사 기준은 그대로입니다."_s);
+    }
+
+    QuitWhenIdle();
+}
+
+void CInspectorViewModel::OnReferenceCreated(const QString& status)
+{
+    ShowStatus(CanReinspect() ? status + u" 「다시 검사」를 누르면 지금 목록을 판정합니다."_s : status);
+}
+
+void CInspectorViewModel::QuitWhenIdle()
+{
+    if (m_bQuitting && !IsInspecting() && !m_parts.reference.IsCreating())
+    {
+        emit ReadyToQuit();
+    }
+}
+
+void CInspectorViewModel::ShowStatus(const QString& text)
+{
+    m_statusText = text;
+    emit Changed();
+}
+
+AllowedActions CInspectorViewModel::GetAllowed() const noexcept
+{
+    const Summary& summary = m_parts.datasetList.GetSummary();
+    // A job that needs the list would run after the one that replaces it, and find other images than those on the screen.
+    const bool bListStays = m_iListChanges == 0;
+
+    return GetAllowedActions({
+        .mode = Mode::Dataset,
+        .bCameraSdk = m_bCameraSdk,
+        .bInspecting = IsInspecting(),
+        .bSearching = false,
+        .bCameraSelected = false,
+        .bReference = m_parts.reference.Has(Mode::Dataset),
+        .imageCount = bListStays ? summary.imageCount : 0,
+        .inspectedCount = bListStays ? summary.inspectedCount : 0,
+    });
+}
