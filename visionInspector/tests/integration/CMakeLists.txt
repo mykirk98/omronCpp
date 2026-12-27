@@ -10,12 +10,15 @@ list(FILTER INTEGRATION_TEST_SOURCES EXCLUDE REGEX "^screen/")
 add_executable(vision_integration_tests ${INTEGRATION_TEST_SOURCES})
 target_link_libraries(vision_integration_tests PRIVATE visionStorage visionTestSupport GTest::gmock_main)
 # The limit is there to end a test that hangs, not one that is slow on a busy computer.
-gtest_discover_tests(vision_integration_tests TEST_FILTER "-CMetalNutAcceptanceTest.*" PROPERTIES TIMEOUT 120)
+gtest_discover_tests(vision_integration_tests TEST_FILTER "-CMetalNutAcceptanceTest.*:CMetalNutDatasetModeTest.*" PROPERTIES TIMEOUT 120)
 
-# One entry for all tests of this suite, because each process makes the same
-# reference again. It uses every processor core, so nothing else runs meanwhile.
-add_test(NAME CMetalNutAcceptanceTest COMMAND vision_integration_tests "--gtest_filter=CMetalNutAcceptanceTest.*")
-set_tests_properties(CMetalNutAcceptanceTest PROPERTIES
-    TIMEOUT 600
-    RUN_SERIAL TRUE
-    SKIP_REGULAR_EXPRESSION "\\[  SKIPPED \\]")
+# The suites that need the MVTec AD dataset. Each has one entry for all its tests,
+# because each process makes the same reference again. They use every processor
+# core, so nothing else runs meanwhile.
+foreach(DATASET_SUITE CMetalNutAcceptanceTest CMetalNutDatasetModeTest)
+    add_test(NAME ${DATASET_SUITE} COMMAND vision_integration_tests "--gtest_filter=${DATASET_SUITE}.*")
+    set_tests_properties(${DATASET_SUITE} PROPERTIES
+        TIMEOUT 600
+        RUN_SERIAL TRUE
+        SKIP_REGULAR_EXPRESSION "\\[  SKIPPED \\]")
+endforeach()
