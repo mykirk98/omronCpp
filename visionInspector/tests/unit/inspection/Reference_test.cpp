@@ -14,6 +14,7 @@
 
 #include "Comparison.h"
 #include "LocalTime.h"
+#include "MapCompare.h"
 #include "SampleReference.h"
 
 static constexpr double NOT_A_NUMBER = std::numeric_limits<double>::quiet_NaN();
@@ -35,11 +36,6 @@ static std::string FindWrongValue(const std::function<void(ReferenceData&)>& cha
 static std::string FindWrongTime(const std::function<void(LocalTime&)>& change)
 {
     return FindWrongValue([&change](ReferenceData& data) { change(data.createdAt); });
-}
-
-static bool AreSame(const cv::Mat& left, const cv::Mat& right)
-{
-    return left.size() == right.size() && left.type() == right.type() && cv::norm(left, right, cv::NORM_INF) == 0.0;
 }
 
 static cv::Mat MakeLightness(float lightness)

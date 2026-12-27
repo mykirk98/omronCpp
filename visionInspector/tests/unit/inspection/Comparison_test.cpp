@@ -7,19 +7,14 @@
 #include <gtest/gtest.h>
 #include <opencv2/core.hpp>
 
+#include "MapCompare.h"
+
 static constexpr int IMAGE_SIZE = 700;
 static constexpr int MAP_LENGTH = 350;
 
 static cv::Mat MakeImage(const cv::Scalar& color)
 {
     return cv::Mat{IMAGE_SIZE, IMAGE_SIZE, CV_8UC3, color};
-}
-
-static cv::Mat GetChannel(const cv::Mat& values, int iChannel)
-{
-    cv::Mat channel;
-    cv::extractChannel(values, channel, iChannel);
-    return channel;
 }
 
 static double GetLargestDifference(const cv::Mat& left, const cv::Mat& right, const cv::Mat& mask = {})

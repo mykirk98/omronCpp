@@ -1,82 +1,29 @@
 #include "SettingsFile.h"
 
-#include <cstdlib>
 #include <expected>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 #include <optional>
 #include <ostream>
 #include <string>
-#include <vector>
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
-#include <unistd.h>
 
 #include "Mode.h"
-#include "Sensitivity.h"
+#include "SampleSettings.h"
 #include "Settings.h"
+#include "TempFolder.h"
 
 using testing::ElementsAre;
 using testing::Eq;
-using testing::FieldsAre;
 using testing::HasSubstr;
 using testing::Optional;
 using testing::StartsWith;
 
-static CSensitivity MakeSensitivity(int iLevel)
-{
-    return CSensitivity::FromLevel(iLevel).value();
-}
-
-/** @brief Make settings of which every value differs from the initial one. */
-static Settings MakeUsedSettings()
-{
-    return Settings{.mode = Mode::Live, .datasetFolder = "/images/metal_nut", .cameraSerial = "SERIAL_A", .sensitivity = MakeSensitivity(8)};
-}
-
-/** @brief Match settings by all their values; a new value in `Settings` breaks the build here. */
-static testing::Matcher<const Settings&> Equals(const Settings& expected)
-{
-    return FieldsAre(expected.mode, expected.datasetFolder, expected.cameraSerial, expected.sensitivity);
-}
-
-static std::string ReadText(const std::filesystem::path& file)
-{
-    std::ifstream stream{file, std::ios::binary};
-    return std::string(std::istreambuf_iterator<char>{stream}, std::istreambuf_iterator<char>{});
-}
-
-static std::vector<std::string> ListNames(const std::filesystem::path& folder)
-{
-    std::vector<std::string> names;
-    for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator{folder})
-    {
-        names.push_back(entry.path().filename().string());
-    }
-
-    return names;
-}
-
 class CSettingsFileTest : public testing::Test
 {
 protected:
-    void SetUp() override
-    {
-        // ctest runs tests at the same time, so each gets a folder of its own.
-        std::string sFolder = std::filesystem::path{testing::TempDir()} / "vision-settings-file-XXXXXX";
-        ASSERT_NE(mkdtemp(sFolder.data()), nullptr);
-        m_folder = sFolder;
-        m_programFolder = m_folder / "VisionInspector";
-        m_file = m_programFolder / "settings.json";
-    }
-
-    void TearDown() override
-    {
-        std::filesystem::remove_all(m_folder);
-    }
-
     /** @brief Load like the next start of the program, which knows nothing but the file. */
     [[nodiscard]] std::expected<std::optional<Settings>, std::string> Load() const
     {
@@ -95,9 +42,10 @@ protected:
         std::ofstream{m_file, std::ios::binary} << sText;
     }
 
-    std::filesystem::path m_folder;
-    std::filesystem::path m_programFolder;
-    std::filesystem::path m_file;
+    const CTempFolder m_tempFolder;
+    const std::filesystem::path m_folder = m_tempFolder.GetPath();
+    const std::filesystem::path m_programFolder = m_folder / "VisionInspector";
+    const std::filesystem::path m_file = m_programFolder / "settings.json";
 };
 
 TEST_F(CSettingsFileTest, shouldHaveNoSettingsBeforeTheFirstSave)

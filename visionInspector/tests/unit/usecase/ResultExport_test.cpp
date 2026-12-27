@@ -11,7 +11,6 @@
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
-#include <opencv2/core/types.hpp>
 
 #include "FakeClock.h"
 #include "FakeLogger.h"
@@ -24,7 +23,9 @@
 #include "LocalTime.h"
 #include "Notice.h"
 #include "Reference.h"
+#include "SampleItems.h"
 #include "SampleReference.h"
+#include "SampleResults.h"
 #include "Sensitivity.h"
 #include "StorageFailure.h"
 #include "VerdictBasis.h"
@@ -34,24 +35,10 @@ using testing::FieldsAre;
 using testing::IsEmpty;
 
 static constexpr LocalTime NOW{.iYear = 2026, .iMonth = 12, .iDay = 27, .iHour = 13, .iMinute = 3, .iSecond = 26, .iUtcOffsetMinutes = 540};
-static const cv::Size IMAGE_SIZE{700, 700};
-static const DefectRegion REGION{.outline = {{0.0F, 0.0F}, {5.0F, 0.0F}, {0.0F, 5.0F}}, .iArea = 12};
-static const CInspectionResult OK = CInspectionResult::Ok(IMAGE_SIZE);
-static const CInspectionResult UNREADABLE = CInspectionResult::Unreadable();
 
 static CInspectionResult MakeNg(size_t defectCount)
 {
     return CInspectionResult::Ng(IMAGE_SIZE, std::vector<DefectRegion>(defectCount, REGION));
-}
-
-static CInspectionResult MakeNotJudged(NotJudgedReason reason)
-{
-    return CInspectionResult::NotJudged(reason, IMAGE_SIZE);
-}
-
-static InspectionItem MakeItem(const std::string& sName, std::optional<Truth> truth = std::nullopt)
-{
-    return InspectionItem{.file = "/images/" + sName, .sName = sName, .truth = truth, .capturedAt = std::nullopt, .result = std::nullopt};
 }
 
 /** @brief Make a basis with a reference of the given name, or without a reference when there is no name. */
@@ -119,7 +106,7 @@ TEST_F(CResultExportTest, shouldSaveEveryValueOfImagesJudgedByAReference)
 {
     Fill({MakeItem("good/1.png", Truth::Good), MakeItem("bent/1.png", Truth::Defect), MakeItem("bent/2.png", Truth::Defect), MakeItem("3.png"), MakeItem("good/4.png", Truth::Good)},
          MakeBasis(7, "너트"),
-         {OK, MakeNg(3), MakeNotJudged(NotJudgedReason::SizeDiffers), MakeNotJudged(NotJudgedReason::PartNotFound), UNREADABLE});
+         {OK, MakeNg(3), SIZE_DIFFERS, PART_NOT_FOUND, UNREADABLE});
 
     EXPECT_THAT(SaveRows(), ElementsAre(FieldsAre(1U, "/images/good/1.png", Verdict::Ok, std::nullopt, 0U, Truth::Good, 7, "너트"),
                                         FieldsAre(2U, "/images/bent/1.png", Verdict::Ng, std::nullopt, 3U, Truth::Defect, 7, "너트"),
@@ -130,7 +117,7 @@ TEST_F(CResultExportTest, shouldSaveEveryValueOfImagesJudgedByAReference)
 
 TEST_F(CResultExportTest, shouldLeaveTheReferenceNameEmptyWithoutAReference)
 {
-    Fill({MakeItem("1.png")}, MakeBasis(2), {MakeNotJudged(NotJudgedReason::NoReference)});
+    Fill({MakeItem("1.png")}, MakeBasis(2), {NO_REFERENCE});
 
     EXPECT_THAT(SaveRows(), ElementsAre(FieldsAre(1U, "/images/1.png", Verdict::NotJudged, NotJudgedReason::NoReference, 0U, std::nullopt, 2, "")));
 }

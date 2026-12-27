@@ -1,31 +1,22 @@
 #include "AtomicWrite.h"
 
-#include <csignal>
 #include <cstddef>
-#include <cstdlib>
 #include <expected>
 #include <filesystem>
 #include <fstream>
-#include <iterator>
 #include <stdexcept>
 #include <string>
-#include <vector>
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
-#include <sys/resource.h>
-#include <unistd.h>
+
+#include "FullDisk.h"
+#include "TempFolder.h"
 
 using testing::ElementsAre;
 using testing::IsEmpty;
 using testing::StartsWith;
 using testing::UnorderedElementsAre;
-
-static std::string ReadText(const std::filesystem::path& file)
-{
-    std::ifstream stream{file, std::ios::binary};
-    return std::string(std::istreambuf_iterator<char>{stream}, std::istreambuf_iterator<char>{});
-}
 
 static bool WriteText(const std::filesystem::path& file, const std::string& sText)
 {
@@ -55,67 +46,12 @@ static std::expected<void, std::string> WritePartAndThrow(const std::filesystem:
     throw std::runtime_error{"disk full"};
 }
 
-static std::vector<std::string> ListNames(const std::filesystem::path& folder)
-{
-    std::vector<std::string> names;
-    for (const std::filesystem::directory_entry& entry : std::filesystem::directory_iterator{folder})
-    {
-        names.push_back(entry.path().filename().string());
-    }
-
-    return names;
-}
-
-/**
- * @brief Lets this process write only a few bytes to a file while this object lives, as if the disk were full.
- */
-class CFullDisk final
-{
-public:
-    CFullDisk()
-        : m_fnOldHandler{std::signal(SIGXFSZ, SIG_IGN)} // The signal would end the process before the write could fail.
-    {
-        getrlimit(RLIMIT_FSIZE, &m_oldLimit);
-        rlimit limit = m_oldLimit;
-        limit.rlim_cur = 10;
-        setrlimit(RLIMIT_FSIZE, &limit);
-    }
-
-    ~CFullDisk()
-    {
-        setrlimit(RLIMIT_FSIZE, &m_oldLimit);
-        std::signal(SIGXFSZ, m_fnOldHandler);
-    }
-
-    CFullDisk(const CFullDisk&) = delete;
-    CFullDisk& operator=(const CFullDisk&) = delete;
-    CFullDisk(CFullDisk&&) = delete;
-    CFullDisk& operator=(CFullDisk&&) = delete;
-
-private:
-    void (*m_fnOldHandler)(int);
-    rlimit m_oldLimit{};
-};
-
 class CAtomicWriteTest : public testing::Test
 {
 protected:
-    void SetUp() override
-    {
-        // ctest runs tests at the same time, so each gets a folder of its own.
-        std::string sFolder = std::filesystem::path{testing::TempDir()} / "vision-atomic-write-XXXXXX";
-        ASSERT_NE(mkdtemp(sFolder.data()), nullptr);
-        m_folder = sFolder;
-        m_target = m_folder / "dataset.yml.gz";
-    }
-
-    void TearDown() override
-    {
-        std::filesystem::remove_all(m_folder);
-    }
-
-    std::filesystem::path m_folder;
-    std::filesystem::path m_target;
+    const CTempFolder m_tempFolder;
+    const std::filesystem::path m_folder = m_tempFolder.GetPath();
+    const std::filesystem::path m_target = m_folder / "dataset.yml.gz";
 };
 
 TEST_F(CAtomicWriteTest, shouldWriteANewFile)
@@ -260,7 +196,7 @@ TEST_F(CAtomicWriteTest, shouldKeepTheFileBeforeWhenTheDiskGetsFull)
         const std::string sText(size, 'a');
         std::expected<void, std::string> result;
         {
-            const CFullDisk fullDisk;
+            const CFullDisk fullDisk{10};
             result = files::WriteTextAtomically(m_target, sText);
         }
 
