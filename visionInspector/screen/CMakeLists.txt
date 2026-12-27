@@ -8,6 +8,8 @@ foreach(QML_FILE IN LISTS SCREEN_QML_FILES)
     get_filename_component(QML_FILE_NAME "${QML_FILE}" NAME)
     set_source_files_properties("${QML_FILE}" PROPERTIES QT_RESOURCE_ALIAS "${QML_FILE_NAME}")
 endforeach()
+# Theme.qml is one object for all files. Qt wants to be told so here as well.
+set_source_files_properties(qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
 qt_add_library(visionScreen STATIC)
 # An executable that shows the QML files also links visionScreenplugin, which this makes.
