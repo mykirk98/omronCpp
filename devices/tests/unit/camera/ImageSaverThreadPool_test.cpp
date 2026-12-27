@@ -1,5 +1,6 @@
 #include "ImageSaverThreadPool.h"
 
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -46,9 +47,19 @@ protected:
         return m_log.GetLines();
     }
 
+    /**
+     * @brief Get the file that belongs to a frame.
+     * @param frameID Number of the frame
+     * @return Path of the file, which exists once the frame is saved
+     */
+    std::filesystem::path GetFile(uint64_t frameID) const
+    {
+        return GetImageFile(m_folder.GetPath(), m_known, frameID);
+    }
+
     const CCapturedLog m_log;
     const KnownCamera m_known{GetKnownCamera()};
-    const CImageFolder m_folder{m_known};
+    const CImageFolder m_folder;
     CFakeCamera m_device{m_known.sSerialNumber, m_known.sHostAddress};
     std::shared_ptr<CThreadSafeQueue<FrameData>> m_pFrameQueue{std::make_shared<CThreadSafeQueue<FrameData>>()};
     CGigECamera m_camera{"", m_log.GetLogger()};
@@ -61,21 +72,21 @@ TEST_F(CImageSaverThreadPoolTest, shouldSaveEachFrameUnderItsNumber)
 
     SaveWaitingFrames();
 
-    EXPECT_THAT(m_folder.LoadPixels(1), Each(1));
-    EXPECT_THAT(m_folder.LoadPixels(2), Each(2));
+    EXPECT_THAT(LoadPixels(GetFile(1)), Each(1));
+    EXPECT_THAT(LoadPixels(GetFile(2)), Each(2));
 }
 
 TEST_F(CImageSaverThreadPoolTest, shouldReportImageThatCannotBeSaved)
 {
-    std::filesystem::create_directories(m_folder.GetFile(1)); // a folder is in the way of the file
+    std::filesystem::create_directories(GetFile(1)); // a folder is in the way of the file
     m_device.DeliverImage(1, StPFNC_Mono8);
     m_device.DeliverImage(2, StPFNC_Mono8);
 
     const std::vector<std::string> lines = SaveWaitingFrames();
 
-    EXPECT_THAT(lines, Contains(AllOf(StartsWith("[error] "), HasSubstr("Failed to save " + m_folder.GetFile(1).string()))).Times(1));
-    EXPECT_THAT(lines, Not(Contains(HasSubstr("Saved: " + m_folder.GetFile(1).string()))));
-    EXPECT_THAT(lines, Contains(AllOf(StartsWith("[debug] "), HasSubstr("Saved: " + m_folder.GetFile(2).string()))));
+    EXPECT_THAT(lines, Contains(AllOf(StartsWith("[error] "), HasSubstr("Failed to save " + GetFile(1).string()))).Times(1));
+    EXPECT_THAT(lines, Not(Contains(HasSubstr("Saved: " + GetFile(1).string()))));
+    EXPECT_THAT(lines, Contains(AllOf(StartsWith("[debug] "), HasSubstr("Saved: " + GetFile(2).string()))));
 }
 
 TEST_F(CImageSaverThreadPoolTest, shouldReportImageThatCannotBeConverted)
@@ -96,7 +107,7 @@ TEST_F(CImageSaverThreadPoolTest, shouldStillSaveAfterSecondStart)
     m_device.DeliverImage(1, StPFNC_Mono8);
     saver.Stop();
 
-    EXPECT_THAT(m_folder.LoadPixels(1), Each(1));
+    EXPECT_THAT(LoadPixels(GetFile(1)), Each(1));
 }
 
 TEST_F(CImageSaverThreadPoolTest, shouldKeepWaitingFramesWhenNotStarted)

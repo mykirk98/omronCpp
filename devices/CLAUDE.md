@@ -60,7 +60,11 @@ A function that returns its failure (`CGigECamera::Initialize`, `StartAcquisitio
 
 **Save directory:**
 `app/main.cpp` passes `HOME_PC_DIRECTORY` (`camera/config.h`) to `CGigEManager` after `path::ExpandHome`
-replaces its leading `~` with the `HOME` environment variable. The SDK creates missing folders when it saves an image.
+replaces its leading `~` with the `HOME` environment variable. Each `CGigEManager::StartAll` creates a new folder in it,
+named after the local time, and all cameras save there: `2026-12-27_13-03-26/<camera name>/<serial number>-<frame number>.bmp`.
+A second start in the same second gets `-2` behind the time, the next one `-3`. The cameras count their frames from 1 again
+after every start, so without these folders a new capture would overwrite the images of the one before.
+The SDK creates the folder of each camera when it saves an image.
 
 **Tests without hardware:**
 `tests/unit/camera/FakeCamera.h` simulates a camera behind the SDK interfaces, and

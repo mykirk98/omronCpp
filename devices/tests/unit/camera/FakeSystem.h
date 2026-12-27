@@ -1,20 +1,24 @@
 #pragma once
 
+#include <functional>
+#include <initializer_list>
+#include <vector>
+
 #include <gmock/gmock.h>
 
 #include "FakeCamera.h"
 #include "StApiMocks.h"
 
 /**
- * @brief System of the SDK with one network interface, simulated in memory. While it exists, `CGigEManager` searches it instead of the real network.
+ * @brief System of the SDK with one network interface for each camera, simulated in memory. While it exists, `CGigEManager` searches it instead of the real network.
  */
 class CFakeSystem final
 {
 public:
     /**
-     * @param camera Camera at the network interface, which must outlive the system
+     * @param cameras Cameras, one at each network interface, which must outlive the system
      */
-    explicit CFakeSystem(CFakeCamera& camera);
+    explicit CFakeSystem(std::initializer_list<std::reference_wrapper<CFakeCamera>> cameras);
     ~CFakeSystem();
 
     CFakeSystem(const CFakeSystem&) = delete;
@@ -29,6 +33,7 @@ public:
     StApi::IStSystemReleasable* Open();
 
 private:
+    const std::vector<std::reference_wrapper<CFakeCamera>> m_cameras;
     testing::NiceMock<CMockSystem> m_system;
     bool m_bOpen{false};
 };
