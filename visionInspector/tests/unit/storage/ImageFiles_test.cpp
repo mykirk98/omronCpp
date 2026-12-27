@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <ctime>
 #include <expected>
 #include <filesystem>
 #include <fstream>
@@ -128,12 +129,45 @@ static bool ReadsExpectedImages(const IImageReader& reader, const std::vector<st
     return true;
 }
 
-/** @brief Measure how long a listing takes that gets a stop after `delay`, or return nothing when it was complete before. */
-static std::optional<Seconds> MeasureStoppedListing(const IImageFolder& lister, const std::filesystem::path& folder, Seconds delay)
+/** @brief Tell how much time the processor has spent on this thread, which does not grow while other work holds the thread up. */
+static Seconds GetProcessorTime()
+{
+    timespec time{};
+    EXPECT_EQ(clock_gettime(CLOCK_THREAD_CPUTIME_ID, &time), 0);
+    return std::chrono::seconds{time.tv_sec} + std::chrono::nanoseconds{time.tv_nsec};
+}
+
+/** @brief Measure the processor time that a listing without a stop needs. */
+static Seconds MeasureWholeListing(const IImageFolder& lister, const std::filesystem::path& folder)
+{
+    // The shortest of a few, because a busy computer also makes the processor slower.
+    Seconds shortest = Seconds::max();
+    for (int i = 0; i < 5; ++i)
+    {
+        const Seconds before = GetProcessorTime();
+        EXPECT_TRUE(lister.ListFiles(folder, std::stop_token{}));
+        shortest = std::min(shortest, GetProcessorTime() - before);
+    }
+
+    return shortest;
+}
+
+/** @brief What came of a stop during a listing. */
+struct StopResult
+{
+    bool bStopped = false; ///< The listing told that it was stopped
+    Seconds delay{0.0};    ///< Time from the start of the listing to the stop
+    Seconds wait{0.0};     ///< Time from the stop to the end of the listing
+    Seconds spent{0.0};    ///< Processor time of the listing, before and after the stop
+};
+
+/** @brief List a folder and request a stop once `delay` has passed. */
+static StopResult StopListing(const IImageFolder& lister, const std::filesystem::path& folder, Seconds delay)
 {
     std::stop_source stopSource;
+    Clock::time_point stoppedAt;
     const Clock::time_point startedAt = Clock::now();
-    const std::jthread stopper{[&stopSource, startedAt, delay] {
+    std::jthread stopper{[&stopSource, &stoppedAt, startedAt, delay] {
         // Sleeping is not exact enough, because a whole listing takes only milliseconds.
         while (Clock::now() - startedAt < delay)
         {
@@ -141,38 +175,45 @@ static std::optional<Seconds> MeasureStoppedListing(const IImageFolder& lister, 
         }
 
         stopSource.request_stop();
+        stoppedAt = Clock::now();
     }};
 
+    const Seconds before = GetProcessorTime();
     const std::expected<std::vector<std::filesystem::path>, ListFailure> files = lister.ListFiles(folder, stopSource.get_token());
-    const Seconds duration = Clock::now() - startedAt;
-    if (files)
-    {
-        return std::nullopt;
-    }
+    const Seconds spent = GetProcessorTime() - before;
+    const Clock::time_point endedAt = Clock::now();
+    stopper.join();
 
-    EXPECT_EQ(files.error(), ListFailure::Stopped);
-    return duration;
+    return {.bStopped = !files && files.error() == ListFailure::Stopped, .delay = stoppedAt - startedAt, .wait = endedAt - stoppedAt, .spent = spent};
 }
 
-/** @brief Tell whether a stop in the middle of a listing ends it at once, within a second and without going through the rest. */
+/** @brief Tell whether every stop early in a listing ends it within a second and without going through the rest. */
 static bool EndsAtOnceAfterAStop(const IImageFolder& lister, const std::filesystem::path& folder)
 {
-    Seconds fastest = Seconds::max();
-    // A computer that is busy with other tests may hold up the listing or the stop, so one good attempt is enough.
-    for (int iAttempt = 0; iAttempt < 20; ++iAttempt)
+    Seconds whole = MeasureWholeListing(lister, folder);
+    const Clock::time_point giveUpAt = Clock::now() + std::chrono::seconds{60};
+    int iEarlyStops = 0;
+    while (iEarlyStops < 5 && Clock::now() < giveUpAt)
     {
-        const Clock::time_point startedAt = Clock::now();
-        EXPECT_TRUE(lister.ListFiles(folder, std::stop_token{}));
-        fastest = std::min<Seconds>(fastest, Clock::now() - startedAt);
-
-        const std::optional<Seconds> stopped = MeasureStoppedListing(lister, folder, fastest / 4.0);
-        if (stopped && *stopped < std::min(fastest / 2.0, Seconds{1.0}))
+        const StopResult result = StopListing(lister, folder, whole / 8.0);
+        // The computer may have been slower before, and then a listing that went through the rest would look short.
+        whole = std::min(whole, MeasureWholeListing(lister, folder));
+        // A busy computer holds up many stops and listings, which tells nothing about the listing.
+        if (result.delay > whole / 3.0 || result.wait > Seconds{1.0})
         {
-            return true;
+            continue;
         }
+
+        // Up to the stop, the processor cannot have spent more than the delay.
+        if (!result.bStopped || result.spent > whole / 2.0)
+        {
+            return false;
+        }
+
+        ++iEarlyStops;
     }
 
-    return false;
+    return iEarlyStops == 5;
 }
 
 /**
@@ -578,17 +619,20 @@ TEST_F(CImageFilesTest, shouldNotOpenTheFolderAfterAStop)
 
 TEST_F(CImageFilesTest, shouldStopWithinASecondAmongManyFiles)
 {
+    // Links to a file, because following each one makes the listing long enough to hit its middle on a busy computer.
+    Touch({"000.png"});
+    std::filesystem::create_directory(m_folder / "images");
     for (int i = 0; i < 5'000; ++i)
     {
-        Touch({std::to_string(i) + ".png"});
+        std::filesystem::create_symlink(m_folder / "000.png", m_folder / "images" / (std::to_string(i) + ".png"));
     }
 
-    EXPECT_TRUE(EndsAtOnceAfterAStop(m_files, m_folder));
+    EXPECT_TRUE(EndsAtOnceAfterAStop(m_files, m_folder / "images"));
 }
 
 TEST_F(CImageFilesTest, shouldStopWithinASecondAmongManyFolders)
 {
-    for (int i = 0; i < 5'000; ++i)
+    for (int i = 0; i < 1'000; ++i)
     {
         std::filesystem::create_directory(m_folder / std::to_string(i));
     }

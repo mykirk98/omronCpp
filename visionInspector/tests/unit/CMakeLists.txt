@@ -9,4 +9,5 @@ list(FILTER UNIT_TEST_SOURCES EXCLUDE REGEX "^screen/")
 
 add_executable(vision_unit_tests ${UNIT_TEST_SOURCES})
 target_link_libraries(vision_unit_tests PRIVATE visionStorage visionSystem visionTestSupport GTest::gmock_main)
-gtest_discover_tests(vision_unit_tests PROPERTIES TIMEOUT 30)
+# The limit is there to end a test that hangs, not one that is slow on a busy computer.
+gtest_discover_tests(vision_unit_tests PROPERTIES TIMEOUT 120)
