@@ -5,6 +5,7 @@
 #include <latch>
 #include <memory>
 #include <optional>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -170,6 +171,60 @@ TEST_F(CSelectionViewModelTest, shouldShowACapturedImageOnceItIsInspected)
 
     Judge(1, NG);
     EXPECT_THAT(TakeChanges(), ElementsAre("1 2.bmp NG"));
+}
+
+TEST_F(CSelectionViewModelTest, shouldGoStraightToTheNewestOfManyInspectedImages)
+{
+    Replace({MakeItem("a.png"), MakeItem("b.png"), MakeItem("c.png"), MakeItem("d.png")});
+
+    m_session.SetResult(0, OK);
+    m_session.SetResult(1, OK);
+    m_session.SetResult(2, NG);
+    QCoreApplication::processEvents();
+    EXPECT_THAT(TakeChanges(), ElementsAre("2 c.png NG"));
+
+    // The newest one need not be the last of the list.
+    m_session.SetResult(3, OK);
+    m_session.SetResult(1, NG);
+    QCoreApplication::processEvents();
+    EXPECT_EQ(GetShown(m_viewModel), "1 b.png NG");
+}
+
+TEST_F(CSelectionViewModelTest, shouldGoToTheNewestInspectedOneOfManyCapturedImages)
+{
+    Replace({});
+
+    m_session.Append(MakeItem("1.bmp", std::nullopt, OK));
+    m_session.Append(MakeItem("2.bmp", std::nullopt, NG));
+    m_session.Append(MakeItem("3.bmp"));
+    m_session.Append(MakeItem("4.bmp"));
+    QCoreApplication::processEvents();
+
+    EXPECT_THAT(TakeChanges(), ElementsAre("1 2.bmp NG"));
+}
+
+TEST_F(CSelectionViewModelTest, shouldTellTheNewVerdictOfTheSelectedImageWhereverItIsAmongMany)
+{
+    const std::vector<InspectionItem> items{MakeItem("a.png"), MakeItem("b.png"), MakeItem("c.png"), MakeItem("d.png"), MakeItem("e.png")};
+    std::vector<std::string> shown;
+    for (int iSelected = 0; iSelected < 5; ++iSelected)
+    {
+        Replace({});
+        Replace(items);
+        m_viewModel.Select(iSelected);
+        TakeChanges();
+
+        m_session.SetResult(1, OK);
+        m_session.SetResult(2, NG);
+        m_session.SetResult(3, UNREADABLE);
+        QCoreApplication::processEvents();
+
+        const std::vector<std::string> changes = TakeChanges();
+        shown.insert(shown.end(), changes.begin(), changes.end());
+    }
+
+    // The first and the last image of the list got no verdict.
+    EXPECT_THAT(shown, ElementsAre("1 b.png OK", "2 c.png NG", "3 d.png 읽지 못함"));
 }
 
 TEST_F(CSelectionViewModelTest, shouldStayOnTheSelectedImageUntilTheNextStart)
@@ -341,7 +396,7 @@ TEST_F(CSelectionViewModelTest, shouldFollowAgainWhenTheSelectedImageDisappears)
     m_session.Append(MakeItem("new/2.bmp", std::nullopt, NG));
     QCoreApplication::processEvents();
 
-    EXPECT_THAT(TakeChanges(), ElementsAre("0 new/1.bmp OK", "1 new/2.bmp NG"));
+    EXPECT_THAT(TakeChanges(), ElementsAre("1 new/2.bmp NG"));
 }
 
 TEST_F(CSelectionViewModelTest, shouldIgnoreAPositionOutsideTheList)
@@ -488,6 +543,80 @@ TEST_F(CSelectionViewModelTest, shouldChangeTheImageAtOnceWhileAnotherIsBeingIns
 
     QCoreApplication::processEvents();
     EXPECT_THAT(TakeChanges(), IsEmpty());
+}
+
+/** @brief Pick a number below `count` at random. */
+static size_t Pick(std::mt19937& random, size_t count)
+{
+    return std::uniform_int_distribution<size_t>{0, count - 1}(random);
+}
+
+/** @brief Add a line to a list or judge one, as picked at random. */
+static void ChangeLineAtRandom(CInspectionSession& session, std::mt19937& random)
+{
+    const std::vector<CInspectionResult> results{OK, NG, SIZE_DIFFERS, UNREADABLE};
+    const size_t action = Pick(random, 6);
+    const std::string sName = std::format("{}.bmp", session.GetItems().size() + 1);
+    if (action == 0)
+    {
+        session.Append(MakeItem(sName));
+    }
+    else if (action == 1)
+    {
+        session.Append(MakeItem(sName, std::nullopt, results[Pick(random, results.size())]));
+    }
+    else
+    {
+        session.SetResult(Pick(random, session.GetItems().size()), results[Pick(random, results.size())]);
+    }
+}
+
+/** @brief Change a list at random, let the changes appear one by one or all at once, and write which image is shown in the end. */
+static std::string ShowRandomChanges(unsigned int uSeed, bool bOneByOne)
+{
+    std::mt19937 random{uSeed};
+    CInspectionListModel list;
+    CInspectionSession session{list};
+    session.Replace({MakeItem("a.png"), MakeItem("b.png", std::nullopt, OK), MakeItem("c.png"), MakeItem("d.png", std::nullopt, NG), MakeItem("e.png")});
+    QCoreApplication::processEvents();
+    CSelectionViewModel viewModel{list};
+    if (Pick(random, 2) == 0)
+    {
+        viewModel.Select(static_cast<int>(Pick(random, 5)));
+    }
+
+    // The whole list changes only at the beginning, because nobody needs to see what happened before that.
+    if (const size_t change = Pick(random, 3); change == 0)
+    {
+        session.Replace({MakeItem("a.png"), MakeItem("b.png"), MakeItem("c.png")});
+    }
+    else if (change == 1)
+    {
+        session.ReplaceResults({NG, OK}, {.pReference = nullptr, .sensitivity = CSensitivity{}});
+    }
+    for (size_t changeCount = Pick(random, 8); changeCount > 0; --changeCount)
+    {
+        if (bOneByOne)
+        {
+            QCoreApplication::processEvents();
+        }
+        ChangeLineAtRandom(session, random);
+    }
+    QCoreApplication::processEvents();
+
+    EXPECT_EQ(GetNames(list.GetItems()), GetNames(session.GetItems()));
+    EXPECT_EQ(GetResults(list.GetItems()), GetResults(session.GetItems()));
+    EXPECT_EQ(list.GetSummary().inspectedCount, session.GetSummary().inspectedCount);
+    EXPECT_EQ(list.GetSummary().ngCount, session.GetSummary().ngCount);
+    return GetShown(viewModel);
+}
+
+TEST(SelectionViewModelTest, shouldShowTheSameAfterManyChangesAtOnceAsAfterEachOne)
+{
+    for (unsigned int uSeed = 0; uSeed < 2000; ++uSeed)
+    {
+        ASSERT_EQ(ShowRandomChanges(uSeed, false), ShowRandomChanges(uSeed, true)) << "with the seed " << uSeed;
+    }
 }
 
 /** @brief Show one image and let `getText` write what the view model has of it. */

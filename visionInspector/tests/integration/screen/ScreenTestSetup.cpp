@@ -617,8 +617,9 @@ void CScreenTestSetup::qmlEngineAvailable(QQmlEngine* pEngine)
 
 void CScreenTestSetup::Show(const std::vector<InspectionItem>& items)
 {
-    // The empty list in between takes away what the last test selected.
+    // The empty list in between takes away what the last test selected. It has to show first, because the list skips what the next one replaces.
     m_list.OnListReplaced({}, {});
+    QCoreApplication::sendPostedEvents(&m_list, QEvent::MetaCall);
     m_list.OnListReplaced(items, Summarize(items));
     QCoreApplication::sendPostedEvents(&m_list, QEvent::MetaCall);
 }
