@@ -71,14 +71,14 @@ static std::string GetReference(const CReferenceViewModel& viewModel)
 class CEndlessImageFolder final : public IImageFolder
 {
 public:
-    [[nodiscard]] std::expected<std::vector<std::filesystem::path>, ListFailure> ListFiles(const std::filesystem::path& folder, std::stop_token stopToken) const override
+    [[nodiscard]] std::expected<FolderFiles, ListFailure> ListFiles(const std::filesystem::path& folder, std::stop_token stopToken) const override
     {
         std::mutex mutex;
         std::unique_lock lock{mutex};
         std::condition_variable_any stopped;
         stopped.wait_for(lock, stopToken, std::chrono::seconds{10}, [] { return false; });
         EXPECT_TRUE(stopToken.stop_requested()) << "nobody stopped the listing of " << folder;
-        return std::unexpected{ListFailure::Stopped};
+        return std::unexpected{ListStopped{}};
     }
 };
 

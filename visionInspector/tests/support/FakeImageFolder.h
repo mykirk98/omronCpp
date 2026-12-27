@@ -6,6 +6,7 @@
 #include <map>
 #include <mutex>
 #include <stop_token>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -21,11 +22,23 @@ public:
      * @brief Give a folder its files.
      * @param folder Full path of the folder.
      * @param files Paths from the folder on, in the order in which the code under test gets them.
+     * @param skippedFolders Folders below that cannot be read, in the order in which the code under test gets them.
      */
-    void SetFiles(const std::filesystem::path& folder, std::vector<std::filesystem::path> files)
+    void SetFiles(const std::filesystem::path& folder, std::vector<std::filesystem::path> files, std::vector<SkippedFolder> skippedFolders = {})
     {
         const std::scoped_lock lock{m_mutex};
-        m_files.insert_or_assign(folder, std::move(files));
+        m_contents.insert_or_assign(folder, FolderFiles{.files = std::move(files), .skippedFolders = std::move(skippedFolders)});
+    }
+
+    /**
+     * @brief Make a folder unreadable for another reason than that it does not exist.
+     * @param folder Full path of the folder.
+     * @param sCause Reason that the operating system gives.
+     */
+    void SetUnreadable(const std::filesystem::path& folder, const std::string& sCause)
+    {
+        const std::scoped_lock lock{m_mutex};
+        m_contents.insert_or_assign(folder, std::unexpected{FolderUnreadable{.sCause = sCause}});
     }
 
     /**
@@ -56,7 +69,7 @@ public:
         return m_listedFolders;
     }
 
-    [[nodiscard]] std::expected<std::vector<std::filesystem::path>, ListFailure> ListFiles(const std::filesystem::path& folder, std::stop_token stopToken) const override
+    [[nodiscard]] std::expected<FolderFiles, ListFailure> ListFiles(const std::filesystem::path& folder, std::stop_token stopToken) const override
     {
         RecordListing(folder);
         if (m_onList)
@@ -64,7 +77,7 @@ public:
             m_onList();
         }
 
-        std::expected<std::vector<std::filesystem::path>, ListFailure> result = stopToken.stop_requested() ? std::unexpected{ListFailure::Stopped} : FindFiles(folder);
+        std::expected<FolderFiles, ListFailure> result = stopToken.stop_requested() ? std::unexpected{ListStopped{}} : FindFiles(folder);
         if (m_onListed)
         {
             m_onListed();
@@ -74,13 +87,13 @@ public:
     }
 
 private:
-    [[nodiscard]] std::expected<std::vector<std::filesystem::path>, ListFailure> FindFiles(const std::filesystem::path& folder) const
+    [[nodiscard]] std::expected<FolderFiles, ListFailure> FindFiles(const std::filesystem::path& folder) const
     {
         const std::scoped_lock lock{m_mutex};
-        const auto found = m_files.find(folder);
-        if (found == m_files.end())
+        const auto found = m_contents.find(folder);
+        if (found == m_contents.end())
         {
-            return std::unexpected{ListFailure::Unreadable};
+            return std::unexpected{FolderUnreadable{.sCause = "No such file or directory"}};
         }
 
         return found->second;
@@ -93,7 +106,7 @@ private:
     }
 
     mutable std::mutex m_mutex;
-    std::map<std::filesystem::path, std::vector<std::filesystem::path>> m_files;
+    std::map<std::filesystem::path, std::expected<FolderFiles, ListFailure>> m_contents;
     std::function<void()> m_onList;
     std::function<void()> m_onListed;
     mutable std::vector<std::filesystem::path> m_listedFolders;

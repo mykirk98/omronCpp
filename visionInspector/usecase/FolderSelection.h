@@ -31,7 +31,7 @@ public:
      * @param lister Lists the files of the folder.
      * @param datasetSession List of the dataset mode.
      * @param settings Keeps the selected folder for the next start.
-     * @param logger Gets one line for each folder without images.
+     * @param logger Gets one line for each folder without images, and one when folders below could not be read.
      */
     CFolderSelection(const IImageFolder& lister, CInspectionSession& datasetSession, CSettingsKeeper& settings, ILogger& logger);
 
