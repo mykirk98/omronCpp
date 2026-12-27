@@ -1,5 +1,7 @@
 #include "NodeMapUtil.h"
 
+#include <exception>
+
 void CNodeMapUtil::DisplayNodes(CNodePtr pINode)
 {
     try
@@ -86,23 +88,17 @@ void CNodeMapUtil::SetEnumeration(GenApi::INodeMap* pInodeMap, const char* pszEn
     }
     catch (const GenICam::GenericException& e)
     {
-        std::cerr << "[GigECamera] Setting enumeration failed: " << e.GetDescription() << std::endl;
+        // The description of the SDK does not tell which setting it is about.
+        std::throw_with_nested(RUNTIME_EXCEPTION("Cannot set %s to %s: %s", pszEnumerationName, pszValueName, e.GetDescription()));
     }
 }
 
 void CNodeMapUtil::SetTriggerMode(GenApi::CNodeMapPtr& pINodeMap, const char* pszTriggerSelector, const char* pszTriggerMode, const char* pszTriggerSource)
 {
-    try
-    {
-        // Set the TriggerSelector to FrameStart.
-        SetEnumeration(pINodeMap, TRIGGER_SELECTOR, pszTriggerSelector);
-        // Set the TriggerMode to On.
-        SetEnumeration(pINodeMap, TRIGGER_MODE, pszTriggerMode);
-        // Set the TriggerSource to Software.
-        SetEnumeration(pINodeMap, TRIGGER_SOURCE, pszTriggerSource);
-    }
-    catch (const GenICam::GenericException& e)
-    {
-        std::cerr << "[GigECamera] Setting trigger mode failed: " << e.GetDescription() << std::endl;
-    }
+    // Set the TriggerSelector to FrameStart.
+    SetEnumeration(pINodeMap, TRIGGER_SELECTOR, pszTriggerSelector);
+    // Set the TriggerMode to On.
+    SetEnumeration(pINodeMap, TRIGGER_MODE, pszTriggerMode);
+    // Set the TriggerSource to Software.
+    SetEnumeration(pINodeMap, TRIGGER_SOURCE, pszTriggerSource);
 }

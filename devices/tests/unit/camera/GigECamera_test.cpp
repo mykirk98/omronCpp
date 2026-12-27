@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <expected>
 #include <memory>
+#include <ostream>
 #include <string>
 #include <vector>
 
@@ -266,6 +267,66 @@ TEST(GigECameraWithoutQueueTest, shouldReceiveImage)
 
     EXPECT_EQ(device.GetBuffersInUse(), 0);
 }
+
+/**
+ * @brief Expect that a camera does not connect, and that only the caller learns why.
+ * @param device Simulated device of the camera
+ * @param sCause Part of the cause that the caller gets
+ */
+static void ExpectFailedConnection(CFakeCamera& device, const std::string& sCause)
+{
+    const CCapturedLog log;
+    CGigECamera camera{"", log.GetLogger()};
+
+    const std::expected<void, CameraFailure> connected = camera.Initialize(device.GetInterface(), 0);
+
+    ASSERT_FALSE(connected);
+    EXPECT_EQ(connected.error().kind, CameraFailureKind::Failed);
+    EXPECT_THAT(connected.error().sCause, HasSubstr(sCause));
+    EXPECT_THAT(log.GetLines(), Each(AllOf(StartsWith("[info] "), Not(HasSubstr("initialized successfully")))));
+}
+
+/**
+ * @brief Setting that makes a camera wait for software triggers.
+ */
+struct TriggerSetting
+{
+    std::string sName;  ///< Name of the node
+    std::string sValue; ///< Value that the camera must take
+};
+
+static void PrintTo(const TriggerSetting& setting, std::ostream* pStream)
+{
+    *pStream << setting.sName;
+}
+
+class CGigECameraTriggerTest : public testing::TestWithParam<TriggerSetting>
+{
+protected:
+    static std::string GetCause(const std::string& sDescription)
+    {
+        return "Cannot set " + GetParam().sName + " to " + GetParam().sValue + ": " + sDescription;
+    }
+
+    const KnownCamera m_known{GetKnownCamera()};
+};
+
+TEST_P(CGigECameraTriggerTest, shouldNotConnectWhenSettingIsReadOnly)
+{
+    CFakeCamera device{m_known.sSerialNumber, m_known.sHostAddress};
+    device.LockSetting(GetParam().sName);
+
+    ExpectFailedConnection(device, GetCause("Node is not writable"));
+}
+
+TEST_P(CGigECameraTriggerTest, shouldNotConnectWhenSettingIsMissing)
+{
+    CFakeCamera device{m_known.sSerialNumber, m_known.sHostAddress, GetParam().sName};
+
+    ExpectFailedConnection(device, GetCause("NULL pointer"));
+}
+
+INSTANTIATE_TEST_SUITE_P(EachSetting, CGigECameraTriggerTest, testing::Values(TriggerSetting{TRIGGER_SELECTOR, TRIGGER_SELECTOR_FRAME_START}, TriggerSetting{TRIGGER_MODE, TRIGGER_MODE_ON}, TriggerSetting{TRIGGER_SOURCE, TRIGGER_SOURCE_SOFTWARE}));
 
 /**
  * @brief Capture with a camera and destroy it, without stopping it unless told to.

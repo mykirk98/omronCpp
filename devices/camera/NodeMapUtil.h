@@ -28,13 +28,15 @@ public:
     /* @brief Set the value of a node in the node map
     @param pInodeMap : Pointer to the node map
     @param pszEnumerationName : Name of the enumeration node
-    @param pszValueName : Name of the value to be set */
+    @param pszValueName : Name of the value to be set
+    @throws GenICam::GenericException : The node or the value does not exist, or the node cannot be written */
     static void SetEnumeration(GenApi::INodeMap* pInodeMap, const char* pszEnumerationName, const char* pszValueName);
     /* @brief Set the trigger mode for the camera
     @param pINodeMap : Pointer to the node map
     @param pszTriggerSelector : Selector for the trigger type (e.g., FrameStart)
     @param pszTriggerMode : Mode of the trigger (e.g., On, Off)
-    @param pszTriggerSource : Source of the trigger (e.g., Software, Action0, Line0) */
+    @param pszTriggerSource : Source of the trigger (e.g., Software, Action0, Line0)
+    @throws GenICam::GenericException : One of the settings does not exist or cannot be written; the ones before it stay changed */
     static void SetTriggerMode(GenApi::CNodeMapPtr& pINodeMap, const char* pszTriggerSelector, const char* pszTriggerMode, const char* pszTriggerSource);
 
 protected:
