@@ -1,4 +1,4 @@
-# myOmronC++ — C++23 GigE Camera Control Backend
+# devices — C++23 Camera and Light Control
 
 ## Purpose
 Controls multiple Omron GigE cameras via StApi (Omron camera SDK) and GenICam.
@@ -11,6 +11,17 @@ Real-time image capture runs in per-camera threads; frames flow through
 - **OpenCV** — image processing
 
 Versions and install locations are listed in the root `CLAUDE.md`.
+
+## Folders
+
+| Folder | Built into | Holds |
+|---|---|---|
+| `camera/` | library `deviceCamera` | Cameras, image saving and logging; needs the SDK and OpenCV |
+| `light/` | library `deviceLight` | Light controllers and their serial port; needs neither the SDK nor OpenCV |
+| `app/` | program `captureConsole` | Console test harness |
+| `tests/unit/`, `tests/integration/` | `unit_tests`, `integration_tests` | Tests, in the same folders as the code they test |
+
+A folder is the only include path of its library, so the light code cannot include the camera code.
 
 ## Key Classes
 
@@ -42,15 +53,11 @@ Each `CGigECamera` runs a capture thread that pushes `FrameData` into `CThreadSa
 `CLogger` has its own dedicated thread so logging never blocks the capture path.
 
 **Save directory:**
-`main.cpp` passes `HOME_PC_DIRECTORY` (`config.h`) to `CGigEManager` after `path::ExpandHome`
+`app/main.cpp` passes `HOME_PC_DIRECTORY` (`camera/config.h`) to `CGigEManager` after `path::ExpandHome`
 replaces its leading `~` with the `HOME` environment variable. The SDK creates missing folders when it saves an image.
 
 **Tests without hardware:**
-`tests/unit/FakeCamera.h` simulates a camera behind the SDK interfaces, and
-`tests/unit/FakeSystem.h` makes `CGigEManager` find it instead of searching the network.
-`tests/integration/FakeSerialDevice.h` simulates the serial device of a light controller.
+`tests/unit/camera/FakeCamera.h` simulates a camera behind the SDK interfaces, and
+`tests/unit/camera/FakeSystem.h` makes `CGigEManager` find it instead of searching the network.
+`tests/integration/light/FakeSerialDevice.h` simulates the serial device of a light controller.
 No test looks for real cameras or opens a real port.
-
-**Build targets:**
-`main.cpp` is the entry point of the console test harness. Every other source is built
-into the `myOmronCore` library, which the app and the tests link.
