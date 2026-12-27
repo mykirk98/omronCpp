@@ -8,5 +8,5 @@ file(GLOB_RECURSE UNIT_TEST_SOURCES
 list(FILTER UNIT_TEST_SOURCES EXCLUDE REGEX "^screen/")
 
 add_executable(vision_unit_tests ${UNIT_TEST_SOURCES})
-target_link_libraries(vision_unit_tests PRIVATE visionStorage visionTestSupport GTest::gmock_main)
+target_link_libraries(vision_unit_tests PRIVATE visionStorage visionSystem visionTestSupport GTest::gmock_main)
 gtest_discover_tests(vision_unit_tests PROPERTIES TIMEOUT 30)
