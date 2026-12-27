@@ -67,3 +67,13 @@ TEST(InspectionItemTest, shouldHaveNoMismatchWhenTheImageIsUnreadable)
     EXPECT_EQ(GetMismatch(MakeItem(Truth::Defect, CInspectionResult::Unreadable())), std::nullopt);
     EXPECT_EQ(GetMismatch(MakeItem(Truth::Good, CInspectionResult::Unreadable())), std::nullopt);
 }
+
+TEST(InspectionItemTest, shouldBeUnreadableOnlyWhenTheInspectionCouldNotReadTheImage)
+{
+    EXPECT_TRUE(IsUnreadable(MakeItem(Truth::Good, CInspectionResult::Unreadable())));
+
+    EXPECT_FALSE(IsUnreadable(MakeItem(Truth::Good, std::nullopt)));
+    EXPECT_FALSE(IsUnreadable(MakeItem(Truth::Good, CInspectionResult::Ok(IMAGE_SIZE))));
+    EXPECT_FALSE(IsUnreadable(MakeItem(Truth::Good, MakeNg())));
+    EXPECT_FALSE(IsUnreadable(MakeItem(Truth::Good, CInspectionResult::NotJudged(NotJudgedReason::NoReference, IMAGE_SIZE))));
+}

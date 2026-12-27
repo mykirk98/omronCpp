@@ -1,27 +1,19 @@
 #include "NoticeViewModel.h"
 
 #include <cstdint>
-#include <filesystem>
 #include <variant>
 
 #include <QString>
 
 #include "Mode.h"
 #include "Notice.h"
+#include "Overloaded.h"
+#include "PathText.h"
 
 using namespace Qt::StringLiterals;
 
 namespace
 {
-/**
- * @brief One function for each type of notice. A type without its function does not compile.
- */
-template <typename... Functions>
-struct Overloaded : Functions...
-{
-    using Functions::operator()...;
-};
-
 /**
  * @brief What a notice shows.
  */
@@ -31,12 +23,6 @@ struct NoticeContent
     NoticeAction action = NoticeAction::Close; ///< What its button asks for
 };
 } // namespace
-
-/** @brief Write a path for a person to read. */
-static QString GetPathText(const std::filesystem::path& path)
-{
-    return QString::fromStdString(path.string());
-}
 
 /** @brief Name a mode the way the screen does. */
 static QString GetModeText(Mode mode)

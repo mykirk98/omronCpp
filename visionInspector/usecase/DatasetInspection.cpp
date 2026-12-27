@@ -11,7 +11,6 @@
 #include "IImageReader.h"
 #include "InspectionItem.h"
 #include "InspectionLog.h"
-#include "InspectionResult.h"
 #include "InspectionSession.h"
 #include "Judge.h"
 #include "LogEvent.h"
@@ -23,7 +22,7 @@
 static std::optional<Notice> ReportUnreadableImages(const CInspectionSession& session, ILogger& logger)
 {
     const std::vector<InspectionItem>& items = session.GetItems();
-    const auto firstUnreadable = std::ranges::find_if(items, [](const InspectionItem& item) { return item.result && item.result->GetVerdict() == Verdict::Unreadable; });
+    const auto firstUnreadable = std::ranges::find_if(items, IsUnreadable);
     if (firstUnreadable == items.end())
     {
         return std::nullopt;
