@@ -44,3 +44,24 @@ TEST_F(CImageSaverThreadPoolTest, shouldSaveEachFrameUnderItsNumber)
     EXPECT_THAT(m_folder.LoadPixels(1), Each(1));
     EXPECT_THAT(m_folder.LoadPixels(2), Each(2));
 }
+
+TEST_F(CImageSaverThreadPoolTest, shouldStillSaveAfterSecondStart)
+{
+    CImageSaverThreadPool saver{2, m_folder.GetPath().string(), m_pFrameQueue, m_pLogger};
+    saver.Start();
+    saver.Start();
+    m_device.DeliverImage(1, StPFNC_Mono8);
+    saver.Stop();
+
+    EXPECT_THAT(m_folder.LoadPixels(1), Each(1));
+}
+
+TEST_F(CImageSaverThreadPoolTest, shouldKeepWaitingFramesWhenNotStarted)
+{
+    m_device.DeliverImage(1, StPFNC_Mono8);
+
+    CImageSaverThreadPool saver{2, m_folder.GetPath().string(), m_pFrameQueue, m_pLogger};
+    saver.Stop();
+
+    EXPECT_EQ(m_pFrameQueue->Size(), 1U);
+}

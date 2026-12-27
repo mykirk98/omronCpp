@@ -99,6 +99,7 @@ enable_testing()
 include(GoogleTest)
 
 add_executable(unit_tests
+    tests/unit/CapturedLog.cpp
     tests/unit/FakeCamera.cpp
     tests/unit/FakeSystem.cpp
     tests/unit/GigECamera_test.cpp
@@ -110,7 +111,7 @@ add_executable(unit_tests
     tests/unit/ImageSaverThreadPool_test.cpp
     tests/unit/LightFactory_test.cpp)
 target_link_libraries(unit_tests PRIVATE myOmronCore GTest::gmock_main)
-gtest_discover_tests(unit_tests)
+gtest_discover_tests(unit_tests PROPERTIES TIMEOUT 30)
 
 # These tests talk to a serial device that the operating system simulates.
 add_executable(integration_tests
@@ -121,4 +122,4 @@ add_executable(integration_tests
     tests/integration/LCP24100SS_test.cpp
     tests/integration/SerialPort_test.cpp)
 target_link_libraries(integration_tests PRIVATE myOmronCore GTest::gmock_main)
-gtest_discover_tests(integration_tests)
+gtest_discover_tests(integration_tests PROPERTIES TIMEOUT 30)

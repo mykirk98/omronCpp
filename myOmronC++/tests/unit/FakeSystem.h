@@ -22,6 +22,13 @@ public:
     CFakeSystem(CFakeSystem&&) = delete;
     CFakeSystem& operator=(CFakeSystem&&) = delete;
 
+    /**
+     * @brief Hand the system out, which fails the test unless it was released after the last time.
+     * @return System for the code under test
+     */
+    StApi::IStSystemReleasable* Open();
+
 private:
     testing::NiceMock<CMockSystem> m_system;
+    bool m_bOpen{false};
 };

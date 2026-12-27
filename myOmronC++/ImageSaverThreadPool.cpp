@@ -1,12 +1,11 @@
 #include "ImageSaverThreadPool.h"
 
 CImageSaverThreadPool::CImageSaverThreadPool(size_t threadCount, const std::string& sSaveRootDir, std::shared_ptr<CThreadSafeQueue<FrameData>> pQueue, std::shared_ptr<CLogger> pLogger)
-    : m_running(false),
+    : m_threadCount(threadCount),
+      m_running(false),
       m_sRootDir(sSaveRootDir),
       m_pFrameQueue(pQueue)
 {
-    // Reserve space for the specified number of threads to avoid frequent reallocations
-    m_workers.reserve(threadCount);
     m_pLogger = pLogger;
 }
 
@@ -18,9 +17,12 @@ CImageSaverThreadPool::~CImageSaverThreadPool()
 
 void CImageSaverThreadPool::Start()
 {
-    m_running = true;
+    if (m_running.exchange(true))
+    {
+        return;
+    }
 
-    for (size_t i = 0; i < m_workers.capacity(); i++)
+    for (size_t i = 0; i < m_threadCount; i++)
     {
         // Create a new thread and add it to the worker pool
         m_workers.emplace_back(&CImageSaverThreadPool::WorkerLoop, this);
@@ -30,6 +32,12 @@ void CImageSaverThreadPool::Start()
 
 void CImageSaverThreadPool::Stop()
 {
+    // Without its threads nothing would empty the queue, and the wait below would never end.
+    if (!m_running)
+    {
+        return;
+    }
+
     // Wait until the queue is empty before stopping the threads
     while (!m_pFrameQueue->IsEmpty())
     {
