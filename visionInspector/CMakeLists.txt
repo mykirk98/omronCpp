@@ -6,4 +6,5 @@
 find_package(OpenCV REQUIRED COMPONENTS core imgproc)
 
 add_subdirectory(inspection)
+add_subdirectory(tests/support)
 add_subdirectory(tests/unit)
