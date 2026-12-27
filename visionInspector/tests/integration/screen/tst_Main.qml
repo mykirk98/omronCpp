@@ -1,0 +1,469 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import QtTest
+import VisionInspector
+
+// The whole window, with the program behind it as a person starts it. Only its files are made up.
+Item {
+    id: root
+
+    readonly property string folder: "/images/너트 #1/test"
+    property Main window: null
+
+    height: 100
+    width: 100
+
+    Component {
+        id: mainWindow
+
+        Main {}
+    }
+
+    TestCase {
+        id: testCase
+
+        name: "Main"
+        when: windowShown
+
+        function initTestCase() {
+            setup.AddTestImages(getAddress(root.folder));
+        }
+
+        function init() {
+            setup.SetReadDelay(0);
+        }
+
+        function cleanup() {
+            // The inspection must not wait while the next program starts.
+            setup.Continue();
+            testCase.parent = root;
+            root.window = null;
+        }
+
+        function getAddress(folder) {
+            return Qt.url("file://" + folder.split("/").map(encodeURIComponent).join("/"));
+        }
+
+        // Wait for something that a job of the program does. A busy computer may take long for it.
+        function waitFor(condition) {
+            tryVerify(condition, 30000);
+        }
+
+        // Start the program, with the folder and the reference that a person used the last time.
+        function start(folder, reference) {
+            root.window = createTemporaryObject(mainWindow, null, setup.StartProgram(folder === "" ? "" : getAddress(folder), reference));
+            root.window.width = 1280;
+            root.window.height = 800;
+            waitFor(() => root.window.inspector.datasetFolder !== "" || root.window.inspector.statusText !== "");
+            compare(root.window.reference.name, reference);
+        }
+
+        // Start an inspection that waits after some images, while it reads the next one.
+        function inspectSome(count) {
+            setup.HoldAfterReads(count);
+            click("startButton");
+            waitFor(() => setup.IsWaiting() && shows(`${count} / 17`));
+        }
+
+        function inspectAll() {
+            click("startButton");
+            waitFor(() => !root.window.inspector.inspecting);
+        }
+
+        function find(name) {
+            const items = setup.FindItems(root.window.contentItem, name);
+            compare(items.length, 1, name);
+            return items[0];
+        }
+
+        function click(name) {
+            // The items only move to their places when the next picture is drawn.
+            waitForPolish(root.window);
+            mouseClick(find(name));
+        }
+
+        function shows(text) {
+            return setup.GetTexts(root.window.contentItem).includes(text);
+        }
+
+        // List what can be pressed besides the images.
+        function getEnabled() {
+            return ["datasetButton", "liveButton", "folderButton", "startButton", "stopButton", "saveButton", "sensitivitySlider", "reinspectButton", "createButton"].filter(name => find(name).enabled);
+        }
+
+        // The pictures are for a person to look at.
+        function save(name) {
+            waitForPolish(root.window);
+            waitFor(() => !isLoading(root.window.contentItem));
+            grabImage(root.window.contentItem).save(`${setup.screenshotFolder}/main-${name}.png`);
+        }
+
+        function isLoading(item) {
+            return item.status === Image.Loading || Array.from(item.children).some(isLoading);
+        }
+
+        function test_shouldAskForAFolderAtTheFirstStart() {
+            start("", "");
+
+            compare(getEnabled(), ["datasetButton", "folderButton", "sensitivitySlider", "createButton"]);
+            verify(shows("고르지 않음"));
+            verify(shows("이미지 0장 · 검사함 0장"));
+            verify(shows("이미지 폴더를 고르면 시작할 수 있습니다."));
+            compare(setup.FindItems(root.window.contentItem, "noticeButton").length, 0);
+            save("first-start");
+        }
+
+        function test_shouldTellWhyThereIsNoLiveMode() {
+            start("", "");
+
+            verify(shows("카메라 SDK가 없습니다"));
+            verify(!find("liveButton").enabled);
+        }
+
+        function test_shouldGoOnWithTheFolderOfTheLastTime() {
+            start(root.folder, "금속 너트");
+
+            compare(getEnabled(), ["datasetButton", "folderButton", "startButton", "sensitivitySlider", "createButton"]);
+            verify(shows(root.folder));
+            verify(shows("이미지 17장 · 검사함 0장"));
+            compare(findChild(root.window, "imageFolderDialog").currentFolder.toString(), getAddress(root.folder).toString());
+            save("folder-selected");
+        }
+
+        function test_shouldSelectAnImageFolder() {
+            start("", "");
+            const dialog = findChild(root.window, "imageFolderDialog");
+            compare(dialog.currentFolder.toString(), "");
+
+            // Without a screen, Qt draws the window for choosing a folder itself.
+            click("folderButton");
+            tryVerify(() => dialog.visible);
+            dialog.selectedFolder = getAddress(root.folder);
+            dialog.accept();
+            tryVerify(() => !dialog.visible);
+
+            waitFor(() => root.window.inspector.canStart);
+            verify(shows(root.folder));
+            verify(shows("이미지 17장을 찾았습니다."));
+        }
+
+        function test_shouldLetAPersonReplaceAMissingFolder() {
+            start("/images/gone", "");
+            const dialog = findChild(root.window, "imageFolderDialog");
+            verify(shows("마지막에 쓴 이미지 폴더를 찾지 못했습니다: /images/gone"));
+
+            click("noticeButton");
+
+            tryVerify(() => dialog.visible);
+            dialog.reject();
+            tryVerify(() => !dialog.visible);
+            verify(!root.window.inspector.canStart);
+        }
+
+        function test_shouldTellWhyThereIsNoLight() {
+            start("", "");
+            waitForPolish(root.window);
+            const light = find("light");
+
+            mouseMove(light);
+
+            tryVerify(() => light.ToolTip.toolTip.opened);
+            compare(light.ToolTip.toolTip.text, "데이터셋 모드에서는 조명을 쓰지 않습니다");
+        }
+
+        function test_shouldInspectUntilAPersonStopsIt() {
+            start(root.folder, "금속 너트");
+
+            inspectSome(6);
+            compare(getEnabled(), ["stopButton"]);
+            verify(shows("검사 중"));
+            save("inspecting");
+
+            mouseClick(setup.FindItems(root.window.contentItem, "tile")[1]);
+            compare(root.window.selection.index, 1);
+
+            click("stopButton");
+            setup.Continue();
+            waitFor(() => !root.window.inspector.inspecting);
+            compare(getEnabled(), ["datasetButton", "folderButton", "startButton", "saveButton", "sensitivitySlider", "reinspectButton", "createButton"]);
+            verify(shows("7 / 17"));
+        }
+
+        function test_shouldShowTheResultsOfTheInspection() {
+            start(root.folder, "금속 너트");
+
+            inspectAll();
+
+            verify(shows("이미지 17장 · 검사함 17장 · OK 7 · NG 9 · 읽지 못함 1"));
+            const texts = setup.GetTexts(root.window.contentItem);
+            compare(texts[texts.indexOf("불량을 잡은 비율") + 1], "89% (8/9)");
+            compare(texts[texts.indexOf("정상을 불량으로 잘못 본 비율") + 1], "14% (1/7)");
+            verify(shows("검사를 마쳤습니다."));
+            verify(shows("17 / 17"));
+            root.window.selection.Select(2);
+            save("inspected");
+        }
+
+        function test_shouldShowOneNoticeUntilItsButtonIsPressed() {
+            start(root.folder, "금속 너트");
+            inspectAll();
+            verify(shows("알림"));
+            verify(shows("이미지 1장을 읽지 못해 건너뛰었습니다. 나머지 16장은 검사했습니다."));
+            save("notice");
+
+            click("noticeButton");
+            compare(setup.FindItems(root.window.contentItem, "noticeButton").length, 0);
+            compare(root.window.selection.index, 13);
+            save("unreadable");
+
+            setup.SetResultFolder("/home/inspector/Documents/VisionInspector/results", false);
+            click("saveButton");
+            waitFor(() => shows("오류"));
+            verify(shows("결과를 저장하지 못했습니다. 디스크의 남은 공간과 /home/inspector/Documents/VisionInspector/results에 쓸 수 있는지 확인해 주세요."));
+            save("error");
+
+            setup.SetResultFolder("/home/inspector/Documents/VisionInspector/results", true);
+            click("noticeButton");
+            waitFor(() => shows("결과를 저장했습니다: /home/inspector/Documents/VisionInspector/results/2026-12-27_12-40-00.csv"));
+            compare(setup.FindItems(root.window.contentItem, "noticeButton").length, 0);
+        }
+
+        function test_shouldNotJudgeWithoutAReference() {
+            start(root.folder, "");
+
+            inspectAll();
+
+            compare(getEnabled(), ["datasetButton", "folderButton", "startButton", "saveButton", "sensitivitySlider", "createButton"]);
+            verify(shows("이미지 17장 · 검사함 17장 · 판정 안 함 16 · 읽지 못함 1"));
+            verify(shows("검사 기준이 없어 비율을 계산하지 않습니다"));
+            verify(!shows("불량을 잡은 비율"));
+            verify(!shows("정상을 불량으로 잘못 본 비율"));
+            root.window.selection.Select(0);
+            save("no-reference");
+        }
+
+        function test_shouldJudgeAgainWithAnotherSensitivity() {
+            start(root.folder, "금속 너트");
+            compare(find("level").text, "5");
+            inspectSome(3);
+            click("stopButton");
+            setup.Continue();
+            waitFor(() => !root.window.inspector.inspecting);
+
+            const slider = find("sensitivitySlider");
+            mouseClick(slider, slider.width - 1);
+            compare(root.window.inspector.sensitivity, 10);
+            compare(find("level").text, "10");
+            mouseClick(slider, 1);
+            compare(root.window.inspector.sensitivity, 1);
+
+            click("reinspectButton");
+            waitFor(() => shows("4장을 다시 검사했습니다 · 민감도 1"));
+        }
+
+        function test_shouldOpenTheWindowForAReference() {
+            start("", "");
+
+            click("createButton");
+
+            const dialog = findChild(root.window, "referenceDialog");
+            tryVerify(() => dialog.opened);
+            save("reference-dialog");
+            dialog.close();
+            tryVerify(() => !dialog.visible);
+
+            // As the button of a notice does.
+            root.window.inspector.ReferenceDialogRequested();
+            tryVerify(() => dialog.opened);
+        }
+
+        // Tell whether nothing in front of a button and no edge of the window hides the button.
+        function isInSight(button) {
+            const all = root.window.contentItem;
+            let part = button;
+            while (part.parent !== all)
+                part = part.parent;
+
+            const first = button.mapToItem(all, 1, 1);
+            const last = button.mapToItem(all, button.width - 1, button.height - 1);
+            return all.childAt(first.x, first.y) === part && all.childAt(last.x, last.y) === part;
+        }
+
+        // Every button is in sight, at least as wide as its text, and gets what the mouse presses.
+        function checkButtons(names) {
+            waitForPolish(root.window);
+            for (const name of names) {
+                const button = find(name);
+                verify(isInSight(button), `${name} is in sight`);
+                verify(button.width >= button.implicitWidth, `${name} shows its text`);
+                if (!button.enabled)
+                    continue;
+
+                // The mouse leaves the button before it is released, so that the button does nothing.
+                mousePress(button);
+                verify(button.pressed, `${name} can be pressed`);
+                mouseMove(button, button.width / 2, -20);
+                mouseRelease(button, button.width / 2, -20);
+            }
+        }
+
+        function test_shouldKeepEveryButtonInASmallWindow_data() {
+            return [
+                {
+                    "tag": "1280x800",
+                    "height": 800
+                },
+                {
+                    "tag": "smallest",
+                    "height": 760
+                }
+            ];
+        }
+
+        function test_shouldKeepEveryButtonInASmallWindow(data) {
+            const long = "/<b>" + "a very long name ".repeat(30);
+            start(root.folder, "이름이 아주 긴 검사 기준 ".repeat(10));
+            compare(root.window.minimumWidth, 1280);
+            compare(root.window.minimumHeight, 760);
+            root.window.height = data.height;
+            inspectSome(5);
+            checkButtons(["stopButton"]);
+            setup.Continue();
+            waitFor(() => !root.window.inspector.inspecting);
+
+            // The image with the most to tell, and the highest notice.
+            root.window.selection.Select(0);
+            verify(shows("외 2곳"));
+            setup.SetResultFolder(long, false);
+            click("saveButton");
+            waitFor(() => shows("오류"));
+            verify(shows(`결과를 저장하지 못했습니다. 디스크의 남은 공간과 ${long}에 쓸 수 있는지 확인해 주세요.`));
+            compare(find("message").lineCount, 2);
+            save(`full-${data.tag}`);
+
+            checkButtons(["datasetButton", "liveButton", "folderButton", "startButton", "stopButton", "saveButton", "noticeButton", "sensitivitySlider", "reinspectButton", "createButton"]);
+            const verdict = find("verdictArea");
+            verify(verdict.height >= 200, `${verdict.height} of ${verdict.contentHeight} are left for the verdict`);
+        }
+
+        function test_shouldScrollAVerdictThatIsTooHigh() {
+            start(root.folder, "금속 너트");
+            root.window.height = root.window.minimumHeight;
+            inspectAll();
+            root.window.selection.Select(0);
+            waitForPolish(root.window);
+            const verdict = find("verdictArea");
+            verify(verdict.contentHeight > verdict.height);
+
+            mouseWheel(verdict, 100, 100, 0, -1200);
+            tryVerify(() => verdict.atYEnd);
+            verify(!verdict.atYBeginning);
+
+            root.window.selection.Select(2);
+            compare(verdict.contentY, 0);
+        }
+
+        function test_shouldGrow() {
+            start(root.folder, "금속 너트");
+            root.window.width = 1920;
+            root.window.height = 1080;
+
+            inspectAll();
+            root.window.selection.Select(0);
+
+            save("large");
+            const verdict = find("verdictArea");
+            compare(verdict.height, verdict.contentHeight);
+        }
+
+        function test_shouldShortenLongPaths() {
+            const long = "/images/<b>" + "a very long name ".repeat(30);
+            setup.AddTestImages(getAddress(long));
+            start(long, "");
+            inspectAll();
+            setup.SetResultFolder(long, true);
+            click("saveButton");
+            waitFor(() => shows(`결과를 저장했습니다: ${long}/2026-12-27_12-40-00.csv`));
+            waitForPolish(root.window);
+
+            verify(shows(long));
+            verify(find("path").truncated);
+            compare(find("path").parent.width, 300);
+            verify(find("status").truncated);
+            const progress = find("progress");
+            verify(progress.mapToItem(null, progress.width, 0).x <= 1280);
+            save("long-paths");
+        }
+
+        function test_shouldCloseAtOnceWhenNothingRuns() {
+            start(root.folder, "금속 너트");
+
+            root.window.close();
+
+            verify(!root.window.visible);
+        }
+
+        function test_shouldAskBeforeItStopsAnInspection() {
+            start(root.folder, "금속 너트");
+            const dialog = findChild(root.window, "quitDialog");
+            inspectSome(3);
+
+            root.window.close();
+            tryVerify(() => dialog.opened);
+            verify(shows("검사를 멈추고 끌까요?"));
+            save("quit-question");
+
+            click("keepButton");
+            tryVerify(() => !dialog.visible);
+            verify(root.window.visible);
+            verify(root.window.inspector.inspecting);
+            setup.Continue();
+            waitFor(() => shows("검사를 마쳤습니다."));
+            verify(!dialog.visible);
+            verify(root.window.visible);
+        }
+
+        function test_shouldTakeTheAnswerFromTheKeyboard() {
+            start(root.folder, "금속 너트");
+            const dialog = findChild(root.window, "quitDialog");
+            inspectSome(3);
+            // The keys go to the window that has the test in it.
+            testCase.parent = root.window.contentItem;
+            root.window.requestActivate();
+            tryVerify(() => root.window.active);
+
+            root.window.close();
+            tryVerify(() => dialog.opened);
+            keyClick(Qt.Key_Escape);
+            tryVerify(() => !dialog.visible);
+            verify(!root.window.inspector.quitPromptVisible);
+            verify(root.window.inspector.inspecting);
+
+            root.window.close();
+            tryVerify(() => dialog.opened);
+            verify(find("keepButton").activeFocus);
+            keyClick(Qt.Key_Tab);
+            verify(find("quitButton").activeFocus);
+            keyClick(Qt.Key_Space);
+            tryVerify(() => !dialog.visible);
+            setup.Continue();
+            waitFor(() => !root.window.visible);
+        }
+
+        function test_shouldCloseAfterTheImageThatIsInspected() {
+            start(root.folder, "금속 너트");
+            const dialog = findChild(root.window, "quitDialog");
+            inspectSome(3);
+            root.window.close();
+            tryVerify(() => dialog.opened);
+
+            click("quitButton");
+            tryVerify(() => !dialog.visible);
+            verify(root.window.visible);
+
+            setup.Continue();
+            waitFor(() => !root.window.visible);
+            compare(root.window.inspector.progressText, "4 / 17");
+        }
+    }
+}
