@@ -40,25 +40,18 @@ GenICam::gcstring CImageProcess::SetSavePath(const std::string& sBaseDir, const 
 
 void CImageProcess::ConvertPixelFormat(IStImage* pSrcImage, bool bMono, CIStImageBufferPtr& pDstBuffer)
 {
-    try
+    // Create a data converter object for pixel format conversion.
+    CIStPixelFormatConverterPtr pPixelFormatConverter(CreateIStConverter(StConverterType_PixelFormat));
+    if (bMono)
     {
-        // Create a data converter object for pixel format conversion.
-        CIStPixelFormatConverterPtr pPixelFormatConverter(CreateIStConverter(StConverterType_PixelFormat));
-        if (bMono)
-        {
-            pPixelFormatConverter->SetDestinationPixelFormat(StPFNC_Mono8);
-        }
-        else
-        {
-            pPixelFormatConverter->SetDestinationPixelFormat(StPFNC_BGR8);
-        }
-        // Convert the pixel format of the source image to the destination buffer.
-        pPixelFormatConverter->Convert(pSrcImage, pDstBuffer);
+        pPixelFormatConverter->SetDestinationPixelFormat(StPFNC_Mono8);
     }
-    catch (const GenICam::GenericException& e)
+    else
     {
-        std::cerr << "[ImageSaverThreadPool] Converting pixel format error: " << e.GetDescription() << std::endl;
+        pPixelFormatConverter->SetDestinationPixelFormat(StPFNC_BGR8);
     }
+    // Convert the pixel format of the source image to the destination buffer.
+    pPixelFormatConverter->Convert(pSrcImage, pDstBuffer);
 }
 
 static std::optional<int> GetBayerConversionCode(EStPixelColorFilter_t filter)
