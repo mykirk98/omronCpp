@@ -78,6 +78,8 @@ Rectangle {
                     objectName: "datasetButton"
                     selected: !root.inspector.liveMode
                     text: "데이터셋"
+
+                    onClicked: root.inspector.SetLiveMode(false)
                 }
 
                 Rectangle {
@@ -92,6 +94,8 @@ Rectangle {
                     rightRadius: 6
                     selected: root.inspector.liveMode
                     text: "실시간 캡처"
+
+                    onClicked: root.inspector.SetLiveMode(true)
                 }
             }
         }
@@ -105,6 +109,7 @@ Rectangle {
         Label {
             Layout.leftMargin: 6
             text: "이미지 폴더"
+            visible: !root.inspector.liveMode
         }
 
         Rectangle {
@@ -115,6 +120,7 @@ Rectangle {
             color: Theme.panel
             implicitHeight: 28
             radius: 6
+            visible: !root.inspector.liveMode
 
             Text {
                 id: path
@@ -141,6 +147,7 @@ Rectangle {
             enabled: root.inspector.canSelectFolder
             objectName: "folderButton"
             text: "폴더 선택"
+            visible: !root.inspector.liveMode
 
             onClicked: root.folderRequested()
         }
@@ -176,7 +183,7 @@ Rectangle {
             onClicked: root.inspector.SaveResults()
         }
 
-        // Only the live mode has a light.
+        // The dataset mode uses no light, and this says so.
         Rectangle {
             Layout.leftMargin: 6
             ToolTip.delay: 500
@@ -188,6 +195,7 @@ Rectangle {
             implicitWidth: light.width + 24
             objectName: "light"
             radius: 16
+            visible: !root.inspector.liveMode
 
             HoverHandler {
                 id: hover

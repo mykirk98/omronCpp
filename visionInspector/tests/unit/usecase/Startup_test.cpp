@@ -178,6 +178,7 @@ TEST_F(CStartupTest, shouldTakeOverWhatWasSavedInEitherMode)
         EXPECT_EQ(GetName(outcome->datasetReference), "files");
         EXPECT_EQ(GetName(outcome->liveReference), "camera");
         EXPECT_THAT(outcome->notices, IsEmpty());
+        EXPECT_FALSE(outcome->bOtherReferenceUnreadable);
         EXPECT_THAT(m_session.GetItems(), SizeIs(1));
     }
 
@@ -274,32 +275,51 @@ TEST_F(CStartupTest, shouldUseTheReferencesWhenTheSettingsCannotBeRead)
     EXPECT_THAT(m_settingsRepository.GetSaves(), IsEmpty());
 }
 
-TEST_F(CStartupTest, shouldUseTheReferenceOfTheLiveModeWhenThatOfTheDatasetModeCannotBeRead)
+TEST_F(CStartupTest, shouldTellAboutTheReferenceOfTheModeInUse)
 {
-    SaveReferences();
-    m_referenceRepository.SetLoadResult(Mode::Dataset, std::unexpected{"not_gzip"});
+    for (const Mode mode : {Mode::Dataset, Mode::Live})
+    {
+        const Mode otherMode = mode == Mode::Dataset ? Mode::Live : Mode::Dataset;
+        Settings settings = MakeUsedSettings(mode);
+        settings.datasetFolder.reset();
+        m_settingsRepository.SetLoadResult(settings);
+        m_referenceRepository.SetLoadResult(mode, std::unexpected{"not_gzip"});
+        m_referenceRepository.SetLoadResult(otherMode, MakeSampleReference("other"));
 
-    const std::optional<StartupOutcome> outcome = Run(true);
+        const std::optional<StartupOutcome> outcome = Run(true);
 
-    ASSERT_TRUE(outcome);
-    EXPECT_EQ(GetName(outcome->datasetReference), "(none)");
-    EXPECT_EQ(GetName(outcome->liveReference), "camera");
-    EXPECT_THAT(outcome->notices, ElementsAre(IsReferenceUnreadable(Mode::Dataset)));
-    EXPECT_THAT(m_logger.GetLines(), ElementsAre("[warning] reference_unreadable mode=dataset cause=not_gzip"));
+        ASSERT_TRUE(outcome);
+        EXPECT_THAT(outcome->notices, ElementsAre(IsReferenceUnreadable(mode)));
+        EXPECT_FALSE(outcome->bOtherReferenceUnreadable);
+        EXPECT_EQ(GetName(mode == Mode::Dataset ? outcome->datasetReference : outcome->liveReference), "(none)");
+        EXPECT_EQ(GetName(mode == Mode::Dataset ? outcome->liveReference : outcome->datasetReference), "other");
+    }
+
+    EXPECT_THAT(m_logger.GetLines(), ElementsAre("[warning] reference_unreadable mode=dataset cause=not_gzip", "[warning] reference_unreadable mode=live cause=not_gzip"));
 }
 
-TEST_F(CStartupTest, shouldUseTheReferenceOfTheDatasetModeWhenThatOfTheLiveModeCannotBeRead)
+TEST_F(CStartupTest, shouldLeaveTheReferenceOfTheOtherModeForLater)
 {
-    SaveReferences();
-    m_referenceRepository.SetLoadResult(Mode::Live, std::unexpected{"not_gzip"});
+    for (const Mode mode : {Mode::Dataset, Mode::Live})
+    {
+        const Mode otherMode = mode == Mode::Dataset ? Mode::Live : Mode::Dataset;
+        Settings settings = MakeUsedSettings(mode);
+        settings.datasetFolder.reset();
+        m_settingsRepository.SetLoadResult(settings);
+        m_referenceRepository.SetLoadResult(mode, MakeSampleReference("current"));
+        m_referenceRepository.SetLoadResult(otherMode, std::unexpected{"not_gzip"});
 
-    const std::optional<StartupOutcome> outcome = Run(true);
+        const std::optional<StartupOutcome> outcome = Run(true);
 
-    ASSERT_TRUE(outcome);
-    EXPECT_EQ(GetName(outcome->datasetReference), "files");
-    EXPECT_EQ(GetName(outcome->liveReference), "(none)");
-    EXPECT_THAT(outcome->notices, ElementsAre(IsReferenceUnreadable(Mode::Live)));
-    EXPECT_THAT(m_logger.GetLines(), ElementsAre("[warning] reference_unreadable mode=live cause=not_gzip"));
+        ASSERT_TRUE(outcome);
+        EXPECT_THAT(outcome->notices, IsEmpty());
+        EXPECT_TRUE(outcome->bOtherReferenceUnreadable);
+        EXPECT_EQ(GetName(mode == Mode::Dataset ? outcome->datasetReference : outcome->liveReference), "current");
+        EXPECT_EQ(GetName(mode == Mode::Dataset ? outcome->liveReference : outcome->datasetReference), "(none)");
+    }
+
+    // The log does not wait.
+    EXPECT_THAT(m_logger.GetLines(), ElementsAre("[warning] reference_unreadable mode=live cause=not_gzip", "[warning] reference_unreadable mode=dataset cause=not_gzip"));
 }
 
 TEST_F(CStartupTest, shouldStartInTheDatasetModeWithoutTheCameraSdk)
@@ -319,7 +339,7 @@ TEST_F(CStartupTest, shouldStartInTheDatasetModeWithoutTheCameraSdk)
     EXPECT_THAT(m_logger.GetLines(), IsEmpty());
 }
 
-TEST_F(CStartupTest, shouldTellAboutTheReferenceOfTheModeInUseLast)
+TEST_F(CStartupTest, shouldTellAboutTheSettingsBeforeTheReference)
 {
     m_settingsRepository.SetLoadResult(std::unexpected{"not json"});
     m_referenceRepository.SetLoadResult(Mode::Dataset, std::unexpected{"not_gzip"});
@@ -328,13 +348,14 @@ TEST_F(CStartupTest, shouldTellAboutTheReferenceOfTheModeInUseLast)
     const std::optional<StartupOutcome> outcome = Run(true);
 
     ASSERT_TRUE(outcome);
-    EXPECT_THAT(outcome->notices, ElementsAre(VariantWith<SettingsUnreadable>(testing::_), IsReferenceUnreadable(Mode::Live), IsReferenceUnreadable(Mode::Dataset)));
+    EXPECT_THAT(outcome->notices, ElementsAre(VariantWith<SettingsUnreadable>(testing::_), IsReferenceUnreadable(Mode::Dataset)));
+    EXPECT_TRUE(outcome->bOtherReferenceUnreadable);
     EXPECT_THAT(m_logger.GetLines(), ElementsAre(R"([warning] settings_unreadable cause="not json")",
-                                                 "[warning] reference_unreadable mode=live cause=no_format",
-                                                 "[warning] reference_unreadable mode=dataset cause=not_gzip"));
+                                                 "[warning] reference_unreadable mode=dataset cause=not_gzip",
+                                                 "[warning] reference_unreadable mode=live cause=no_format"));
 }
 
-TEST_F(CStartupTest, shouldTellAboutTheFolderBeforeTheReferences)
+TEST_F(CStartupTest, shouldTellAboutTheFolderBeforeTheReference)
 {
     m_referenceRepository.SetLoadResult(Mode::Dataset, std::unexpected{"not_gzip"});
     m_referenceRepository.SetLoadResult(Mode::Live, std::unexpected{"no_format"});
@@ -342,18 +363,21 @@ TEST_F(CStartupTest, shouldTellAboutTheFolderBeforeTheReferences)
     m_settingsRepository.SetLoadResult(MakeUsedSettings(Mode::Dataset));
     const std::optional<StartupOutcome> inDatasetMode = Run(true);
     ASSERT_TRUE(inDatasetMode);
-    EXPECT_THAT(inDatasetMode->notices, ElementsAre(IsLastFolderMissing(), IsReferenceUnreadable(Mode::Live), IsReferenceUnreadable(Mode::Dataset)));
+    EXPECT_THAT(inDatasetMode->notices, ElementsAre(IsLastFolderMissing(), IsReferenceUnreadable(Mode::Dataset)));
+    EXPECT_TRUE(inDatasetMode->bOtherReferenceUnreadable);
 
     m_settingsRepository.SetLoadResult(MakeUsedSettings(Mode::Live));
     const std::optional<StartupOutcome> inLiveMode = Run(true);
     ASSERT_TRUE(inLiveMode);
-    EXPECT_THAT(inLiveMode->notices, ElementsAre(IsLastFolderMissing(), IsReferenceUnreadable(Mode::Dataset), IsReferenceUnreadable(Mode::Live)));
+    EXPECT_THAT(inLiveMode->notices, ElementsAre(IsLastFolderMissing(), IsReferenceUnreadable(Mode::Live)));
+    EXPECT_TRUE(inLiveMode->bOtherReferenceUnreadable);
 
     // Without the camera SDK the dataset mode is the one in use, whatever was saved.
     m_settingsRepository.SetLoadResult(MakeUsedSettings(Mode::Live));
     const std::optional<StartupOutcome> withoutSdk = Run(false);
     ASSERT_TRUE(withoutSdk);
-    EXPECT_THAT(withoutSdk->notices, ElementsAre(IsLastFolderMissing(), IsReferenceUnreadable(Mode::Live), IsReferenceUnreadable(Mode::Dataset)));
+    EXPECT_THAT(withoutSdk->notices, ElementsAre(IsLastFolderMissing(), IsReferenceUnreadable(Mode::Dataset)));
+    EXPECT_TRUE(withoutSdk->bOtherReferenceUnreadable);
 }
 
 TEST_F(CStartupTest, shouldLoadNothingWhenTheStopComesFirst)

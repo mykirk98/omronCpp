@@ -8,6 +8,7 @@
 #include <optional>
 #include <stop_token>
 #include <utility>
+#include <variant>
 
 #include <QMetaObject>
 #include <QObject>
@@ -30,6 +31,7 @@
 #include "ResultExport.h"
 #include "SelectionViewModel.h"
 #include "Sensitivity.h"
+#include "Settings.h"
 #include "SettingsKeeper.h"
 #include "Startup.h"
 #include "Summary.h"
@@ -54,6 +56,12 @@ static QString GetCountText(size_t done, size_t total)
     return u"%1 / %2"_s.arg(done).arg(total);
 }
 
+/** @brief Write how many images a camera has captured. */
+static QString GetCapturedText(const Summary& summary)
+{
+    return u"찍은 이미지 %1장"_s.arg(summary.imageCount);
+}
+
 /** @brief Write what a person can do to get new verdicts for the images that were inspected. */
 static QString GetReinspectHint()
 {
@@ -67,8 +75,12 @@ CInspectorViewModel::CInspectorViewModel(CJobThread& jobThread, const InspectorU
       m_bCameraSdk{bCameraSdk},
       m_logFile{std::move(logFile)}
 {
-    connect(&m_parts.datasetList, &CInspectionListModel::ListReplaced, this, &CInspectorViewModel::Changed);
-    connect(&m_parts.datasetList, &CInspectionListModel::ItemsJudged, this, &CInspectorViewModel::Changed);
+    for (const CInspectionListModel* const pList : {&m_parts.datasetList, &m_parts.liveList})
+    {
+        connect(pList, &CInspectionListModel::ListReplaced, this, &CInspectorViewModel::Changed);
+        connect(pList, &CInspectionListModel::ItemsJudged, this, &CInspectorViewModel::Changed);
+    }
+
     connect(&m_parts.reference, &CReferenceViewModel::InfoChanged, this, &CInspectorViewModel::Changed);
     connect(&m_parts.reference, &CReferenceViewModel::CreatingChanged, this, &CInspectorViewModel::OnCreatingChanged);
     connect(&m_parts.reference, &CReferenceViewModel::Created, this, &CInspectorViewModel::OnReferenceCreated);
@@ -84,6 +96,19 @@ void CInspectorViewModel::StartUp()
         const std::optional<StartupOutcome> outcome = m_useCases.startup.Run(stopToken);
         QueueOnScreen([this, outcome] { FinishStartUp(outcome); });
     });
+}
+
+void CInspectorViewModel::SetLiveMode(bool bLive)
+{
+    const Mode mode = bLive ? Mode::Live : Mode::Dataset;
+    const bool bAllowed = bLive ? CanEnterLive() : CanChangeMode();
+    if (!bAllowed || mode == m_mode)
+    {
+        return;
+    }
+
+    PostJob([this, mode](const std::stop_token&) { m_useCases.settings.SetMode(mode); }, [] {});
+    ShowMode(mode);
 }
 
 void CInspectorViewModel::SelectFolder(const QUrl& folder)
@@ -110,7 +135,7 @@ void CInspectorViewModel::SetSensitivity(int iLevel)
 
     m_sensitivity = sensitivity;
     PostJob([this, value = *sensitivity](const std::stop_token&) { m_useCases.settings.SetSensitivity(value); }, [] {});
-    if (m_parts.datasetList.GetSummary().inspectedCount > 0)
+    if (GetList()->GetSummary().inspectedCount > 0)
     {
         // The text before may say that the inspection goes on, but with another sensitivity it starts over.
         const QString status = u"민감도 %1"_s.arg(iLevel);
@@ -151,15 +176,16 @@ void CInspectorViewModel::Reinspect()
     }
 
     m_parts.notice.Clear();
-    m_reinspectionProgress = Progress{.done = 0, .total = m_parts.datasetList.GetSummary().inspectedCount};
-    BeginInspection([this](const std::stop_token& stopToken) {
+    m_reinspectionProgress = Progress{.done = 0, .total = GetList()->GetSummary().inspectedCount};
+    BeginInspection([this, mode = GetMode()](const std::stop_token& stopToken) {
         const ProgressCallback onProgress = [this](size_t done, size_t total) {
             QueueOnScreen([this, done, total] {
                 m_reinspectionProgress = Progress{.done = done, .total = total};
                 emit Changed();
             });
         };
-        const bool bCompleted = m_useCases.datasetReinspection.Run(onProgress, stopToken);
+        CReinspection& reinspection = mode == Mode::Live ? m_useCases.liveReinspection : m_useCases.datasetReinspection;
+        const bool bCompleted = reinspection.Run(onProgress, stopToken);
         QueueOnScreen([this, bCompleted] { FinishReinspection(bCompleted); });
     });
 }
@@ -171,9 +197,10 @@ void CInspectorViewModel::SaveResults()
         return;
     }
 
-    const CJobThread::Job job = [this](const std::stop_token&) {
-        const std::expected<std::filesystem::path, Notice> result = m_useCases.datasetExport.Run();
-        QueueOnScreen([this, result] { FinishSaving(result); });
+    const CJobThread::Job job = [this, mode = GetMode()](const std::stop_token&) {
+        CResultExport& resultExport = mode == Mode::Live ? m_useCases.liveExport : m_useCases.datasetExport;
+        const std::expected<std::filesystem::path, Notice> result = resultExport.Run();
+        QueueOnScreen([this, mode, result] { TellInMode(mode, [this, result] { FinishSaving(result); }); });
     };
     PostJob(job, [] {});
 }
@@ -218,7 +245,7 @@ void CInspectorViewModel::KeepRunning()
 
 bool CInspectorViewModel::IsLiveMode() const noexcept
 {
-    return false;
+    return GetMode() == Mode::Live;
 }
 
 bool CInspectorViewModel::IsCameraSdkAvailable() const noexcept
@@ -298,13 +325,13 @@ int CInspectorViewModel::GetHighestSensitivity() const noexcept
 
 CInspectionListModel* CInspectorViewModel::GetList() const noexcept
 {
-    return &m_parts.datasetList;
+    return IsLiveMode() ? &m_parts.liveList : &m_parts.datasetList;
 }
 
 QString CInspectorViewModel::GetSummaryText() const
 {
-    const Summary& summary = m_parts.datasetList.GetSummary();
-    QString text = u"이미지 %1장 · 검사함 %2장"_s.arg(summary.imageCount).arg(summary.inspectedCount);
+    const Summary& summary = GetList()->GetSummary();
+    QString text = IsLiveMode() ? GetCapturedText(summary) : u"이미지 %1장 · 검사함 %2장"_s.arg(summary.imageCount).arg(summary.inspectedCount);
     if (summary.okCount + summary.ngCount > 0)
     {
         text += u" · OK %1 · NG %2"_s.arg(summary.okCount).arg(summary.ngCount);
@@ -325,29 +352,36 @@ QString CInspectorViewModel::GetSummaryText() const
 
 QString CInspectorViewModel::GetCaughtRateText() const
 {
-    return GetRateText(m_parts.datasetList.GetSummary().caught);
+    return GetRateText(GetList()->GetSummary().caught);
 }
 
 QString CInspectorViewModel::GetFalseAlarmRateText() const
 {
-    return GetRateText(m_parts.datasetList.GetSummary().falseAlarm);
+    return GetRateText(GetList()->GetSummary().falseAlarm);
 }
 
 QString CInspectorViewModel::GetRatesNoteText() const
 {
-    const Summary& summary = m_parts.datasetList.GetSummary();
+    const QString truthUnknown = u"정답을 알 수 없어 비율은 계산하지 않습니다"_s;
+    if (IsLiveMode())
+    {
+        return truthUnknown;
+    }
+
+    const Summary& summary = GetList()->GetSummary();
     const bool bAnyRead = summary.inspectedCount > summary.unreadableCount;
     if (summary.caught || summary.falseAlarm || !bAnyRead)
     {
         return {};
     }
 
-    return summary.withoutReferenceCount > 0 ? u"검사 기준이 없어 비율을 계산하지 않습니다"_s : u"정답을 알 수 없어 비율은 계산하지 않습니다"_s;
+    return summary.withoutReferenceCount > 0 ? u"검사 기준이 없어 비율을 계산하지 않습니다"_s : truthUnknown;
 }
 
 QString CInspectorViewModel::GetStatusText() const
 {
-    return m_statusText;
+    const bool bFolderNeeded = !IsLiveMode() && m_iListChanges == 0 && m_parts.datasetList.GetItems().empty();
+    return m_statusText.isEmpty() && bFolderNeeded ? u"이미지 폴더를 고르면 시작할 수 있습니다."_s : m_statusText;
 }
 
 QString CInspectorViewModel::GetProgressText() const
@@ -357,7 +391,12 @@ QString CInspectorViewModel::GetProgressText() const
         return GetCountText(m_reinspectionProgress->done, m_reinspectionProgress->total);
     }
 
-    const Summary& summary = m_parts.datasetList.GetSummary();
+    const Summary& summary = GetList()->GetSummary();
+    if (IsLiveMode())
+    {
+        return GetCapturedText(summary);
+    }
+
     return summary.imageCount > 0 ? GetCountText(summary.inspectedCount, summary.imageCount) : QString{};
 }
 
@@ -407,6 +446,46 @@ void CInspectorViewModel::EndListChange()
     emit Changed();
 }
 
+void CInspectorViewModel::ShowMode(Mode mode)
+{
+    m_mode = mode;
+    // The window needs the other list before an image in it is selected.
+    emit ModeChanged();
+    m_parts.selection.SetList(GetList());
+    m_parts.reference.SetMode(mode);
+
+    m_parts.notice.Clear();
+    for (const std::function<void()>& tell : std::exchange(m_waitingNews, {}))
+    {
+        tell();
+    }
+
+    TellUnreadableReference();
+    // This also removes what the news above wrote into the status line.
+    ShowStatus({});
+}
+
+void CInspectorViewModel::TellInMode(Mode mode, std::function<void()> tell)
+{
+    if (mode == GetMode())
+    {
+        tell();
+    }
+    else
+    {
+        m_waitingNews.push_back(std::move(tell));
+    }
+}
+
+void CInspectorViewModel::TellUnreadableReference()
+{
+    const bool bUntold = m_untoldReferences.erase(GetMode()) > 0;
+    if (bUntold && !m_parts.reference.Exists())
+    {
+        m_parts.notice.Show(ReferenceUnreadable{.mode = GetMode()});
+    }
+}
+
 void CInspectorViewModel::FinishStartUp(const std::optional<StartupOutcome>& outcome)
 {
     if (outcome)
@@ -419,35 +498,56 @@ void CInspectorViewModel::FinishStartUp(const std::optional<StartupOutcome>& out
 
         m_parts.reference.SetInfo(Mode::Dataset, outcome->datasetReference);
         m_parts.reference.SetInfo(Mode::Live, outcome->liveReference);
-        if (!outcome->notices.empty())
-        {
-            m_parts.notice.Show(outcome->notices.back());
-        }
-
-        if (m_parts.datasetList.GetItems().empty())
-        {
-            m_statusText = u"이미지 폴더를 고르면 시작할 수 있습니다."_s;
-        }
+        ShowMode(m_mode.value_or(outcome->settings.mode));
+        ShowStartProblems(*outcome);
     }
 
     EndListChange();
+}
+
+void CInspectorViewModel::ShowStartProblems(const StartupOutcome& outcome)
+{
+    for (const Notice& notice : outcome.notices)
+    {
+        // A person may have changed the mode since the start began.
+        if (const ReferenceUnreadable* const pUnreadable = std::get_if<ReferenceUnreadable>(&notice))
+        {
+            m_untoldReferences.insert(pUnreadable->mode);
+        }
+        else
+        {
+            m_parts.notice.Show(notice);
+        }
+    }
+
+    if (outcome.bOtherReferenceUnreadable)
+    {
+        m_untoldReferences.insert(outcome.settings.mode == Mode::Dataset ? Mode::Live : Mode::Dataset);
+    }
+
+    TellUnreadableReference();
 }
 
 void CInspectorViewModel::FinishFolderSelection(const std::filesystem::path& folder, const FolderSelectionOutcome& outcome)
 {
     if (outcome.imageCount)
     {
-        // It may be about the list that is gone now.
-        m_parts.notice.Clear();
         m_datasetFolder = GetPathText(folder);
-        m_statusText = u"이미지 %1장을 찾았습니다."_s.arg(*outcome.imageCount);
     }
 
-    if (outcome.notice)
-    {
-        m_parts.notice.Show(*outcome.notice);
-    }
+    TellInMode(Mode::Dataset, [this, outcome] {
+        if (outcome.imageCount)
+        {
+            // It may be about the list that is gone now.
+            m_parts.notice.Clear();
+            m_statusText = u"이미지 %1장을 찾았습니다."_s.arg(*outcome.imageCount);
+        }
 
+        if (outcome.notice)
+        {
+            m_parts.notice.Show(*outcome.notice);
+        }
+    });
     EndListChange();
 }
 
@@ -463,7 +563,7 @@ void CInspectorViewModel::FinishStart(const InspectionOutcome& outcome)
 
 void CInspectorViewModel::FinishReinspection(bool bCompleted)
 {
-    const size_t imageCount = m_parts.datasetList.GetSummary().inspectedCount;
+    const size_t imageCount = GetList()->GetSummary().inspectedCount;
     EndInspection(bCompleted ? u"%1장을 다시 검사했습니다 · 민감도 %2"_s.arg(imageCount).arg(GetSensitivity()) : u"멈췄습니다."_s);
 }
 
@@ -484,6 +584,8 @@ void CInspectorViewModel::OnNoticeAction(NoticeAction action)
     switch (action)
     {
     case NoticeAction::SelectFolder:
+        // Only the dataset mode has a folder, but its folder can be missing at a start in the live mode.
+        SetLiveMode(false);
         emit FolderDialogRequested();
         break;
     case NoticeAction::CreateReference:
@@ -515,7 +617,7 @@ void CInspectorViewModel::OnCreatingChanged()
 
 void CInspectorViewModel::OnReferenceCreated(const QString& status)
 {
-    m_parts.notice.ClearReferenceUnreadable(Mode::Dataset);
+    m_parts.notice.ClearReferenceUnreadable(GetMode());
     ShowStatus(CanReinspect() ? status + u" "_s + GetReinspectHint() : status);
 }
 
@@ -533,19 +635,25 @@ void CInspectorViewModel::ShowStatus(const QString& text)
     emit Changed();
 }
 
+Mode CInspectorViewModel::GetMode() const noexcept
+{
+    return m_mode.value_or(Mode::Dataset);
+}
+
 AllowedActions CInspectorViewModel::GetAllowed() const noexcept
 {
-    const Summary& summary = m_parts.datasetList.GetSummary();
+    const Mode mode = GetMode();
+    const Summary& summary = GetList()->GetSummary();
     // A job that needs the list would run after the one that replaces it, and find other images than those on the screen.
     const bool bListStays = m_iListChanges == 0;
 
     return GetAllowedActions({
-        .mode = Mode::Dataset,
+        .mode = mode,
         .bCameraSdk = m_bCameraSdk,
         .bInspecting = IsInspecting(),
         .bSearching = false,
         .bCameraSelected = false,
-        .bReference = m_parts.reference.Has(Mode::Dataset),
+        .bReference = m_parts.reference.Has(mode),
         .imageCount = bListStays ? summary.imageCount : 0,
         .inspectedCount = bListStays ? summary.inspectedCount : 0,
     });

@@ -50,8 +50,8 @@ Item {
         }
 
         // Start the program, with the folder and the reference that a person used the last time.
-        function start(folder, reference) {
-            root.window = createTemporaryObject(mainWindow, null, setup.StartProgram(folder === "" ? "" : getAddress(folder), reference));
+        function start(folder, reference, cameraSdk = false) {
+            root.window = createTemporaryObject(mainWindow, null, setup.StartProgram(folder === "" ? "" : getAddress(folder), reference, cameraSdk));
             root.window.width = 1280;
             root.window.height = 800;
             waitFor(() => root.window.inspector.datasetFolder !== "" || root.window.inspector.statusText !== "");
@@ -88,7 +88,7 @@ Item {
 
         // List what can be pressed besides the images.
         function getEnabled() {
-            return ["datasetButton", "liveButton", "folderButton", "startButton", "stopButton", "saveButton", "sensitivitySlider", "reinspectButton", "createButton"].filter(name => find(name).enabled);
+            return ["datasetButton", "liveButton", "folderButton", "startButton", "stopButton", "saveButton", "sensitivitySlider", "reinspectButton", "createButton"].filter(name => setup.FindItems(root.window.contentItem, name).some(button => button.enabled));
         }
 
         // The pictures are for a person to look at.
@@ -117,6 +117,54 @@ Item {
             start("", "");
 
             verify(shows("카메라 SDK가 없습니다"));
+            verify(!find("liveButton").enabled);
+        }
+
+        function test_shouldShowOnlyWhatIsAboutTheMode() {
+            start(root.folder, "금속 너트", true);
+            verify(!shows("카메라 SDK가 없습니다"));
+            inspectAll();
+            // The notice about the image that could not be read is about this list only.
+            compare(setup.FindItems(root.window.contentItem, "noticeButton").length, 1);
+            root.window.selection.Select(2);
+
+            click("liveButton");
+
+            verify(root.window.inspector.liveMode);
+            for (const name of ["path", "folderButton", "light", "noticeButton", "tile"])
+                compare(setup.FindItems(root.window.contentItem, name).length, 0, name);
+            verify(!shows("이미지 폴더"));
+            verify(shows("검사 기준 · 실시간 캡처 모드용"));
+            verify(shows("없음 · 이 모드에서는 판정하지 않습니다"));
+            verify(!shows("금속 너트"));
+            verify(!shows("검사를 마쳤습니다."));
+            // Below the images and in the status line.
+            compare(setup.GetTexts(root.window.contentItem).filter(text => text === "찍은 이미지 0장").length, 2);
+            verify(shows("정답을 알 수 없어 비율은 계산하지 않습니다"));
+            verify(!shows("불량을 잡은 비율"));
+            compare(getEnabled(), ["datasetButton", "liveButton", "sensitivitySlider", "createButton"]);
+            save("live-first");
+
+            click("datasetButton");
+
+            verify(!root.window.inspector.liveMode);
+            verify(shows(root.folder));
+            verify(shows("검사 기준 · 데이터셋 모드용"));
+            verify(shows("금속 너트"));
+            verify(shows("이미지 17장 · 검사함 17장 · OK 7 · NG 9 · 읽지 못함 1"));
+            verify(shows("89% (8/9)"));
+            verify(shows("17 / 17"));
+            compare(setup.FindItems(root.window.contentItem, "tile").length, 17);
+            compare(root.window.selection.index, 16);
+            find("light");
+            save("dataset-again");
+        }
+
+        function test_shouldNotChangeTheModeDuringAnInspection() {
+            start(root.folder, "금속 너트", true);
+            inspectSome(3);
+
+            verify(!find("datasetButton").enabled);
             verify(!find("liveButton").enabled);
         }
 

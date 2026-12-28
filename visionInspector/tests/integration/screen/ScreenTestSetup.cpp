@@ -112,9 +112,11 @@ public:
      * @param ports Must outlive this object.
      * @param settings What a person left the last time, or nothing at the very first start.
      * @param reference Reference of the dataset mode that a person left, or nothing for none.
+     * @param bCameraSdk Whether the program was built with the camera SDK.
      */
-    CTestProgram(const ProgramPorts& ports, const std::optional<Settings>& settings, const std::optional<CReference>& reference)
-        : m_ports{ports}
+    CTestProgram(const ProgramPorts& ports, const std::optional<Settings>& settings, const std::optional<CReference>& reference, bool bCameraSdk)
+        : m_ports{ports},
+          m_bCameraSdk{bCameraSdk}
     {
         m_settingsRepository.SetLoadResult(settings);
         m_referenceRepository.SetLoadResult(Mode::Dataset, reference);
@@ -156,6 +158,7 @@ public:
 
 private:
     const ProgramPorts m_ports;
+    const bool m_bCameraSdk;
     CFakeSettingsRepository m_settingsRepository;
     CFakeReferenceRepository m_referenceRepository;
     CFakeResultWriter m_writer;
@@ -163,21 +166,26 @@ private:
     CSettingsKeeper m_settings{m_settingsRepository, m_ports.logger};
     CReferenceShelf m_references{m_referenceRepository, m_ports.logger};
     const CCurrentBasis m_basis{Mode::Dataset, m_references, m_settings};
+    const CCurrentBasis m_liveBasis{Mode::Live, m_references, m_settings};
     CInspectionListModel m_list;
+    CInspectionListModel m_liveList;
     CInspectionSession m_session{m_list};
-    CStartup m_startup{m_settings, m_references, m_session, StartupPorts{.lister = m_ports.lister, .logger = m_ports.logger}, false};
+    CInspectionSession m_liveSession{m_liveList};
+    CStartup m_startup{m_settings, m_references, m_session, StartupPorts{.lister = m_ports.lister, .logger = m_ports.logger}, m_bCameraSdk};
     CFolderSelection m_folderSelection{m_ports.lister, m_session, m_settings, m_ports.logger};
     CDatasetInspection m_inspection{m_session, m_basis, m_ports.reader, m_ports.logger};
     CReinspection m_reinspection{m_session, m_basis, m_ports.reader, m_ports.logger};
+    CReinspection m_liveReinspection{m_liveSession, m_liveBasis, m_ports.reader, m_ports.logger};
     CResultExport m_export{m_session, m_writer, m_ports.clock, m_ports.logger};
+    CResultExport m_liveExport{m_liveSession, m_writer, m_ports.clock, m_ports.logger};
     CReferenceCreation m_creation{m_ports.lister, m_ports.reader, m_references, m_ports.clock, m_ports.logger};
-    const InspectorUseCases m_useCases{.startup = m_startup, .folderSelection = m_folderSelection, .datasetInspection = m_inspection, .datasetReinspection = m_reinspection, .datasetExport = m_export, .settings = m_settings};
+    const InspectorUseCases m_useCases{.startup = m_startup, .folderSelection = m_folderSelection, .datasetInspection = m_inspection, .datasetReinspection = m_reinspection, .liveReinspection = m_liveReinspection, .datasetExport = m_export, .liveExport = m_liveExport, .settings = m_settings};
 
     CJobThread m_jobThread{m_ports.logger};
     CSelectionViewModel m_selection{m_list};
     CNoticeViewModel m_notice;
     CReferenceViewModel m_reference{m_jobThread, m_creation, LOG_FILE};
-    CInspectorViewModel m_inspector{m_jobThread, m_useCases, {.datasetList = m_list, .selection = m_selection, .notice = m_notice, .reference = m_reference}, false, LOG_FILE};
+    CInspectorViewModel m_inspector{m_jobThread, m_useCases, {.datasetList = m_list, .liveList = m_liveList, .selection = m_selection, .notice = m_notice, .reference = m_reference}, m_bCameraSdk, LOG_FILE};
 };
 
 static constexpr LocalTime NOW{.iYear = 2026, .iMonth = 12, .iDay = 27, .iHour = 12, .iMinute = 40, .iUtcOffsetMinutes = 540};
@@ -568,7 +576,7 @@ void CScreenTestSetup::AddTestImages(const QUrl& folder)
     m_normalFolders.SetFiles(path, std::move(names));
 }
 
-QVariantMap CScreenTestSetup::StartProgram(const QUrl& folder, const QString& referenceName)
+QVariantMap CScreenTestSetup::StartProgram(const QUrl& folder, const QString& referenceName, bool bCameraSdk)
 {
     const std::optional<Settings> settings = folder.isEmpty() ? std::nullopt : std::optional{Settings{.mode = Mode::Dataset, .datasetFolder = GetPath(folder), .cameraSerial = std::nullopt, .sensitivity = {}}};
     const std::optional<CReference> reference = referenceName.isEmpty() ? std::nullopt : std::optional{MakeNamedReference(referenceName.toStdString())};
@@ -576,7 +584,7 @@ QVariantMap CScreenTestSetup::StartProgram(const QUrl& folder, const QString& re
     // The program before cannot end while one of its jobs waits.
     Continue();
     m_pProgram.reset();
-    m_pProgram = std::make_unique<CTestProgram>(ProgramPorts{.lister = m_normalFolders, .reader = m_normalReader, .clock = m_clock, .logger = m_logger}, settings, reference);
+    m_pProgram = std::make_unique<CTestProgram>(ProgramPorts{.lister = m_normalFolders, .reader = m_normalReader, .clock = m_clock, .logger = m_logger}, settings, reference, bCameraSdk);
     m_pProgram->StartUp();
     return m_pProgram->GetWindowProperties();
 }
