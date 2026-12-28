@@ -122,7 +122,7 @@ Status: approved
 [2026-12-27 21:17:31.402] [info] capture_started camera=12MP_2 sensitivity=5 reference=너트
 [2026-12-27 21:17:31.655] [info] light_on number=1
 [2026-12-27 21:17:31.656] [info] image_requested number=1
-[2026-12-27 21:17:36.656] [error] image_not_arrived captured_count=0 cause="no image within 5 seconds"
+[2026-12-27 21:17:36.656] [error] image_not_arrived captured_count=0 cause="No image came within 5000ms."
 [2026-12-27 21:17:36.657] [info] light_off number=1
 [2026-12-27 21:17:36.702] [info] capture_finished count=0
 ```
