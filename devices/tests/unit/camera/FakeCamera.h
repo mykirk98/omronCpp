@@ -26,10 +26,19 @@ struct KnownCamera
 };
 
 /**
+ * @brief Name of the setting that holds the IP address a camera has, whichever network interface it is plugged into.
+ */
+constexpr const char* CAMERA_IP_ADDRESS = "GevCurrentIPAddress";
+
+/**
  * @brief Get a camera that `CAMERA_MAP` lists.
  * @return The first camera of the table
  */
 KnownCamera GetKnownCamera();
+
+// Rows of this width have bytes to fill them up when an image has three channels.
+constexpr size_t IMAGE_WIDTH = 10;
+constexpr size_t IMAGE_HEIGHT = 4;
 
 /**
  * @brief Read all bytes of an image.
@@ -70,13 +79,13 @@ public:
     void SetPluggedIn(bool bPluggedIn) noexcept;
 
     /**
-     * @brief Plug another camera into the same network interface, which lists it behind this one, and only while this one is plugged in.
-     * @param neighbor Camera whose information can be read there, but which cannot be connected to there; it must outlive this one
+     * @brief Plug another camera into the same network interface, which lists it behind this one while both are plugged in.
+     * @param neighbor Camera that gets the next free IP address; it must outlive this one
      */
     void AddNeighbor(CFakeCamera& neighbor);
 
     /**
-     * @brief Run code in the middle of every search for cameras, such as code that requests a stop or plugs the camera in.
+     * @brief Run code in the middle of every search for cameras at the network interface, such as code that requests a stop or plugs the camera in.
      * @param onSearch Runs on the thread that searches, before the result is decided; set it while nothing is searching
      */
     void SetOnSearch(std::function<void()> onSearch);
@@ -88,9 +97,21 @@ public:
     void SetOnRead(std::function<void()> onRead);
 
     /**
+     * @brief Run code whenever a setting is written or a command is executed, such as code that requests a stop or delivers an image.
+     * @param sName Name of the node of the network interface or of the camera
+     * @param onWrite Runs on the thread that writes, after the node has its new value
+     */
+    void SetOnWrite(const std::string& sName, std::function<void()> onWrite);
+
+    /**
      * @brief Tell whether the code under test is connected to the camera.
      */
     bool IsConnected() const noexcept;
+
+    /**
+     * @brief Tell whether the code under test is connected to a camera of the network interface, this one or a neighbor.
+     */
+    bool IsNetworkInUse() const noexcept;
 
     /**
      * @brief Get how often the code under test connected to the camera.
@@ -147,6 +168,12 @@ public:
     std::map<std::string, std::string> GetSettings() const;
 
     /**
+     * @brief Read every setting of the camera and its IP address, but nothing of the network interface, to compare them later.
+     * @return Values as text, by the name of the node
+     */
+    std::map<std::string, std::string> GetCameraSettings() const;
+
+    /**
      * @brief Tell whether a command of the network interface or of the camera was executed.
      * @param sName Name of the command node
      */
@@ -158,6 +185,19 @@ public:
      * @param pixelFormat Format of the image
      */
     void DeliverImage(uint64_t frameID, StApi::EStPixelFormatNamingConvention_t pixelFormat);
+
+    /**
+     * @brief Deliver an image with certain bytes, and overwrite it once its buffer is given back.
+     * @param pixels Bytes for each row of `IMAGE_WIDTH` pixels, one row after the other
+     * @param pixelFormat Format of the image, whose rows must have no bytes to fill them up
+     */
+    void DeliverPixels(const std::vector<uint8_t>& pixels, StApi::EStPixelFormatNamingConvention_t pixelFormat);
+
+    /**
+     * @brief Deliver an image that lost a part on its way, which the SDK still counts as an image.
+     * @param frameID Number of the frame, below 255
+     */
+    void DeliverIncompleteImage(uint64_t frameID);
 
     /**
      * @brief Announce a buffer that holds no image.
@@ -181,9 +221,15 @@ private:
     void ConnectMocks();
     void ConnectStreamMocks();
     void Search();
-    const StApi::IStDeviceInfo* ReadInfo(size_t index) const;
+    CFakeCamera& GetCamera(size_t index);
+    CFakeCamera& GetSelectedCamera();
+    void ShowSelectedCamera();
+    void TakeOverForcedAddress();
+    const StApi::IStDeviceInfo* ReadInfo();
+    StApi::IStDeviceReleasable* Connect();
     void DestroyCallback();
     void FillImage(uint8_t value);
+    void AnnounceImage(uint64_t frameID);
     void AnnounceBuffer();
 
     StApi::CStApiAutoInit m_stApi;
@@ -200,9 +246,11 @@ private:
     testing::NiceMock<CMockStreamBufferInfo> m_bufferInfo;
     testing::NiceMock<CMockStreamBuffer> m_buffer;
     StApi::IStCallback* m_pCallback{nullptr};
-    std::vector<std::reference_wrapper<const CFakeCamera>> m_neighbors;
+    std::vector<std::reference_wrapper<CFakeCamera>> m_neighbors;
+    std::optional<int64_t> m_forcedAddress; // Taken over when the camera is found again
     std::function<void()> m_onSearch;
     std::function<void()> m_onRead;
+    std::vector<GenApi::CallbackHandleType> m_writeCallbacks;
     bool m_bPluggedIn{true};
     bool m_bConnected{false};
     int m_iConnectionCount{0};

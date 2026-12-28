@@ -10,8 +10,6 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
-using testing::Return;
-
 static CFakeSystem* g_pSystem = nullptr;
 
 // The linker prefers this definition over the one in the SDK, so no unit test can reach a real camera.
@@ -27,12 +25,16 @@ StApi::IStSystemReleasable* StApi::CreateIStSystem(EStSystemVendor_t /*vendor*/,
 CFakeSystem::CFakeSystem(std::initializer_list<std::reference_wrapper<CFakeCamera>> cameras)
     : m_cameras(cameras)
 {
-    ON_CALL(m_system, GetInterfaceCount).WillByDefault(Return(static_cast<uint32_t>(m_cameras.size())));
+    ON_CALL(m_system, GetInterfaceCount).WillByDefault([this] { return m_listedInterfaces; });
+    ON_CALL(m_system, UpdateInterfaceList).WillByDefault([this] {
+        const uint32_t previousInterfaces = std::exchange(m_listedInterfaces, static_cast<uint32_t>(m_cameras.size()));
+        return m_listedInterfaces != previousInterfaces;
+    });
     ON_CALL(m_system, GetIStInterface).WillByDefault([this](size_t index) { return m_cameras.at(index).get().GetInterface(); });
     ON_CALL(m_system, Release).WillByDefault([this] {
         for (const CFakeCamera& camera : m_cameras)
         {
-            EXPECT_FALSE(camera.IsConnected()) << "The system was released before its camera.";
+            EXPECT_FALSE(camera.IsNetworkInUse()) << "The system was released before its camera.";
         }
         m_bOpen = false;
     });
@@ -52,6 +54,7 @@ StApi::IStSystemReleasable* CFakeSystem::Open()
     {
         m_onOpen();
     }
+    m_listedInterfaces = static_cast<uint32_t>(m_cameras.size());
     m_bOpen = true;
     return &m_system;
 }
@@ -59,4 +62,9 @@ StApi::IStSystemReleasable* CFakeSystem::Open()
 void CFakeSystem::SetOnOpen(std::function<void()> onOpen)
 {
     m_onOpen = std::move(onOpen);
+}
+
+void CFakeSystem::AddInterface(CFakeCamera& camera)
+{
+    m_cameras.emplace_back(camera);
 }

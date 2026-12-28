@@ -27,6 +27,8 @@ CGigECamera::CGigECamera(std::string sRootDir, std::shared_ptr<spdlog::logger> p
 CGigECamera::~CGigECamera()
 {
     StopAcquisition();
+    // Without a stream no image can come while the members that receive it are destroyed. Unlike `Reset`, the end of this variable throws nothing.
+    const CIStDataStreamPtr pDataStream(m_pDataStream.Move());
 }
 
 std::expected<void, CameraFailure> CGigECamera::Initialize(IStInterface* pInterface, uint32_t deviceIndex, std::chrono::milliseconds timeout, std::stop_token stopToken)
@@ -230,13 +232,19 @@ void CGigECamera::OnCallback(IStCallbackParamBase* pCallbackParam)
 
         IStDataStream* pDataStream = dynamic_cast<IStCallbackParamGenTLEventNewBuffer*>(pCallbackParam)->GetIStDataStream();
         const CIStStreamBufferPtr pStreamBuffer(pDataStream->RetrieveBuffer(0));
-        if (pStreamBuffer->GetIStStreamBufferInfo()->IsImagePresent())
+        const IStStreamBufferInfo* pInfo = pStreamBuffer->GetIStStreamBufferInfo();
+        if (!pInfo->IsImagePresent())
         {
-            QueueImage(pStreamBuffer);
+            m_pLogger->warn("[{}] No image present in the buffer.", m_sUDFName);
+        }
+        else if (pInfo->IsIncomplete())
+        {
+            // The SDK also counts an image as present when packets of it were lost.
+            m_pLogger->warn("[{}] Frame {} is incomplete and was dropped.", m_sUDFName, pInfo->GetFrameID());
         }
         else
         {
-            m_pLogger->warn("[{}] No image present in the buffer.", m_sUDFName);
+            QueueImage(pStreamBuffer);
         }
     }
     catch (const GenICam::GenericException& e)

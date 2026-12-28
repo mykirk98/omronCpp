@@ -107,6 +107,7 @@ TEST_F(CCameraFinderTest, shouldNotTouchAnyCamera)
 
     EXPECT_THAT(settingsBefore, ElementsAre(m_camera.GetSettings(), m_neighbor.GetSettings(), m_distantCamera.GetSettings()));
     EXPECT_EQ(m_camera.GetConnectionCount(), 0);
+    EXPECT_EQ(m_neighbor.GetConnectionCount(), 0);
     EXPECT_EQ(m_distantCamera.GetConnectionCount(), 0);
 }
 
