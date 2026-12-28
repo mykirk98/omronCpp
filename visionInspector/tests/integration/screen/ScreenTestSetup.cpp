@@ -6,7 +6,6 @@
 #include <expected>
 #include <filesystem>
 #include <format>
-#include <limits>
 #include <memory>
 #include <numbers>
 #include <optional>
@@ -42,10 +41,13 @@
 #include <opencv2/core/types.hpp>
 
 #include "CameraDescriptor.h"
+#include "CameraError.h"
 #include "CameraSearch.h"
 #include "CameraViewModel.h"
 #include "CurrentBasis.h"
 #include "DatasetInspection.h"
+#include "FakeCaptureStore.h"
+#include "FakeLight.h"
 #include "FakeReferenceRepository.h"
 #include "FakeResultWriter.h"
 #include "FakeSettingsRepository.h"
@@ -62,6 +64,7 @@
 #include "InspectionSession.h"
 #include "InspectorViewModel.h"
 #include "JobThread.h"
+#include "LiveCapture.h"
 #include "LocalTime.h"
 #include "Mode.h"
 #include "NoticeViewModel.h"
@@ -91,11 +94,21 @@ namespace
  */
 struct ProgramPorts
 {
-    const IImageFolder& lister; ///< Lists the files of image folders
-    const IImageReader& reader; ///< Reads images to inspect and to make a reference from
-    const IClock& clock;        ///< Tells the time
-    ICameraGateway& gateway;    ///< Finds the cameras, in a program with the camera SDK
-    ILogger& logger;            ///< Collects the log
+    const IImageFolder& lister;            ///< Lists the files of image folders
+    const IImageReader& reader;            ///< Reads images to inspect and to make a reference from
+    const IClock& clock;                   ///< Tells the time
+    ICameraGateway& gateway;               ///< Finds the cameras and connects to them, in a program with the camera SDK
+    std::vector<std::string>& cameraCalls; ///< Collects what the light and the disk of a capture are asked for
+    ILogger& logger;                       ///< Collects the log
+};
+
+/**
+ * @brief References that a person made the last time, or nothing for none.
+ */
+struct LastReferences
+{
+    std::optional<CReference> dataset; ///< For the dataset mode
+    std::optional<CReference> live;    ///< For the live mode
 };
 
 /**
@@ -117,15 +130,16 @@ public:
     /**
      * @param ports Must outlive this object.
      * @param settings What a person left the last time, or nothing at the very first start.
-     * @param reference Reference of the dataset mode that a person left, or nothing for none.
+     * @param references References that a person left.
      * @param bCameraSdk Whether the program was built with the camera SDK.
      */
-    CTestProgram(const ProgramPorts& ports, const std::optional<Settings>& settings, const std::optional<CReference>& reference, bool bCameraSdk)
+    CTestProgram(const ProgramPorts& ports, const std::optional<Settings>& settings, const LastReferences& references, bool bCameraSdk)
         : m_ports{ports},
           m_bCameraSdk{bCameraSdk}
     {
         m_settingsRepository.SetLoadResult(settings);
-        m_referenceRepository.SetLoadResult(Mode::Dataset, reference);
+        m_referenceRepository.SetLoadResult(Mode::Dataset, references.dataset);
+        m_referenceRepository.SetLoadResult(Mode::Live, references.live);
     }
 
     ~CTestProgram()
@@ -188,7 +202,10 @@ private:
     CResultExport m_liveExport{m_liveSession, m_writer, m_ports.clock, m_ports.logger};
     CReferenceCreation m_creation{m_ports.lister, m_ports.reader, m_references, m_ports.clock, m_ports.logger};
     CCameraSearch m_cameraSearch{m_ports.gateway, m_ports.logger};
-    const InspectorUseCases m_useCases{.startup = m_startup, .folderSelection = m_folderSelection, .datasetInspection = m_inspection, .datasetReinspection = m_reinspection, .liveReinspection = m_liveReinspection, .datasetExport = m_export, .liveExport = m_liveExport, .settings = m_settings};
+    CFakeLight m_light{m_ports.cameraCalls};
+    CFakeCaptureStore m_captureStore{m_ports.cameraCalls};
+    CLiveCapture m_liveCapture{m_liveSession, m_liveBasis, {.camera = m_ports.gateway, .light = m_light, .store = m_captureStore, .clock = m_ports.clock, .logger = m_ports.logger}};
+    const InspectorUseCases m_useCases{.startup = m_startup, .folderSelection = m_folderSelection, .datasetInspection = m_inspection, .pLiveCapture = m_bCameraSdk ? &m_liveCapture : nullptr, .datasetReinspection = m_reinspection, .liveReinspection = m_liveReinspection, .datasetExport = m_export, .liveExport = m_liveExport, .settings = m_settings};
 
     CJobThread m_jobThread{m_ports.logger};
     CJobThread m_searchThread{m_ports.logger};
@@ -314,6 +331,19 @@ static std::vector<TestImage> MakeTestImages()
     };
 }
 
+/** @brief Describe a nut that a camera sees. Two of three fit the reference. */
+static NutImage DescribeCapturedNut(int iNumber)
+{
+    const double angle = 40.0 * iNumber;
+    return iNumber % 3 == 0 ? DescribeTurnedNut(angle, {{{140.0, 90.0}, 26.0}}) : DescribeTurnedNut(angle);
+}
+
+/** @brief Make the reference that a person made the last time, or nothing when it has no name. */
+static std::optional<CReference> MakeLastReference(const QString& name)
+{
+    return name.isEmpty() ? std::nullopt : std::optional{MakeNamedReference(name.toStdString())};
+}
+
 /** @brief Collect the visible items with a name in an item, from the back to the front. */
 static void CollectItems(const QQuickItem& item, const QString& name, QList<QObject*>& items)
 {
@@ -373,12 +403,13 @@ CScreenTestSetup::CScreenTestSetup()
     m_normalReader.SetOnRead([this](const std::filesystem::path&) {
         if (m_normalReader.GetReadFiles().size() > m_unheldReads)
         {
-            WaitWhileHeld();
+            WaitWhileHeld(Place::Read);
         }
     });
     // The program asks for the time right before the last calculation.
-    m_clock.SetOnNow([this] { WaitWhileHeld(); });
-    m_cameraGateway.SetOnFind([this](const std::stop_token&) { WaitWhileHeld(); });
+    m_clock.SetOnNow([this] { WaitWhileHeld(Place::Calculation); });
+    m_cameraGateway.SetOnFind([this](const std::stop_token&) { WaitWhileHeld(Place::Search); });
+    m_cameraGateway.SetOnConnect([this](const std::stop_token&) { WaitWhileHeld(Place::Connection); });
     SetCameras({"2MP_1", "12MP_2"});
 }
 
@@ -547,28 +578,38 @@ void CScreenTestSetup::AddBrokenImages(const QUrl& folder, int iCount)
 void CScreenTestSetup::HoldAfterReads(int iReadCount)
 {
     m_unheldReads = m_normalReader.GetReadFiles().size() + static_cast<size_t>(iReadCount);
-    m_bHeld = true;
+    HoldAt(Place::Read);
 }
 
 void CScreenTestSetup::HoldBeforeCalculation()
 {
-    HoldAfterReads(std::numeric_limits<int>::max());
+    HoldAt(Place::Calculation);
 }
 
 void CScreenTestSetup::HoldSearch()
 {
-    HoldAfterReads(std::numeric_limits<int>::max());
+    HoldAt(Place::Search);
+}
+
+void CScreenTestSetup::HoldConnection()
+{
+    HoldAt(Place::Connection);
+}
+
+void CScreenTestSetup::HoldAfterImages(int iImageCount)
+{
+    m_unheldImages = static_cast<size_t>(iImageCount);
+    HoldAt(Place::Image);
 }
 
 bool CScreenTestSetup::IsWaiting() const noexcept
 {
-    return m_bHeld && m_bWaiting;
+    return m_heldPlace != Place::Nowhere && m_waitingPlace == m_heldPlace;
 }
 
 void CScreenTestSetup::Continue()
 {
-    m_bHeld = false;
-    m_bHeld.notify_all();
+    HoldAt(Place::Nowhere);
 }
 
 void CScreenTestSetup::Fail()
@@ -612,15 +653,39 @@ void CScreenTestSetup::SetCameras(const QStringList& names)
     m_cameraGateway.SetFindResult(std::move(cameras));
 }
 
-QVariantMap CScreenTestSetup::StartProgram(const QUrl& folder, const QString& referenceName, bool bCameraSdk)
+void CScreenTestSetup::AddCaptures(const QString& folder, int iCount)
+{
+    std::vector<cv::Mat> images;
+    for (int iNumber = 1; iNumber <= iCount; ++iNumber)
+    {
+        images.push_back(DrawNutImage(DescribeCapturedNut(iNumber)));
+        m_reader.SetImage(std::filesystem::path{folder.toStdString()} / std::format("SERIAL0-{}.bmp", iNumber), images.back()); // To show it
+    }
+
+    m_cameraGateway.SetAnswers({.onWait = [this, images](size_t number) -> std::expected<cv::Mat, CameraError> {
+        if (number > m_unheldImages)
+        {
+            WaitWhileHeld(Place::Image);
+        }
+
+        if (number > images.size())
+        {
+            return std::unexpected{CameraError{.kind = CameraErrorKind::TimedOut, .sCause = "no image"}};
+        }
+
+        return images[number - 1];
+    }});
+}
+
+QVariantMap CScreenTestSetup::StartProgram(const QUrl& folder, const QString& referenceName, bool bCameraSdk, const QString& liveReferenceName)
 {
     const std::optional<Settings> settings = folder.isEmpty() ? std::nullopt : std::optional{Settings{.mode = Mode::Dataset, .datasetFolder = GetPath(folder), .cameraSerial = std::nullopt, .sensitivity = {}}};
-    const std::optional<CReference> reference = referenceName.isEmpty() ? std::nullopt : std::optional{MakeNamedReference(referenceName.toStdString())};
+    const LastReferences references{.dataset = MakeLastReference(referenceName), .live = MakeLastReference(liveReferenceName)};
 
     // The program before cannot end while one of its jobs waits.
     Continue();
     m_pProgram.reset();
-    m_pProgram = std::make_unique<CTestProgram>(ProgramPorts{.lister = m_normalFolders, .reader = m_normalReader, .clock = m_clock, .gateway = m_cameraGateway, .logger = m_logger}, settings, reference, bCameraSdk);
+    m_pProgram = std::make_unique<CTestProgram>(ProgramPorts{.lister = m_normalFolders, .reader = m_normalReader, .clock = m_clock, .gateway = m_cameraGateway, .cameraCalls = m_cameraCalls, .logger = m_logger}, settings, references, bCameraSdk);
     m_pProgram->StartUp();
     return m_pProgram->GetWindowProperties();
 }
@@ -662,11 +727,17 @@ void CScreenTestSetup::Show(const std::vector<InspectionItem>& items)
     QCoreApplication::sendPostedEvents(m_pList, QEvent::MetaCall);
 }
 
-void CScreenTestSetup::WaitWhileHeld()
+void CScreenTestSetup::HoldAt(Place place)
 {
-    m_bWaiting = true;
-    m_bHeld.wait(true);
-    m_bWaiting = false;
+    m_heldPlace = place;
+    m_heldPlace.notify_all();
+}
+
+void CScreenTestSetup::WaitWhileHeld(Place place)
+{
+    m_waitingPlace = place;
+    m_heldPlace.wait(place);
+    m_waitingPlace = Place::Nowhere;
     if (m_bFailing.exchange(false))
     {
         throw std::runtime_error{"broken"};

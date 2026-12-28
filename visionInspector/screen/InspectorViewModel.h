@@ -15,6 +15,7 @@
 #include <QtQml/qqmlregistration.h>
 
 #include "AllowedActions.h"
+#include "ICaptureObserver.h"
 #include "InspectionListModel.h"
 #include "JobThread.h"
 #include "Mode.h"
@@ -25,12 +26,14 @@
 class CCameraViewModel;
 class CDatasetInspection;
 class CFolderSelection;
+class CLiveCapture;
 class CReferenceViewModel;
 class CReinspection;
 class CResultExport;
 class CSelectionViewModel;
 class CSettingsKeeper;
 class CStartup;
+struct CaptureOutcome;
 struct FolderSelectionOutcome;
 struct InspectionOutcome;
 struct StartupOutcome;
@@ -43,6 +46,7 @@ struct InspectorUseCases
     CStartup& startup;                     ///< Loads what was saved
     CFolderSelection& folderSelection;     ///< Fills the list of the dataset mode
     CDatasetInspection& datasetInspection; ///< Inspects that list
+    CLiveCapture* pLiveCapture = nullptr;  ///< Fills the list of the live mode with images from a camera, or `nullptr` in a program without the camera SDK, which has no live mode
     CReinspection& datasetReinspection;    ///< Judges that list again
     CReinspection& liveReinspection;       ///< Judges the list of the live mode again
     CResultExport& datasetExport;          ///< Saves the results of the list of the dataset mode
@@ -66,7 +70,7 @@ struct InspectorParts
 /**
  * @brief The buttons of the window, and what the window tells about the work they started. What its jobs report shows later, on the thread of this object.
  */
-class CInspectorViewModel final : public QObject
+class CInspectorViewModel final : public QObject, public ICaptureObserver
 {
     Q_OBJECT
     QML_NAMED_ELEMENT(InspectorViewModel)
@@ -87,6 +91,7 @@ class CInspectorViewModel final : public QObject
     Q_PROPERTY(int sensitivity READ GetSensitivity NOTIFY Changed)
     Q_PROPERTY(int lowestSensitivity READ GetLowestSensitivity CONSTANT)
     Q_PROPERTY(int highestSensitivity READ GetHighestSensitivity CONSTANT)
+    Q_PROPERTY(bool lightOn READ IsLightOn NOTIFY Changed)
     Q_PROPERTY(CInspectionListModel* list READ GetList NOTIFY ModeChanged)
     Q_PROPERTY(QString summaryText READ GetSummaryText NOTIFY Changed)
     Q_PROPERTY(QString caughtRateText READ GetCaughtRateText NOTIFY Changed)
@@ -130,7 +135,7 @@ public:
     Q_INVOKABLE void SetSensitivity(int iLevel);
 
     /**
-     * @brief Start to inspect the list of the dataset mode, going on where the inspection was stopped, if `CanStart` allows it.
+     * @brief Start to inspect the list of the dataset mode, going on where the inspection was stopped, or to fill the list of the live mode anew with the selected camera, if `CanStart` allows it.
      */
     Q_INVOKABLE void Start();
 
@@ -250,6 +255,11 @@ public:
     [[nodiscard]] int GetHighestSensitivity() const noexcept;
 
     /**
+     * @brief Tell whether the light of the live mode is on, which it stays after a capture only when it could not be turned off.
+     */
+    [[nodiscard]] bool IsLightOn() const noexcept;
+
+    /**
      * @brief Get the list to show.
      * @return List of the mode on the screen, which belongs to somebody else.
      */
@@ -296,6 +306,9 @@ public:
      */
     [[nodiscard]] bool IsQuitPromptVisible() const noexcept;
 
+    void OnCaptureStarted(const std::filesystem::path& folder) override;
+    void OnLightChanged(bool bOn) override;
+
 signals:
     /**
      * @brief Tell that another mode with its own list may be on the screen, before `Changed` tells about everything else.
@@ -338,8 +351,8 @@ private:
     /** @brief Post a job, and tell a person when it fails unexpectedly, after `onFailed` ended what the job was doing. */
     std::stop_source PostJob(CJobThread::Job job, std::function<void()> onFailed);
 
-    /** @brief Post a job that is an inspection until `EndInspection` is called. */
-    void BeginInspection(CJobThread::Job job);
+    /** @brief Post a job that is an inspection until `EndInspection` is called, and show what it does. */
+    void BeginInspection(const QString& status, CJobThread::Job job);
 
     /** @brief Forget the inspection that ended, and quit if somebody waits for that. */
     void EndInspection(const QString& status);
@@ -349,6 +362,12 @@ private:
 
     /** @brief Let the list be used again, unless another change of it waits. */
     void EndListChange();
+
+    /** @brief Start to inspect the list of the dataset mode. */
+    void InspectDataset();
+
+    /** @brief Start to capture images with the selected camera and to inspect them. */
+    void CaptureImages();
 
     /** @brief Put a mode on the screen, with nothing left there that was about the other one. */
     void ShowMode(Mode mode);
@@ -370,6 +389,9 @@ private:
 
     /** @brief Show how an inspection ended. */
     void FinishStart(const InspectionOutcome& outcome);
+
+    /** @brief Show how a capture ended. */
+    void FinishCapture(const CaptureOutcome& outcome);
 
     /** @brief Show how the repeated judgement ended. */
     void FinishReinspection(bool bCompleted);
@@ -395,6 +417,9 @@ private:
     /** @brief Show another text in the status line, together with everything else that changed. */
     void ShowStatus(const QString& text);
 
+    /** @brief Write that the inspection was stopped, and where its images are saved if it has a folder. */
+    [[nodiscard]] QString GetStoppedText() const;
+
     /** @brief Get the mode on the screen. */
     [[nodiscard]] Mode GetMode() const noexcept;
 
@@ -413,8 +438,10 @@ private:
     std::optional<CSensitivity> m_sensitivity;        ///< Nothing until it was loaded or a person chose one
     std::optional<std::stop_source> m_inspectionStop; ///< Stops the running inspection only; there is one only while an inspection runs
     std::optional<Progress> m_reinspectionProgress;   ///< There is one only while images are judged again
+    QString m_captureFolder;                          ///< Where the images of the running capture are saved; empty until that folder exists
     int m_iListChanges = 0;                           ///< Jobs that are about to replace the list
     QString m_statusText;                             ///< Empty until something is done in the mode on the screen
+    bool m_bLightOn = false;
     bool m_bQuitPromptVisible = false;
     bool m_bQuitting = false; ///< The program ends as soon as nothing runs any more
 };

@@ -79,8 +79,8 @@ public:
     [[nodiscard]] QUrl GetSource() const;
 
     /**
-     * @brief Get the name to write on the image.
-     * @return Name of the line of the list, or an empty text without an image.
+     * @brief Get what to write on the image.
+     * @return Name of the line of the list, for a captured image between its camera and its time, or an empty text without an image.
      */
     [[nodiscard]] QString GetCaption() const;
 

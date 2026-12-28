@@ -33,6 +33,7 @@
 #include "InspectionListModel.h"
 #include "InspectionResult.h"
 #include "InspectionSession.h"
+#include "LocalTime.h"
 #include "SampleItems.h"
 #include "ScreenTestTools.h"
 #include "Sensitivity.h"
@@ -171,6 +172,17 @@ TEST_F(CSelectionViewModelTest, shouldShowACapturedImageOnceItIsInspected)
 
     Judge(1, NG);
     EXPECT_THAT(TakeChanges(), ElementsAre("1 2.bmp NG"));
+}
+
+TEST_F(CSelectionViewModelTest, shouldNameTheCameraAndTheTimeOfACapturedImage)
+{
+    const LocalTime capturedAt{.iYear = 2026, .iMonth = 12, .iDay = 27, .iHour = 9, .iMinute = 3, .iSecond = 26, .iUtcOffsetMinutes = 540};
+
+    // The folder of the capture is a minute older than the image.
+    m_session.Append({.file = "/captures/2026-12-27_09-02-26/MODEL-12 (SERIAL2)/SERIAL2-3.bmp", .sName = "SERIAL2-3.bmp", .truth = std::nullopt, .capturedAt = capturedAt, .result = OK});
+    QCoreApplication::processEvents();
+
+    EXPECT_EQ(m_viewModel.GetCaption().toStdString(), "MODEL-12 (SERIAL2) · SERIAL2-3.bmp · 09:03:26");
 }
 
 TEST_F(CSelectionViewModelTest, shouldGoStraightToTheNewestOfManyInspectedImages)
