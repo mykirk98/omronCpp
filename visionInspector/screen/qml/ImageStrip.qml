@@ -8,6 +8,7 @@ Rectangle {
     id: root
 
     required property InspectionListModel list
+    required property bool liveMode
     // The tiles do not ask for their images meanwhile. Qt reads what was asked for last first, so an inspection that adds tiles all the time would keep the large image waiting.
     required property bool readingLargeImage
     required property SelectionViewModel selection
@@ -20,6 +21,8 @@ Rectangle {
             tiles.positionViewAtIndex(selectedIndex, ListView.Center);
     }
 
+    // The list of the other mode begins at its first line, also when the same line is selected in both.
+    onListChanged: Qt.callLater(showSelected)
     // A tile that a person pressed stays under the pointer.
     onSelectedIndexChanged: {
         if (!selecting)
@@ -215,7 +218,7 @@ Rectangle {
         anchors.verticalCenter: parent.verticalCenter
         color: Theme.muted
         font.pixelSize: Theme.text
-        text: "이미지 폴더를 고르면 여기에 목록이 나옵니다."
+        text: root.liveMode ? "찍은 이미지가 여기에 차례로 쌓입니다." : "이미지 폴더를 고르면 여기에 목록이 나옵니다."
         visible: tiles.count === 0
         x: 12
     }

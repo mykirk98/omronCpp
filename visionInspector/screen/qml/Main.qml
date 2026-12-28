@@ -6,6 +6,7 @@ import QtQuick.Dialogs
 Window {
     id: root
 
+    required property CameraViewModel cameras
     required property InspectorViewModel inspector
     required property NoticeViewModel notice
     required property ReferenceViewModel reference
@@ -39,6 +40,7 @@ Window {
     TopBar {
         id: topBar
 
+        cameras: root.cameras
         inspector: root.inspector
         width: parent.width
 
@@ -62,7 +64,10 @@ Window {
             right: side.left
             top: noticeBar.bottom
         }
+        cameraCount: root.cameras.names.length
         imageCount: strip.count
+        liveMode: root.inspector.liveMode
+        searchingCameras: root.cameras.searching
         selection: root.selection
     }
 
@@ -155,6 +160,7 @@ Window {
 
         anchors.bottom: statusLine.top
         list: root.inspector.list
+        liveMode: root.inspector.liveMode
         readingLargeImage: view.reading
         selection: root.selection
         width: parent.width

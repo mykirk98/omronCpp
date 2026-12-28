@@ -31,6 +31,7 @@ Item {
 
         function init() {
             setup.SetReadDelay(0);
+            setup.SetCameras(["2MP_1", "12MP_2"]);
         }
 
         function cleanup() {
@@ -86,9 +87,15 @@ Item {
             return setup.GetTexts(root.window.contentItem).includes(text);
         }
 
+        // Change to the live mode and wait until the search for cameras has ended.
+        function enterLiveMode() {
+            click("liveButton");
+            waitFor(() => !root.window.cameras.searching);
+        }
+
         // List what can be pressed besides the images.
         function getEnabled() {
-            return ["datasetButton", "liveButton", "folderButton", "startButton", "stopButton", "saveButton", "sensitivitySlider", "reinspectButton", "createButton"].filter(name => setup.FindItems(root.window.contentItem, name).some(button => button.enabled));
+            return ["datasetButton", "liveButton", "folderButton", "cameraBox", "findButton", "startButton", "stopButton", "saveButton", "sensitivitySlider", "reinspectButton", "createButton"].filter(name => setup.FindItems(root.window.contentItem, name).some(button => button.enabled));
         }
 
         // The pictures are for a person to look at.
@@ -128,7 +135,7 @@ Item {
             compare(setup.FindItems(root.window.contentItem, "noticeButton").length, 1);
             root.window.selection.Select(2);
 
-            click("liveButton");
+            enterLiveMode();
 
             verify(root.window.inspector.liveMode);
             for (const name of ["path", "folderButton", "light", "noticeButton", "tile"])
@@ -142,12 +149,15 @@ Item {
             compare(setup.GetTexts(root.window.contentItem).filter(text => text === "찍은 이미지 0장").length, 2);
             verify(shows("정답을 알 수 없어 비율은 계산하지 않습니다"));
             verify(!shows("불량을 잡은 비율"));
-            compare(getEnabled(), ["datasetButton", "liveButton", "sensitivitySlider", "createButton"]);
             save("live-first");
 
             click("datasetButton");
 
             verify(!root.window.inspector.liveMode);
+            for (const name of ["cameraBox", "findButton"])
+                compare(setup.FindItems(root.window.contentItem, name).length, 0, name);
+            verify(!shows("카메라"));
+            verify(!shows("카메라 2대를 찾았습니다."));
             verify(shows(root.folder));
             verify(shows("검사 기준 · 데이터셋 모드용"));
             verify(shows("금속 너트"));
@@ -158,6 +168,87 @@ Item {
             compare(root.window.selection.index, 16);
             find("light");
             save("dataset-again");
+        }
+
+        function test_shouldLetAPersonChooseAmongTheCamerasThatItFinds() {
+            start(root.folder, "", true);
+            setup.HoldSearch();
+            click("liveButton");
+            waitFor(() => setup.IsWaiting());
+            verify(shows("카메라"));
+            verify(shows("카메라를 찾는 중"));
+            verify(shows("찍은 이미지가 없습니다"));
+            verify(shows("카메라를 찾으면 여기에 찍은 이미지가 나옵니다."));
+            verify(shows("찍은 이미지가 여기에 차례로 쌓입니다."));
+            compare(getEnabled(), ["datasetButton", "liveButton", "sensitivitySlider", "createButton"]);
+            save("live-searching");
+
+            setup.Continue();
+            waitFor(() => shows("카메라 2대를 찾았습니다."));
+            verify(!shows("카메라를 찾는 중"));
+            verify(shows("「시작」을 누르면 한 장씩 찍어 검사합니다."));
+            compare(getEnabled(), ["datasetButton", "liveButton", "cameraBox", "findButton", "startButton", "sensitivitySlider", "createButton"]);
+            compare(find("cameraBox").displayText, "2MP_1");
+            save("live-found");
+
+            chooseCamera(1);
+            compare(find("cameraBox").displayText, "12MP_2");
+            compare(root.window.cameras.selectedIndex, 1);
+
+            // The camera that was used last is not the first one of the list.
+            setup.HoldSearch();
+            click("findButton");
+            verify(shows("카메라를 찾는 중"));
+            setup.Continue();
+            waitFor(() => !root.window.cameras.searching);
+            compare(find("cameraBox").displayText, "12MP_2");
+        }
+
+        // Choose a camera with the mouse.
+        function chooseCamera(index) {
+            const box = find("cameraBox");
+            click("cameraBox");
+            tryVerify(() => box.popup.opened);
+            save("live-choosing");
+            mouseClick(setup.FindItems(box.popup, "camera")[index]);
+            tryVerify(() => !box.popup.visible);
+        }
+
+        function test_shouldSearchAgainWithTheButtonOfTheNotice() {
+            setup.SetCameras([]);
+            start(root.folder, "", true);
+
+            enterLiveMode();
+            verify(shows("오류"));
+            verify(shows("찾은 카메라 없음"));
+            verify(shows("카메라가 없습니다"));
+            verify(shows("카메라를 찾으면 여기에 찍은 이미지가 나옵니다."));
+            verify(!shows("카메라 2대를 찾았습니다."));
+            compare(getEnabled(), ["datasetButton", "liveButton", "findButton", "sensitivitySlider", "createButton"]);
+            save("live-no-camera");
+
+            setup.SetCameras(["2MP_1"]);
+            click("noticeButton");
+            waitFor(() => shows("카메라 1대를 찾았습니다."));
+            compare(setup.FindItems(root.window.contentItem, "noticeButton").length, 0);
+        }
+
+        function test_shouldInspectAFolderDuringTheSearch() {
+            setup.SetCameras([]);
+            start(root.folder, "금속 너트", true);
+            setup.HoldSearch();
+            click("liveButton");
+            waitFor(() => setup.IsWaiting());
+
+            click("datasetButton");
+            inspectAll();
+            verify(root.window.cameras.searching);
+            verify(shows("17 / 17"));
+
+            setup.Continue();
+            waitFor(() => !root.window.cameras.searching);
+            verify(shows("검사를 마쳤습니다."));
+            verify(shows("이미지 1장을 읽지 못해 건너뛰었습니다. 나머지 16장은 검사했습니다."));
         }
 
         function test_shouldNotChangeTheModeDuringAnInspection() {
@@ -398,6 +489,39 @@ Item {
             verify(verdict.height >= 200, `${verdict.height} of ${verdict.contentHeight} are left for the verdict`);
         }
 
+        function test_shouldKeepEveryButtonOfTheLiveModeInASmallWindow_data() {
+            return [
+                {
+                    "tag": "usual name",
+                    "name": "MODEL-12345-POE (SERIAL1)"
+                },
+                {
+                    "tag": "longest name",
+                    "name": "MODEL-NAME-WITH-32-CHARACTERS-01 (SERIAL-NUMBER-16)"
+                }
+            ];
+        }
+
+        function test_shouldKeepEveryButtonOfTheLiveModeInASmallWindow(data) {
+            setup.SetCameras(["1", data.name]);
+            start(root.folder, "", true);
+            enterLiveMode();
+            const box = find("cameraBox");
+            waitForPolish(root.window);
+            const widthBefore = box.width;
+            chooseCamera(1);
+
+            checkButtons(["datasetButton", "liveButton", "findButton", "startButton", "stopButton", "saveButton", "sensitivitySlider", "createButton"]);
+            verify(isInSight(box));
+            compare(box.displayText, data.name);
+            verify(shows(data.name));
+            compare(box.contentItem.truncated, data.tag === "longest name");
+            verify(box.width <= 300);
+            // The buttons stay where they are when a person chooses another camera.
+            compare(box.width, widthBefore);
+            save(`live-${data.tag.replace(" ", "-")}`);
+        }
+
         function test_shouldScrollAVerdictThatIsTooHigh() {
             start(root.folder, "금속 너트");
             root.window.height = root.window.minimumHeight;
@@ -453,6 +577,18 @@ Item {
             root.window.close();
 
             verify(!root.window.visible);
+        }
+
+        function test_shouldCloseAtOnceDuringASearch() {
+            start(root.folder, "", true);
+            setup.HoldSearch();
+            click("liveButton");
+            waitFor(() => setup.IsWaiting());
+
+            root.window.close();
+
+            verify(!root.window.visible);
+            verify(root.window.cameras.searching);
         }
 
         function test_shouldAskBeforeItStopsAnInspection() {

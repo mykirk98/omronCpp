@@ -49,6 +49,11 @@ public:
     void Clear();
 
     /**
+     * @brief Remove the notice that no camera was found, and leave any other one.
+     */
+    void ClearCameraNotFound();
+
+    /**
      * @brief Remove the notice that the results were not saved, and leave any other one.
      */
     void ClearResultNotSaved();

@@ -9,7 +9,10 @@ Item {
     ImageView {
         id: view
 
+        cameraCount: 0
         imageCount: setup.list.rowCount()
+        liveMode: false
+        searchingCameras: false
         selection: setup.selection
     }
 
@@ -17,8 +20,11 @@ Item {
         id: viewComponent
 
         ImageView {
+            cameraCount: 0
             height: 200
             imageCount: 1
+            liveMode: false
+            searchingCameras: false
             selection: setup.selection
             width: 200
         }
@@ -32,6 +38,7 @@ Item {
             setup.SetReadDelay(0);
             view.width = 1002;
             view.height = 558;
+            view.liveMode = false;
             setup.ShowExamples();
         }
 
@@ -335,6 +342,39 @@ Item {
 
             view.imageCount = 115;
             compare(setup.GetTexts(view), ["이미지 115장을 검사할 준비가 됐습니다", "「시작」을 누르면 차례로 검사합니다."]);
+        }
+
+        function test_shouldTellWhatToDoWithoutACapturedImage_data() {
+            return [
+                {
+                    "tag": "searching",
+                    "searching": true,
+                    "cameraCount": 0,
+                    "texts": ["찍은 이미지가 없습니다", "카메라를 찾으면 여기에 찍은 이미지가 나옵니다."]
+                },
+                {
+                    "tag": "no camera",
+                    "searching": false,
+                    "cameraCount": 0,
+                    "texts": ["카메라가 없습니다", "카메라를 찾으면 여기에 찍은 이미지가 나옵니다."]
+                },
+                {
+                    "tag": "camera",
+                    "searching": false,
+                    "cameraCount": 1,
+                    "texts": ["찍은 이미지가 없습니다", "「시작」을 누르면 한 장씩 찍어 검사합니다."]
+                }
+            ];
+        }
+
+        function test_shouldTellWhatToDoWithoutACapturedImage(data) {
+            setup.ShowUninspected(0);
+            view.imageCount = 0;
+            view.liveMode = true;
+            view.searchingCameras = data.searching;
+            view.cameraCount = data.cameraCount;
+
+            compare(setup.GetTexts(view), data.texts);
         }
 
         function test_shouldKeepTheNameInTheView() {

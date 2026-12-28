@@ -13,10 +13,12 @@
 #include <QMetaObject>
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QUrl>
 #include <Qt>
 
 #include "AllowedActions.h"
+#include "CameraViewModel.h"
 #include "DatasetInspection.h"
 #include "FolderSelection.h"
 #include "InspectionListModel.h"
@@ -81,6 +83,7 @@ CInspectorViewModel::CInspectorViewModel(CJobThread& jobThread, const InspectorU
         connect(pList, &CInspectionListModel::ItemsJudged, this, &CInspectorViewModel::Changed);
     }
 
+    connect(&m_parts.cameras, &CCameraViewModel::Changed, this, &CInspectorViewModel::OnCamerasChanged);
     connect(&m_parts.reference, &CReferenceViewModel::InfoChanged, this, &CInspectorViewModel::Changed);
     connect(&m_parts.reference, &CReferenceViewModel::CreatingChanged, this, &CInspectorViewModel::OnCreatingChanged);
     connect(&m_parts.reference, &CReferenceViewModel::Created, this, &CInspectorViewModel::OnReferenceCreated);
@@ -147,7 +150,8 @@ void CInspectorViewModel::SetSensitivity(int iLevel)
 
 void CInspectorViewModel::Start()
 {
-    if (!CanStart() || m_bQuitting)
+    // The live mode cannot capture images yet.
+    if (!CanStart() || m_bQuitting || IsLiveMode())
     {
         return;
     }
@@ -380,8 +384,19 @@ QString CInspectorViewModel::GetRatesNoteText() const
 
 QString CInspectorViewModel::GetStatusText() const
 {
-    const bool bFolderNeeded = !IsLiveMode() && m_iListChanges == 0 && m_parts.datasetList.GetItems().empty();
-    return m_statusText.isEmpty() && bFolderNeeded ? u"이미지 폴더를 고르면 시작할 수 있습니다."_s : m_statusText;
+    if (!m_statusText.isEmpty())
+    {
+        return m_statusText;
+    }
+
+    if (IsLiveMode())
+    {
+        const QStringList cameras = m_parts.cameras.GetNames();
+        return cameras.isEmpty() ? QString{} : u"카메라 %1대를 찾았습니다."_s.arg(cameras.size());
+    }
+
+    const bool bFolderNeeded = m_iListChanges == 0 && m_parts.datasetList.GetItems().empty();
+    return bFolderNeeded ? u"이미지 폴더를 고르면 시작할 수 있습니다."_s : QString{};
 }
 
 QString CInspectorViewModel::GetProgressText() const
@@ -453,6 +468,7 @@ void CInspectorViewModel::ShowMode(Mode mode)
     emit ModeChanged();
     m_parts.selection.SetList(GetList());
     m_parts.reference.SetMode(mode);
+    m_parts.cameras.SetLiveMode(IsLiveMode());
 
     m_parts.notice.Clear();
     for (const std::function<void()>& tell : std::exchange(m_waitingNews, {}))
@@ -498,7 +514,13 @@ void CInspectorViewModel::FinishStartUp(const std::optional<StartupOutcome>& out
 
         m_parts.reference.SetInfo(Mode::Dataset, outcome->datasetReference);
         m_parts.reference.SetInfo(Mode::Live, outcome->liveReference);
-        ShowMode(m_mode.value_or(outcome->settings.mode));
+        m_parts.cameras.SetLastSerial(outcome->settings.cameraSerial);
+        // A person may have chosen a mode already, and what the window tells since then stays.
+        if (!m_mode)
+        {
+            ShowMode(outcome->settings.mode);
+        }
+
         ShowStartProblems(*outcome);
     }
 
@@ -597,11 +619,27 @@ void CInspectorViewModel::OnNoticeAction(NoticeAction action)
     case NoticeAction::SaveAgain:
         SaveResults();
         break;
-    case NoticeAction::FindCameras: // Only notices of the live mode ask for this one and the next.
-    case NoticeAction::Restart:
+    case NoticeAction::FindCameras:
+        if (CanSelectCamera())
+        {
+            m_parts.cameras.Find();
+        }
+        break;
+    case NoticeAction::Restart: // Only notices about capturing ask for this.
     case NoticeAction::Close:
         break;
     }
+}
+
+void CInspectorViewModel::OnCamerasChanged()
+{
+    // From the beginning of a search on, the status line is there for what it finds.
+    if (m_parts.cameras.IsSearching())
+    {
+        m_statusText.clear();
+    }
+
+    emit Changed();
 }
 
 void CInspectorViewModel::OnCreatingChanged()
@@ -645,14 +683,15 @@ AllowedActions CInspectorViewModel::GetAllowed() const noexcept
     const Mode mode = GetMode();
     const Summary& summary = GetList()->GetSummary();
     // A job that needs the list would run after the one that replaces it, and find other images than those on the screen.
+    // A capture would wait for that one too.
     const bool bListStays = m_iListChanges == 0;
 
     return GetAllowedActions({
         .mode = mode,
         .bCameraSdk = m_bCameraSdk,
         .bInspecting = IsInspecting(),
-        .bSearching = false,
-        .bCameraSelected = false,
+        .bSearching = m_parts.cameras.IsSearching(),
+        .bCameraSelected = bListStays && m_parts.cameras.GetSelectedIndex() >= 0,
         .bReference = m_parts.reference.Has(mode),
         .imageCount = bListStays ? summary.imageCount : 0,
         .inspectedCount = bListStays ? summary.inspectedCount : 0,
