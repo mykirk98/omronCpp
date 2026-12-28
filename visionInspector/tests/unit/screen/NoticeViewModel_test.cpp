@@ -188,6 +188,22 @@ TEST(NoticeViewModelTest, shouldRemoveTheNoticeBeforeItAsksForTheAction)
     EXPECT_TRUE(viewModel.IsVisible());
 }
 
+TEST(NoticeViewModelTest, shouldTakeAwayOnlyThatNoCameraWasFound)
+{
+    CNoticeViewModel viewModel;
+
+    viewModel.Show(CameraNotFound{});
+    viewModel.ClearCameraNotFound();
+    EXPECT_FALSE(viewModel.IsVisible());
+
+    for (const Notice& other : std::vector<Notice>{CameraNotConnected{}, ResultNotSaved{}, ReferenceUnreadable{}, UnexpectedError{}})
+    {
+        viewModel.Show(other);
+        viewModel.ClearCameraNotFound();
+        EXPECT_TRUE(viewModel.IsVisible()) << GetRow(viewModel);
+    }
+}
+
 TEST(NoticeViewModelTest, shouldTakeAwayOnlyThatTheResultsWereNotSaved)
 {
     CNoticeViewModel viewModel;
@@ -233,6 +249,7 @@ TEST(NoticeViewModelTest, shouldTellOnlyRealChanges)
     QObject::connect(&viewModel, &CNoticeViewModel::Changed, [&] { visibleAtChange.push_back(viewModel.IsVisible()); });
 
     viewModel.Clear();
+    viewModel.ClearCameraNotFound();
     viewModel.ClearResultNotSaved();
     viewModel.ClearReferenceUnreadable(Mode::Dataset);
     EXPECT_THAT(visibleAtChange, IsEmpty());

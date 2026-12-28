@@ -19,7 +19,10 @@ Item {
             rightMargin: 9
             top: parent.top
         }
+        cameraCount: 0
         imageCount: strip.count
+        liveMode: strip.liveMode
+        searchingCameras: false
         selection: setup.selection
     }
 
@@ -44,6 +47,7 @@ Item {
             right: parent.right
         }
         list: setup.list
+        liveMode: false
         readingLargeImage: view.reading
         selection: setup.selection
     }
@@ -187,6 +191,10 @@ Item {
 
             compare(setup.GetTexts(strip), ["이미지 폴더를 고르면 여기에 목록이 나옵니다."]);
             save("no-folder");
+
+            strip.liveMode = true;
+            compare(setup.GetTexts(strip), ["찍은 이미지가 여기에 차례로 쌓입니다."]);
+            strip.liveMode = false;
         }
 
         function test_shouldShowThePressedImageWithinASecond() {
@@ -285,6 +293,37 @@ Item {
 
             compare(setup.selection.index, 100);
             tryVerify(() => findTile(100) !== undefined);
+            fuzzyCompare(measureOffset(100), 0, 1);
+        }
+
+        function test_shouldShowTheSelectedImageOfTheOtherMode_data() {
+            return [
+                {
+                    "tag": "at the same place",
+                    "index": 100
+                },
+                {
+                    "tag": "at another place",
+                    "index": 150
+                }
+            ];
+        }
+
+        function test_shouldShowTheSelectedImageOfTheOtherMode(data) {
+            setup.ShowUninspected(200);
+            setup.Judge(100);
+            setup.ChangeMode();
+            setup.ShowUninspected(200);
+            setup.Judge(data.index);
+            // The strip still has to move for the new list, which must not hide that it does not move for the other mode.
+            wait(100);
+            fuzzyCompare(measureOffset(data.index), 0, 1);
+
+            setup.ChangeMode();
+
+            compare(setup.selection.index, 100);
+            tryVerify(() => findTile(100) !== undefined);
+            waitForPolish(strip);
             fuzzyCompare(measureOffset(100), 0, 1);
         }
 

@@ -21,6 +21,7 @@
 #include <QVariant>
 
 #include "AppFolders.h"
+#include "CameraViewModel.h"
 #include "CsvResultWriter.h"
 #include "CurrentBasis.h"
 #include "DatasetInspection.h"
@@ -90,6 +91,7 @@ public:
           m_referenceFiles{folders.program},
           m_settingsFile{folders.program},
           m_resultWriter{folders.results},
+          m_cameras{m_jobThread, m_searchThread, {.pSearch = nullptr, .settings = m_settings}, m_notice, logFile},
           m_reference{m_jobThread, m_referenceCreation, logFile},
           m_inspector{
               m_jobThread,
@@ -103,7 +105,7 @@ public:
                   .liveExport = m_liveExport,
                   .settings = m_settings,
               },
-              {.datasetList = m_list, .liveList = m_liveList, .selection = m_selection, .notice = m_notice, .reference = m_reference},
+              {.datasetList = m_list, .liveList = m_liveList, .selection = m_selection, .notice = m_notice, .cameras = m_cameras, .reference = m_reference},
               CAMERA_SDK,
               logFile,
           }
@@ -114,6 +116,7 @@ public:
     {
         // The jobs use the objects of the window, so the last one has to end before those are gone.
         m_jobThread.Shutdown();
+        m_searchThread.Shutdown();
     }
 
     CInspectorProgram(const CInspectorProgram&) = delete;
@@ -130,6 +133,7 @@ public:
     {
         m_engine.addImageProvider("inspection", std::make_unique<CImageProvider>(m_imageFiles, m_logger).release()); // The engine deletes it.
         m_engine.setInitialProperties({
+            {"cameras", QVariant::fromValue(&m_cameras)},
             {"inspector", QVariant::fromValue(&m_inspector)},
             {"notice", QVariant::fromValue(&m_notice)},
             {"reference", QVariant::fromValue(&m_reference)},
@@ -182,8 +186,10 @@ private:
     CResultExport m_liveExport{m_liveSession, m_resultWriter, m_clock, m_logger};
 
     CJobThread m_jobThread{m_logger};
+    CJobThread m_searchThread{m_logger}; ///< Only for the search for cameras, so that an inspection can run meanwhile
     CSelectionViewModel m_selection{m_list};
     CNoticeViewModel m_notice;
+    CCameraViewModel m_cameras;
     CReferenceViewModel m_reference;
     CInspectorViewModel m_inspector;
     QQmlApplicationEngine m_engine;

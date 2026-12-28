@@ -11,6 +11,7 @@
 #include <numbers>
 #include <optional>
 #include <stdexcept>
+#include <stop_token>
 #include <string>
 #include <thread>
 #include <utility>
@@ -40,12 +41,16 @@
 #include <opencv2/core.hpp>
 #include <opencv2/core/types.hpp>
 
+#include "CameraDescriptor.h"
+#include "CameraSearch.h"
+#include "CameraViewModel.h"
 #include "CurrentBasis.h"
 #include "DatasetInspection.h"
 #include "FakeReferenceRepository.h"
 #include "FakeResultWriter.h"
 #include "FakeSettingsRepository.h"
 #include "FolderSelection.h"
+#include "ICameraGateway.h"
 #include "IClock.h"
 #include "IImageFolder.h"
 #include "IImageReader.h"
@@ -89,6 +94,7 @@ struct ProgramPorts
     const IImageFolder& lister; ///< Lists the files of image folders
     const IImageReader& reader; ///< Reads images to inspect and to make a reference from
     const IClock& clock;        ///< Tells the time
+    ICameraGateway& gateway;    ///< Finds the cameras, in a program with the camera SDK
     ILogger& logger;            ///< Collects the log
 };
 
@@ -126,6 +132,7 @@ public:
     {
         // The jobs use the other members, so they end first.
         m_jobThread.Shutdown();
+        m_searchThread.Shutdown();
     }
 
     CTestProgram(const CTestProgram&) = delete;
@@ -143,6 +150,7 @@ public:
     [[nodiscard]] QVariantMap GetWindowProperties()
     {
         return {
+            {"cameras", QVariant::fromValue(&m_cameras)},
             {"inspector", QVariant::fromValue(&m_inspector)},
             {"notice", QVariant::fromValue(&m_notice)},
             {"reference", QVariant::fromValue(&m_reference)},
@@ -179,13 +187,16 @@ private:
     CResultExport m_export{m_session, m_writer, m_ports.clock, m_ports.logger};
     CResultExport m_liveExport{m_liveSession, m_writer, m_ports.clock, m_ports.logger};
     CReferenceCreation m_creation{m_ports.lister, m_ports.reader, m_references, m_ports.clock, m_ports.logger};
+    CCameraSearch m_cameraSearch{m_ports.gateway, m_ports.logger};
     const InspectorUseCases m_useCases{.startup = m_startup, .folderSelection = m_folderSelection, .datasetInspection = m_inspection, .datasetReinspection = m_reinspection, .liveReinspection = m_liveReinspection, .datasetExport = m_export, .liveExport = m_liveExport, .settings = m_settings};
 
     CJobThread m_jobThread{m_ports.logger};
+    CJobThread m_searchThread{m_ports.logger};
     CSelectionViewModel m_selection{m_list};
     CNoticeViewModel m_notice;
+    CCameraViewModel m_cameras{m_jobThread, m_searchThread, {.pSearch = m_bCameraSdk ? &m_cameraSearch : nullptr, .settings = m_settings}, m_notice, LOG_FILE};
     CReferenceViewModel m_reference{m_jobThread, m_creation, LOG_FILE};
-    CInspectorViewModel m_inspector{m_jobThread, m_useCases, {.datasetList = m_list, .liveList = m_liveList, .selection = m_selection, .notice = m_notice, .reference = m_reference}, m_bCameraSdk, LOG_FILE};
+    CInspectorViewModel m_inspector{m_jobThread, m_useCases, {.datasetList = m_list, .liveList = m_liveList, .selection = m_selection, .notice = m_notice, .cameras = m_cameras, .reference = m_reference}, m_bCameraSdk, LOG_FILE};
 };
 
 static constexpr LocalTime NOW{.iYear = 2026, .iMonth = 12, .iDay = 27, .iHour = 12, .iMinute = 40, .iUtcOffsetMinutes = 540};
@@ -367,6 +378,8 @@ CScreenTestSetup::CScreenTestSetup()
     });
     // The program asks for the time right before the last calculation.
     m_clock.SetOnNow([this] { WaitWhileHeld(); });
+    m_cameraGateway.SetOnFind([this](const std::stop_token&) { WaitWhileHeld(); });
+    SetCameras({"2MP_1", "12MP_2"});
 }
 
 CScreenTestSetup::~CScreenTestSetup()
@@ -378,7 +391,7 @@ CScreenTestSetup::~CScreenTestSetup()
 
 CInspectionListModel* CScreenTestSetup::GetList() noexcept
 {
-    return &m_list;
+    return m_pList;
 }
 
 CSelectionViewModel* CScreenTestSetup::GetSelection() noexcept
@@ -464,23 +477,30 @@ void CScreenTestSetup::ShowNamed(const QString& name)
     Show({item});
 }
 
+void CScreenTestSetup::ChangeMode()
+{
+    m_pList = m_pList == &m_list ? &m_otherList : &m_list;
+    emit ListChanged();
+    m_selection.SetList(m_pList);
+}
+
 void CScreenTestSetup::RemoveImage(int iIndex)
 {
-    m_reader.RemoveImage(m_list.GetItems().at(static_cast<size_t>(iIndex)).file);
+    m_reader.RemoveImage(m_pList->GetItems().at(static_cast<size_t>(iIndex)).file);
 }
 
 void CScreenTestSetup::Judge(int iIndex)
 {
-    std::vector<InspectionItem> items = m_list.GetItems();
+    std::vector<InspectionItem> items = m_pList->GetItems();
     const size_t index = static_cast<size_t>(iIndex);
     items.at(index).result = OK;
-    m_list.OnItemJudged(index, OK, Summarize(items));
-    QCoreApplication::sendPostedEvents(&m_list, QEvent::MetaCall);
+    m_pList->OnItemJudged(index, OK, Summarize(items));
+    QCoreApplication::sendPostedEvents(m_pList, QEvent::MetaCall);
 }
 
 void CScreenTestSetup::Reinspect()
 {
-    std::vector<InspectionItem> items = m_list.GetItems();
+    std::vector<InspectionItem> items = m_pList->GetItems();
     for (InspectionItem& item : items)
     {
         if (item.result)
@@ -489,8 +509,8 @@ void CScreenTestSetup::Reinspect()
         }
     }
 
-    m_list.OnListReplaced(items, Summarize(items));
-    QCoreApplication::sendPostedEvents(&m_list, QEvent::MetaCall);
+    m_pList->OnListReplaced(items, Summarize(items));
+    QCoreApplication::sendPostedEvents(m_pList, QEvent::MetaCall);
 }
 
 void CScreenTestSetup::SetReadDelay(int iMilliseconds) noexcept
@@ -531,6 +551,11 @@ void CScreenTestSetup::HoldAfterReads(int iReadCount)
 }
 
 void CScreenTestSetup::HoldBeforeCalculation()
+{
+    HoldAfterReads(std::numeric_limits<int>::max());
+}
+
+void CScreenTestSetup::HoldSearch()
 {
     HoldAfterReads(std::numeric_limits<int>::max());
 }
@@ -576,6 +601,17 @@ void CScreenTestSetup::AddTestImages(const QUrl& folder)
     m_normalFolders.SetFiles(path, std::move(names));
 }
 
+void CScreenTestSetup::SetCameras(const QStringList& names)
+{
+    std::vector<CameraDescriptor> cameras;
+    for (const QString& name : names)
+    {
+        cameras.push_back({.sSerialNumber = std::format("SERIAL{}", cameras.size()), .sModelName = "MODEL", .sTableName = name.toStdString()});
+    }
+
+    m_cameraGateway.SetFindResult(std::move(cameras));
+}
+
 QVariantMap CScreenTestSetup::StartProgram(const QUrl& folder, const QString& referenceName, bool bCameraSdk)
 {
     const std::optional<Settings> settings = folder.isEmpty() ? std::nullopt : std::optional{Settings{.mode = Mode::Dataset, .datasetFolder = GetPath(folder), .cameraSerial = std::nullopt, .sensitivity = {}}};
@@ -584,7 +620,7 @@ QVariantMap CScreenTestSetup::StartProgram(const QUrl& folder, const QString& re
     // The program before cannot end while one of its jobs waits.
     Continue();
     m_pProgram.reset();
-    m_pProgram = std::make_unique<CTestProgram>(ProgramPorts{.lister = m_normalFolders, .reader = m_normalReader, .clock = m_clock, .logger = m_logger}, settings, reference, bCameraSdk);
+    m_pProgram = std::make_unique<CTestProgram>(ProgramPorts{.lister = m_normalFolders, .reader = m_normalReader, .clock = m_clock, .gateway = m_cameraGateway, .logger = m_logger}, settings, reference, bCameraSdk);
     m_pProgram->StartUp();
     return m_pProgram->GetWindowProperties();
 }
@@ -620,10 +656,10 @@ void CScreenTestSetup::qmlEngineAvailable(QQmlEngine* pEngine)
 void CScreenTestSetup::Show(const std::vector<InspectionItem>& items)
 {
     // The empty list in between takes away what the last test selected. It has to show first, because the list skips what the next one replaces.
-    m_list.OnListReplaced({}, {});
-    QCoreApplication::sendPostedEvents(&m_list, QEvent::MetaCall);
-    m_list.OnListReplaced(items, Summarize(items));
-    QCoreApplication::sendPostedEvents(&m_list, QEvent::MetaCall);
+    m_pList->OnListReplaced({}, {});
+    QCoreApplication::sendPostedEvents(m_pList, QEvent::MetaCall);
+    m_pList->OnListReplaced(items, Summarize(items));
+    QCoreApplication::sendPostedEvents(m_pList, QEvent::MetaCall);
 }
 
 void CScreenTestSetup::WaitWhileHeld()

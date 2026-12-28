@@ -7,8 +7,12 @@ import QtQuick.Shapes
 Rectangle {
     id: root
 
+    // How many cameras were found. Only the live mode needs one.
+    required property int cameraCount
     // How many images the list has.
     required property int imageCount
+    required property bool liveMode
+    required property bool searchingCameras
     required property SelectionViewModel selection
     // An image is being read. `ImageStrip` needs to know.
     readonly property bool reading: picture.status === Image.Loading
@@ -16,6 +20,28 @@ Rectangle {
     readonly property bool unreadable: selection.verdictKind === "unreadable" || (picture.status === Image.Error && picture.source === selection.source)
     // The regions wait for their own image, because the last image stays until the next one is read.
     readonly property var regions: !unreadable && picture.shownSource === selection.source ? selection.regions : []
+
+    // Tell a person why there is no image.
+    function getTitle(): string {
+        if (unreadable)
+            return "이 파일을 읽지 못했습니다";
+
+        if (liveMode)
+            return cameraCount > 0 || searchingCameras ? "찍은 이미지가 없습니다" : "카메라가 없습니다";
+
+        return imageCount > 0 ? `이미지 ${imageCount}장을 검사할 준비가 됐습니다` : "검사할 이미지가 없습니다";
+    }
+
+    // Tell a person how to get an image.
+    function getHint(): string {
+        if (unreadable)
+            return "이 이미지는 건너뛰고 다음 이미지를 검사했습니다.";
+
+        if (liveMode)
+            return cameraCount > 0 ? "「시작」을 누르면 한 장씩 찍어 검사합니다." : "카메라를 찾으면 여기에 찍은 이미지가 나옵니다.";
+
+        return imageCount > 0 ? "「시작」을 누르면 차례로 검사합니다." : "1. 「검사 기준 만들기」로 정상 이미지에서 검사 기준을 만듭니다.\n2. 「폴더 선택」으로 검사할 이미지 폴더를 고릅니다.\n3. 「시작」을 누릅니다.";
+    }
 
     // Read the selected image, but not before the last read is complete. An inspection can be faster than the reads, and would stop each of them.
     function readSelected() {
@@ -174,12 +200,7 @@ Rectangle {
             font.bold: true
             font.pixelSize: 15
             horizontalAlignment: Text.AlignHCenter
-            text: {
-                if (root.unreadable)
-                    return "이 파일을 읽지 못했습니다";
-
-                return root.imageCount > 0 ? `이미지 ${root.imageCount}장을 검사할 준비가 됐습니다` : "검사할 이미지가 없습니다";
-            }
+            text: root.getTitle()
             width: parent.width
         }
 
@@ -210,12 +231,7 @@ Rectangle {
             font.pixelSize: Theme.text
             horizontalAlignment: Text.AlignHCenter
             lineHeight: 1.8
-            text: {
-                if (root.unreadable)
-                    return "이 이미지는 건너뛰고 다음 이미지를 검사했습니다.";
-
-                return root.imageCount > 0 ? "「시작」을 누르면 차례로 검사합니다." : "1. 「검사 기준 만들기」로 정상 이미지에서 검사 기준을 만듭니다.\n2. 「폴더 선택」으로 검사할 이미지 폴더를 고릅니다.\n3. 「시작」을 누릅니다.";
-            }
+            text: root.getHint()
             // An image that is not inspected yet can be broken too, and was not skipped.
             visible: !root.unreadable || root.selection.verdictKind === "unreadable"
             width: parent.width

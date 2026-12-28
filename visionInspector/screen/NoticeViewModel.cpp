@@ -102,6 +102,14 @@ void CNoticeViewModel::Clear()
     emit Changed();
 }
 
+void CNoticeViewModel::ClearCameraNotFound()
+{
+    if (m_notice.has_value() && std::holds_alternative<CameraNotFound>(*m_notice))
+    {
+        Clear();
+    }
+}
+
 void CNoticeViewModel::ClearResultNotSaved()
 {
     if (m_notice.has_value() && std::holds_alternative<ResultNotSaved>(*m_notice))

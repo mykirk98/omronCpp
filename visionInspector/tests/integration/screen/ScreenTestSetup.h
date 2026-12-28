@@ -2,6 +2,8 @@
 
 #include <atomic>
 #include <cstddef>
+#include <memory>
+#include <string>
 #include <vector>
 
 #include <QList>
@@ -15,6 +17,7 @@
 #include <QUrl>
 #include <QVariantMap>
 
+#include "FakeCameraGateway.h"
 #include "FakeClock.h"
 #include "FakeImageFolder.h"
 #include "FakeImageReader.h"
@@ -36,7 +39,7 @@ struct InspectionItem;
 class CScreenTestSetup final : public QObject
 {
     Q_OBJECT
-    Q_PROPERTY(CInspectionListModel* list READ GetList CONSTANT)
+    Q_PROPERTY(CInspectionListModel* list READ GetList NOTIFY ListChanged)
     Q_PROPERTY(CSelectionViewModel* selection READ GetSelection CONSTANT)
     Q_PROPERTY(CReferenceViewModel* reference READ GetReference CONSTANT)
     Q_PROPERTY(QString screenshotFolder READ GetScreenshotFolder CONSTANT)
@@ -51,7 +54,7 @@ public:
     CScreenTestSetup& operator=(CScreenTestSetup&&) = delete;
 
     /**
-     * @brief Get the list that the functions below fill.
+     * @brief Get the list on the screen, which the functions below fill.
      * @return List that this object owns.
      */
     [[nodiscard]] CInspectionListModel* GetList() noexcept;
@@ -97,6 +100,11 @@ public:
      * @param name Path from the image folder on, with any characters.
      */
     Q_INVOKABLE void ShowNamed(const QString& name);
+
+    /**
+     * @brief Show the list of the other mode as it was left, and select an image there, as the program does when a person changes the mode.
+     */
+    Q_INVOKABLE void ChangeMode();
 
     /**
      * @brief Make an image file of the list unreadable from now on, as if it were deleted. Its verdict stays.
@@ -159,7 +167,12 @@ public:
     Q_INVOKABLE void HoldBeforeCalculation();
 
     /**
-     * @brief Tell whether the wait has begun that one of the two functions above asked for.
+     * @brief Make the next search for cameras wait until `Continue` or `Fail` is called, while images can be inspected.
+     */
+    Q_INVOKABLE void HoldSearch();
+
+    /**
+     * @brief Tell whether the wait has begun that one of the functions above asked for.
      */
     Q_INVOKABLE [[nodiscard]] bool IsWaiting() const noexcept;
 
@@ -202,6 +215,12 @@ public:
     Q_INVOKABLE void AddTestImages(const QUrl& folder);
 
     /**
+     * @brief Choose which cameras every search finds from now on, which are `2MP_1` and `12MP_2` at first.
+     * @param names Names of the cameras, or none for a network without cameras.
+     */
+    Q_INVOKABLE void SetCameras(const QStringList& names);
+
+    /**
      * @brief Start the whole program without its window, in place of the one that was started before.
      * @param folder Image folder that a person used the last time, or an empty address for none.
      * @param referenceName Name of the reference that a person made the last time in the dataset mode, or an empty text for none.
@@ -216,6 +235,12 @@ public:
      * @param bWritable Whether the program may write there.
      */
     Q_INVOKABLE void SetResultFolder(const QString& folder, bool bWritable);
+
+signals:
+    /**
+     * @brief Tell that the list of the other mode is on the screen.
+     */
+    void ListChanged();
 
 public slots:
     /**
@@ -236,6 +261,8 @@ private:
     CFakeImageReader m_reader;
     CFakeLogger m_logger;
     CInspectionListModel m_list;
+    CInspectionListModel m_otherList;
+    CInspectionListModel* m_pList = &m_list; ///< The one of the two that is on the screen
     CSelectionViewModel m_selection{m_list};
 
     std::atomic<bool> m_bHeld = false;
@@ -250,6 +277,8 @@ private:
     CReferenceCreation m_creation{m_normalFolders, m_normalReader, m_references, m_clock, m_logger};
     CJobThread m_jobThread{m_logger};
     CReferenceViewModel m_reference;
+    std::vector<std::string> m_cameraCalls; ///< Nobody reads it, but the network needs it
+    CFakeCameraGateway m_cameraGateway{m_cameraCalls};
 
     std::unique_ptr<CTestProgram> m_pProgram; ///< The last one, so that it ends before the objects above
 };

@@ -22,6 +22,7 @@
 #include "NoticeViewModel.h"
 #include "Sensitivity.h"
 
+class CCameraViewModel;
 class CDatasetInspection;
 class CFolderSelection;
 class CReferenceViewModel;
@@ -58,6 +59,7 @@ struct InspectorParts
     CInspectionListModel& liveList;    ///< List of the live mode
     CSelectionViewModel& selection;    ///< Image that is shown large
     CNoticeViewModel& notice;          ///< Notice at the top
+    CCameraViewModel& cameras;         ///< Cameras of the live mode, and the search for them
     CReferenceViewModel& reference;    ///< Reference, and the window that makes a new one
 };
 
@@ -128,7 +130,7 @@ public:
     Q_INVOKABLE void SetSensitivity(int iLevel);
 
     /**
-     * @brief Start to inspect the list, going on where the inspection was stopped, if `CanStart` allows it.
+     * @brief Start to inspect the list of the dataset mode, going on where the inspection was stopped, if `CanStart` allows it.
      */
     Q_INVOKABLE void Start();
 
@@ -199,7 +201,7 @@ public:
     [[nodiscard]] bool CanSelectCamera() const noexcept;
 
     /**
-     * @brief Tell whether an inspection can start, which needs a list that is not about to be replaced.
+     * @brief Tell whether an inspection can start, which needs a list that is not about to be replaced, and a camera in the live mode.
      */
     [[nodiscard]] bool CanStart() const noexcept;
 
@@ -279,7 +281,7 @@ public:
 
     /**
      * @brief Get what the program does now or did last.
-     * @return Text for the left of the status line; with nothing to tell, it asks for the image folder that is missing, or is empty.
+     * @return Text for the left of the status line; with nothing to tell, it counts the cameras, asks for the image folder that is missing, or is empty.
      */
     [[nodiscard]] QString GetStatusText() const;
 
@@ -377,6 +379,9 @@ private:
 
     /** @brief Do what the button of a notice asks for. */
     void OnNoticeAction(NoticeAction action);
+
+    /** @brief Show that a search for cameras began or ended, or that another camera is selected. */
+    void OnCamerasChanged();
 
     /** @brief Show that somebody cancelled a reference, and quit if somebody waits for that. */
     void OnCreatingChanged();

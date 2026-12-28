@@ -1,11 +1,14 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
-// The mode, the image folder, and the buttons that start and stop an inspection and save its results.
+// The mode, the image folder or the camera, and the buttons that start and stop an inspection and save its results.
 Rectangle {
     id: root
 
+    required property CameraViewModel cameras
     required property InspectorViewModel inspector
 
     signal folderRequested
@@ -44,6 +47,76 @@ Rectangle {
             font: modeButton.font
             text: modeButton.text
             verticalAlignment: Text.AlignVCenter
+        }
+    }
+
+    component CameraBox: ComboBox {
+        id: cameraBox
+
+        required property CameraViewModel cameras
+        // The list of the names is as wide as the box.
+        readonly property real widestName: Math.max(0, ...cameras.names.map(name => metrics.advanceWidth(name)))
+
+        currentIndex: cameras.selectedIndex
+        font.pixelSize: Theme.text
+        implicitHeight: 32
+        implicitWidth: Math.ceil(widestName) + leftPadding + rightPadding
+        leftPadding: 9
+        model: cameras.names
+        opacity: enabled ? 1 : 0.45
+        rightPadding: 32
+
+        background: Rectangle {
+            border.color: cameraBox.visualFocus ? Theme.accent : Theme.controlLine
+            border.width: cameraBox.visualFocus ? 2 : 1
+            color: Theme.panel
+            radius: 7
+        }
+        contentItem: Text {
+            color: Theme.ink
+            elide: Text.ElideMiddle
+            font: cameraBox.font
+            text: cameraBox.displayText
+            textFormat: Text.PlainText
+            verticalAlignment: Text.AlignVCenter
+        }
+        delegate: ItemDelegate {
+            id: camera
+
+            required property int index
+            required property string modelData
+
+            highlighted: cameraBox.highlightedIndex === index
+            horizontalPadding: cameraBox.leftPadding
+            objectName: "camera"
+            width: ListView.view.width
+
+            contentItem: Text {
+                color: Theme.ink
+                font: cameraBox.font
+                text: camera.modelData
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+            }
+        }
+
+        // A dark theme of the computer must not change the list either.
+        palette {
+            dark: Theme.muted
+            light: Theme.faintLine
+            mid: Theme.controlLine
+            midlight: Theme.faintLine
+            window: Theme.panel
+        }
+
+        onActivated: index => cameras.Select(index)
+        // The box selects the first of new names by itself.
+        onModelChanged: currentIndex = Qt.binding(() => cameras.selectedIndex)
+
+        FontMetrics {
+            id: metrics
+
+            font: cameraBox.font
         }
     }
 
@@ -150,6 +223,49 @@ Rectangle {
             visible: !root.inspector.liveMode
 
             onClicked: root.folderRequested()
+        }
+
+        Label {
+            Layout.leftMargin: 6
+            text: "카메라"
+            visible: root.inspector.liveMode
+        }
+
+        Rectangle {
+            border.color: Theme.line
+            color: Theme.panel
+            implicitHeight: 28
+            implicitWidth: noCamera.width + 18
+            radius: 6
+            visible: root.inspector.liveMode && root.cameras.names.length === 0
+
+            Text {
+                id: noCamera
+
+                anchors.centerIn: parent
+                color: Theme.faint
+                font.pixelSize: Theme.smallText
+                text: root.cameras.searching ? "카메라를 찾는 중" : "찾은 카메라 없음"
+            }
+        }
+
+        CameraBox {
+            Layout.fillWidth: true
+            Layout.maximumWidth: Layout.preferredWidth
+            Layout.preferredWidth: Math.min(300, implicitWidth)
+            cameras: root.cameras
+            enabled: root.inspector.canSelectCamera
+            objectName: "cameraBox"
+            visible: root.inspector.liveMode && root.cameras.names.length > 0
+        }
+
+        ActionButton {
+            enabled: root.inspector.canSelectCamera
+            objectName: "findButton"
+            text: "다시 찾기"
+            visible: root.inspector.liveMode
+
+            onClicked: root.cameras.Find()
         }
 
         ActionButton {
