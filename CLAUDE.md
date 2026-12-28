@@ -72,6 +72,7 @@ visionInspector/     # C++23 inspection program; each folder is one CMake target
 ├── usecase/         # What the program does, and the interfaces (`I*.h`) to everything outside it
 ├── storage/         # Image, reference, settings and result files
 ├── system/          # Clock, folders, log file
+├── light/           # Virtual light, which sends nothing to any device
 ├── screen/          # View models, and the window in QML (qml/)
 ├── app/             # main.cpp, which puts the parts together
 └── tests/
