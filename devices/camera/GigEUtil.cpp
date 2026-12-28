@@ -1,5 +1,10 @@
 ﻿#include "GigEUtil.h"
 
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
+#include <stop_token>
+
 #include <spdlog/logger.h>
 
 static void LogAddress(spdlog::logger& logger, GenApi::INodeMap* pNodeMap, const std::string& sOwner, const char* pszAddressNode, const char* pszMaskNode)
@@ -104,4 +109,13 @@ IStDeviceReleasable* CGigEUtil::CreateIStDeviceByIPAddress(IStInterface* pIStInt
         }
     }
     return (NULL);
+}
+
+bool CGigEUtil::WaitUntil(std::chrono::steady_clock::time_point end, const std::stop_token& stopToken)
+{
+    std::mutex mutex;
+    std::unique_lock lock{mutex};
+    std::condition_variable_any stopped;
+    stopped.wait_until(lock, stopToken, end, [] { return false; });
+    return !stopToken.stop_requested();
 }

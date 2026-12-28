@@ -39,7 +39,7 @@ A file is named after its class without the `C` prefix: `CLightManager` is in `L
 | `CImageSaverThreadPool` | Fixed thread pool that dequeues `FrameData` and saves to disk |
 | `CImageProcess` | 프레임 정보 출력, 포맷 변환, 다중 포맷 저장 등 이미지 처리 유틸리티 |
 | `CNodeMapUtil` | 카메라 노드맵 조회·저장·로드 및 트리거 모드 설정 유틸리티 |
-| `CGigEUtil` | GigE Vision IP 주소 업데이트, 하트비트 타임아웃, 디바이스 생성 유틸리티 |
+| `CGigEUtil` | GigE Vision IP 주소 업데이트, 하트비트 타임아웃, 디바이스 생성, 정지 요청에 끝나는 대기 유틸리티 |
 | `CLightManager` + `ILightController` | Factory-pattern light controller abstraction (built, but not used by the camera code yet) |
 | `CLightFactory` | 런타임 등록 기반 조명 컨트롤러 싱글톤 팩토리 |
 | `CLCP24100SS` / `CLCP100DC` | Concrete light controller implementations |
