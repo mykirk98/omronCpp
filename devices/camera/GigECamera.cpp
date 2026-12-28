@@ -2,10 +2,8 @@
 
 #include <algorithm>
 #include <chrono>
-#include <condition_variable>
 #include <expected>
 #include <format>
-#include <mutex>
 #include <stop_token>
 #include <string>
 #include <utility>
@@ -15,21 +13,6 @@
 #include "ImageProcess.h"
 
 static constexpr std::chrono::seconds PAUSE_BEFORE_ATTEMPT{1};
-
-/**
- * @brief Wait for a moment unless a stop is requested before.
- * @param end Moment to wait for
- * @param stopToken Ends the wait early
- * @return Whether the moment came without a stop
- */
-static bool WaitUntil(std::chrono::steady_clock::time_point end, const std::stop_token& stopToken)
-{
-    std::mutex mutex;
-    std::unique_lock lock{mutex};
-    std::condition_variable_any stopped;
-    stopped.wait_until(lock, stopToken, end, [] { return false; });
-    return !stopToken.stop_requested();
-}
 
 CGigECamera::CGigECamera(std::string sRootDir, std::shared_ptr<spdlog::logger> pLogger)
     : m_pInterface(nullptr),
@@ -89,7 +72,7 @@ std::expected<void, CameraFailure> CGigECamera::ConnectToDevice(std::chrono::ste
     const std::string sDeviceIPAddress = pForcedAddress->ToString().c_str();
 
     // The camera disappears for a while after its address changes.
-    while (WaitUntil(std::min(std::chrono::steady_clock::now() + PAUSE_BEFORE_ATTEMPT, deadline), stopToken))
+    while (CGigEUtil::WaitUntil(std::min(std::chrono::steady_clock::now() + PAUSE_BEFORE_ATTEMPT, deadline), stopToken))
     {
         CIStDevicePtr pDevice(CGigEUtil::CreateIStDeviceByIPAddress(m_pInterface, deviceIPAddress));
         if (stopToken.stop_requested())

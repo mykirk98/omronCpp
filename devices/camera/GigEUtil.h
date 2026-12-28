@@ -1,8 +1,10 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <cstring> // memset, memcpy etc.
 #include <memory>
+#include <stop_token>
 #include <string>
 #include <unordered_map>
 
@@ -39,6 +41,14 @@ public:
     static void UpdateHeartbeatTimeout(GenApi::INodeMap* pINodeMap, GenICam::gcstring heartBeatTimeOut);
 
     static IStDeviceReleasable* CreateIStDeviceByIPAddress(IStInterface* pIStInterface, const int64_t deviceIPAddress);
+
+    /**
+     * @brief Wait for a moment unless a stop is requested before.
+     * @param end Moment to wait for
+     * @param stopToken Ends the wait early
+     * @return Whether the moment came without a stop
+     */
+    static bool WaitUntil(std::chrono::steady_clock::time_point end, const std::stop_token& stopToken);
 
 protected:
 private:
