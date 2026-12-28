@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <expected>
 #include <format>
 #include <stop_token>
@@ -13,6 +14,24 @@
 #include "ImageProcess.h"
 
 static constexpr std::chrono::seconds PAUSE_BEFORE_ATTEMPT{1};
+
+// Settings that this computer keeps for each connection; the camera does not know them.
+static constexpr const char* LINK_COMMAND_TIMEOUT = "LinkCommandTimeout";
+static constexpr const char* LINK_COMMAND_RETRY_COUNT = "LinkCommandRetryCount";
+static constexpr double LAST_COMMANDS_TIMEOUT_US = 200'000;
+static constexpr int64_t LAST_COMMANDS_RETRY_COUNT = 1;
+
+/**
+ * @brief Give up sooner on a camera that does not answer the commands that follow.
+ * @param device Connection to the camera
+ * @throws GenICam::GenericException when a setting of the connection cannot be changed
+ */
+static void ShortenWaitForAnswers(IStDevice& device)
+{
+    GenApi::INodeMap* pNodeMap = device.GetLocalIStPort()->GetINodeMap();
+    GenApi::CIntegerPtr(pNodeMap->GetNode(LINK_COMMAND_RETRY_COUNT))->SetValue(LAST_COMMANDS_RETRY_COUNT);
+    GenApi::CFloatPtr(pNodeMap->GetNode(LINK_COMMAND_TIMEOUT))->SetValue(LAST_COMMANDS_TIMEOUT_US);
+}
 
 CGigECamera::CGigECamera(std::string sRootDir, std::shared_ptr<spdlog::logger> pLogger)
     : m_pInterface(nullptr),
@@ -26,6 +45,18 @@ CGigECamera::CGigECamera(std::string sRootDir, std::shared_ptr<spdlog::logger> p
 
 CGigECamera::~CGigECamera()
 {
+    if (m_pDevice.IsValid())
+    {
+        try
+        {
+            // An unplugged camera answers none of the commands that end the connection, and the SDK would wait several seconds for each.
+            ShortenWaitForAnswers(*m_pDevice);
+        }
+        catch (const GenICam::GenericException& e)
+        {
+            m_pLogger->warn("[{}] Cannot shorten {} and {}: {}", m_sUDFName, LINK_COMMAND_RETRY_COUNT, LINK_COMMAND_TIMEOUT, e.GetDescription());
+        }
+    }
     StopAcquisition();
     // Without a stream no image can come while the members that receive it are destroyed. Unlike `Reset`, the end of this variable throws nothing.
     const CIStDataStreamPtr pDataStream(m_pDataStream.Move());
@@ -232,19 +263,13 @@ void CGigECamera::OnCallback(IStCallbackParamBase* pCallbackParam)
 
         IStDataStream* pDataStream = dynamic_cast<IStCallbackParamGenTLEventNewBuffer*>(pCallbackParam)->GetIStDataStream();
         const CIStStreamBufferPtr pStreamBuffer(pDataStream->RetrieveBuffer(0));
-        const IStStreamBufferInfo* pInfo = pStreamBuffer->GetIStStreamBufferInfo();
-        if (!pInfo->IsImagePresent())
+        if (pStreamBuffer->GetIStStreamBufferInfo()->IsImagePresent())
         {
-            m_pLogger->warn("[{}] No image present in the buffer.", m_sUDFName);
-        }
-        else if (pInfo->IsIncomplete())
-        {
-            // The SDK also counts an image as present when packets of it were lost.
-            m_pLogger->warn("[{}] Frame {} is incomplete and was dropped.", m_sUDFName, pInfo->GetFrameID());
+            QueueImage(pStreamBuffer);
         }
         else
         {
-            QueueImage(pStreamBuffer);
+            m_pLogger->warn("[{}] No image present in the buffer.", m_sUDFName);
         }
     }
     catch (const GenICam::GenericException& e)

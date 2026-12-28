@@ -21,7 +21,9 @@
 using testing::AllOf;
 using testing::Contains;
 using testing::Each;
+using testing::ElementsAre;
 using testing::HasSubstr;
+using testing::IsEmpty;
 using testing::Not;
 using testing::StartsWith;
 
@@ -545,4 +547,88 @@ TEST(GigECameraFailedStopTest, shouldStopReceivingWhenDestroyed)
     CaptureAndDestroy(device, log, true);
 
     EXPECT_FALSE(device.IsReceiving());
+}
+
+/**
+ * @brief Describe a command after which the computer waits as long as the SDK does on its own.
+ * @param sName What the camera is told to do
+ * @return The command with the values of the SDK
+ */
+static SentCommand WithLongWait(const std::string& sName)
+{
+    return {.sName = sName, .timeout = 1'010'000, .retryCount = 3};
+}
+
+/**
+ * @brief Describe a command after which the computer soon gives up.
+ * @param sName What the camera is told to do
+ * @return The command with the values for the end of a connection
+ */
+static SentCommand WithShortWait(const std::string& sName)
+{
+    return {.sName = sName, .timeout = 200'000, .retryCount = 1};
+}
+
+/**
+ * @brief Fixture with a camera whose connection a test ends, to see how long the computer would wait for a camera that does not answer.
+ */
+class CGigECameraReleaseTest : public testing::Test
+{
+protected:
+    const CCapturedLog m_log;
+    const KnownCamera m_known{GetKnownCamera()};
+    CFakeCamera m_device{m_known.sSerialNumber, m_known.sHostAddress};
+};
+
+TEST_F(CGigECameraReleaseTest, shouldShortenWaitBeforeStoppingCamera)
+{
+    CaptureAndDestroy(m_device, m_log, false);
+
+    EXPECT_THAT(m_device.GetSentCommands(), ElementsAre(WithLongWait("AcquisitionStart"), WithShortWait("AcquisitionStop"), WithShortWait("Release")));
+}
+
+TEST_F(CGigECameraReleaseTest, shouldShortenWaitBeforeReleasingCameraThatNeverStarted)
+{
+    {
+        CGigECamera camera{"", m_log.GetLogger()};
+        ASSERT_TRUE(camera.Initialize(m_device.GetInterface(), 0));
+    }
+
+    EXPECT_THAT(m_device.GetSentCommands(), ElementsAre(WithShortWait("Release")));
+}
+
+TEST_F(CGigECameraReleaseTest, shouldKeepWaitWhenCaptureStopsAndStartsAgain)
+{
+    CGigECamera camera{"", m_log.GetLogger()};
+    ASSERT_TRUE(camera.Initialize(m_device.GetInterface(), 0));
+
+    ASSERT_TRUE(camera.StartAcquisition());
+    camera.ExecuteTrigger();
+    m_device.DeliverImage(1, StApi::StPFNC_Mono8);
+    camera.StopAcquisition();
+    ASSERT_TRUE(camera.StartAcquisition());
+
+    EXPECT_THAT(m_device.GetSentCommands(), ElementsAre(WithLongWait("AcquisitionStart"), WithLongWait("AcquisitionStop"), WithLongWait("AcquisitionStart")));
+}
+
+TEST_F(CGigECameraReleaseTest, shouldDoNothingWhenNeverConnected)
+{
+    {
+        const CGigECamera camera{"", m_log.GetLogger()};
+    }
+
+    EXPECT_THAT(m_log.GetLines(), IsEmpty());
+}
+
+TEST_F(CGigECameraReleaseTest, shouldWarnOnceAndStillLetGoWhenWaitCannotBeShortened)
+{
+    m_device.LockSetting("LinkCommandTimeout");
+    m_device.LockSetting("LinkCommandRetryCount");
+
+    CaptureAndDestroy(m_device, m_log, false);
+
+    EXPECT_FALSE(m_device.IsReceiving());
+    EXPECT_THAT(m_device.GetSentCommands(), ElementsAre(WithLongWait("AcquisitionStart"), WithLongWait("AcquisitionStop"), WithLongWait("Release")));
+    EXPECT_THAT(m_log.GetLines(), Contains(StartsWith("[warning] ")).Times(1));
+    EXPECT_THAT(m_log.GetLines(), Contains(AllOf(StartsWith("[warning] [" + m_known.sName + "] "), HasSubstr("LinkCommandTimeout"), HasSubstr("LinkCommandRetryCount"), HasSubstr("not writable"))));
 }

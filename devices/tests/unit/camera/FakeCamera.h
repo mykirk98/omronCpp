@@ -5,6 +5,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <ostream>
 #include <string>
 #include <vector>
 
@@ -35,6 +36,25 @@ constexpr const char* CAMERA_IP_ADDRESS = "GevCurrentIPAddress";
  * @return The first camera of the table
  */
 KnownCamera GetKnownCamera();
+
+/**
+ * @brief Command that the camera got, with the settings of the connection at that moment.
+ */
+struct SentCommand
+{
+    std::string sName;  ///< What the camera was told to do
+    double timeout;     ///< Time in microseconds that the computer waits for an answer
+    int64_t retryCount; ///< How often the computer sends the command again when no answer comes
+
+    bool operator==(const SentCommand&) const = default;
+};
+
+/**
+ * @brief Show a command in the message of a failed test.
+ * @param command Command to show
+ * @param pStream Receives the text
+ */
+void PrintTo(const SentCommand& command, std::ostream* pStream);
 
 // Rows of this width have bytes to fill them up when an image has three channels.
 constexpr size_t IMAGE_WIDTH = 10;
@@ -126,6 +146,12 @@ public:
     int GetStartCount() const noexcept;
 
     /**
+     * @brief Get the commands that start or stop the camera or let go of it, except those that it refused.
+     * @return Commands named `AcquisitionStart`, `AcquisitionStop` and `Release`, from the first to the last
+     */
+    const std::vector<SentCommand>& GetSentCommands() const noexcept;
+
+    /**
      * @brief Tell whether the computer waits for images of the camera.
      */
     bool IsReceiving() const noexcept;
@@ -149,13 +175,13 @@ public:
     void FailToStopReceivingOnce(const std::string& sCause);
 
     /**
-     * @brief Make a setting of the network interface or of the camera read-only.
+     * @brief Make a setting of the network interface, of the camera or of the connection read-only.
      * @param sName Name of the node
      */
     void LockSetting(const std::string& sName);
 
     /**
-     * @brief Read a setting of the network interface or of the camera.
+     * @brief Read a setting of the network interface, of the camera or of the connection.
      * @param sName Name of the node
      * @return Its value as text, such as `On` or `192.168.0.1`
      */
@@ -194,12 +220,6 @@ public:
     void DeliverPixels(const std::vector<uint8_t>& pixels, StApi::EStPixelFormatNamingConvention_t pixelFormat);
 
     /**
-     * @brief Deliver an image that lost a part on its way, which the SDK still counts as an image.
-     * @param frameID Number of the frame, below 255
-     */
-    void DeliverIncompleteImage(uint64_t frameID);
-
-    /**
      * @brief Announce a buffer that holds no image.
      */
     void DeliverEmptyBuffer();
@@ -227,6 +247,7 @@ private:
     void TakeOverForcedAddress();
     const StApi::IStDeviceInfo* ReadInfo();
     StApi::IStDeviceReleasable* Connect();
+    void RecordCommand(const std::string& sName);
     void DestroyCallback();
     void FillImage(uint8_t value);
     void AnnounceImage(uint64_t frameID);
@@ -236,8 +257,10 @@ private:
     StApi::CIStImageBufferPtr m_pImage;
     GenApi::CNodeMapRef m_interfaceNodes;
     GenApi::CNodeMapRef m_cameraNodes;
+    GenApi::CNodeMapRef m_connectionNodes;
     testing::NiceMock<CMockPort> m_interfacePort;
     testing::NiceMock<CMockPort> m_cameraPort;
+    testing::NiceMock<CMockPort> m_connectionPort;
     testing::NiceMock<CMockInterfaceInfo> m_interfaceInfo;
     testing::NiceMock<CMockDeviceInfo> m_deviceInfo;
     testing::NiceMock<CMockInterface> m_interface;
@@ -257,5 +280,6 @@ private:
     bool m_bReceiving{false};
     std::string m_sStopReceivingFailure;
     int m_iStartCount{0};
+    std::vector<SentCommand> m_sentCommands;
     int m_iBuffersInUse{0};
 };

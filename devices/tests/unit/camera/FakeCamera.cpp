@@ -4,9 +4,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <format>
 #include <functional>
 #include <map>
 #include <optional>
+#include <ostream>
 #include <regex>
 #include <stdexcept>
 #include <string>
@@ -70,6 +72,15 @@ static constexpr const char* CAMERA_NODES = R"(
   <Command Name="TriggerSoftware"><pValue>TriggerSoftwareDone</pValue><CommandValue>1</CommandValue></Command>
   <Integer Name="TriggerSoftwareDone"><Value>0</Value></Integer>)";
 
+static constexpr const char* LINK_COMMAND_TIMEOUT = "LinkCommandTimeout";
+static constexpr const char* LINK_COMMAND_RETRY_COUNT = "LinkCommandRetryCount";
+
+// The computer keeps these for each connection, and the camera does not know them. Types and values are those of the SDK.
+static constexpr const char* CONNECTION_NODES = R"(
+  <Category Name="Root"/>
+  <Float Name="LinkCommandTimeout"><Value>1010000</Value><Unit>us</Unit></Float>
+  <Integer Name="LinkCommandRetryCount"><Value>3</Value><Min>0</Min></Integer>)";
+
 static std::string GetCameraDocument(const std::optional<std::string>& missingNode)
 {
     // Renamed instead of cut out, because the category of the saved settings refers to nodes by name.
@@ -109,6 +120,11 @@ KnownCamera GetKnownCamera()
     return {sSerialNumber, assigned.first, assigned.second, ToText(ToNumber(assigned.first) ^ 1U)};
 }
 
+void PrintTo(const SentCommand& command, std::ostream* pStream)
+{
+    *pStream << std::format("{} ({:.0f} us, {} retries)", command.sName, command.timeout, command.retryCount);
+}
+
 std::vector<uint8_t> GetPixels(const StApi::IStImage& image)
 {
     const auto* pFirst = static_cast<const uint8_t*>(image.GetImageBuffer());
@@ -120,6 +136,7 @@ CFakeCamera::CFakeCamera(const std::string& sSerialNumber, const std::string& sH
 {
     m_interfaceNodes._LoadXMLFromString((std::string{DOCUMENT_START} + INTERFACE_NODES + DOCUMENT_END).c_str());
     m_cameraNodes._LoadXMLFromString(GetCameraDocument(missingNode).c_str());
+    m_connectionNodes._LoadXMLFromString((std::string{DOCUMENT_START} + CONNECTION_NODES + DOCUMENT_END).c_str());
     GenApi::CIntegerPtr{GetNode(GEV_INTERFACE_SUBNET_IP_ADDRESS)}->SetValue(ToNumber(sHostAddress));
 
     ON_CALL(m_deviceInfo, GetSerialNumber).WillByDefault(Return(sSerialNumber.c_str()));
@@ -194,6 +211,11 @@ int CFakeCamera::GetStartCount() const noexcept
     return m_iStartCount;
 }
 
+const std::vector<SentCommand>& CFakeCamera::GetSentCommands() const noexcept
+{
+    return m_sentCommands;
+}
+
 bool CFakeCamera::IsReceiving() const noexcept
 {
     return m_bReceiving;
@@ -259,13 +281,6 @@ void CFakeCamera::DeliverPixels(const std::vector<uint8_t>& pixels, StApi::EStPi
     AnnounceImage(1);
 }
 
-void CFakeCamera::DeliverIncompleteImage(uint64_t frameID)
-{
-    ON_CALL(m_bufferInfo, IsIncomplete).WillByDefault(Return(true));
-    DeliverImage(frameID, StApi::StPFNC_Mono8);
-    ON_CALL(m_bufferInfo, IsIncomplete).WillByDefault(Return(false));
-}
-
 void CFakeCamera::DeliverEmptyBuffer()
 {
     ON_CALL(m_bufferInfo, IsImagePresent).WillByDefault(Return(false));
@@ -286,7 +301,7 @@ int CFakeCamera::GetBuffersInUse() const noexcept
 
 GenApi::CNodePtr CFakeCamera::GetNode(const std::string& sName) const
 {
-    for (const GenApi::CNodeMapRef* pNodes : {&m_interfaceNodes, &m_cameraNodes})
+    for (const GenApi::CNodeMapRef* pNodes : {&m_interfaceNodes, &m_cameraNodes, &m_connectionNodes})
     {
         if (GenApi::INode* pNode = pNodes->_GetNode(sName.c_str()))
         {
@@ -300,6 +315,7 @@ void CFakeCamera::ConnectMocks()
 {
     ON_CALL(m_interfacePort, GetINodeMap).WillByDefault(Return(m_interfaceNodes._Ptr));
     ON_CALL(m_cameraPort, GetINodeMap).WillByDefault(Return(m_cameraNodes._Ptr));
+    ON_CALL(m_connectionPort, GetINodeMap).WillByDefault(Return(m_connectionNodes._Ptr));
 
     ON_CALL(m_interface, GetIStPort).WillByDefault(Return(&m_interfacePort));
     ON_CALL(m_interface, GetIStInterfaceInfo).WillByDefault(Return(&m_interfaceInfo));
@@ -313,9 +329,17 @@ void CFakeCamera::ConnectMocks()
 
     ON_CALL(m_device, GetIStDeviceInfo).WillByDefault(Return(&m_deviceInfo));
     ON_CALL(m_device, GetRemoteIStPort).WillByDefault(Return(&m_cameraPort));
+    ON_CALL(m_device, GetLocalIStPort).WillByDefault(Return(&m_connectionPort));
     ON_CALL(m_device, CreateIStDataStream).WillByDefault(Return(&m_dataStream));
-    ON_CALL(m_device, AcquisitionStart).WillByDefault([this] { ++m_iStartCount; });
-    ON_CALL(m_device, Release).WillByDefault([this] { m_bConnected = false; });
+    ON_CALL(m_device, AcquisitionStart).WillByDefault([this] {
+        ++m_iStartCount;
+        RecordCommand("AcquisitionStart");
+    });
+    ON_CALL(m_device, AcquisitionStop).WillByDefault([this] { RecordCommand("AcquisitionStop"); });
+    ON_CALL(m_device, Release).WillByDefault([this] {
+        RecordCommand("Release");
+        m_bConnected = false;
+    });
 
     ConnectStreamMocks();
 }
@@ -437,6 +461,11 @@ StApi::IStDeviceReleasable* CFakeCamera::Connect()
     m_bConnected = true;
     ++m_iConnectionCount;
     return &m_device;
+}
+
+void CFakeCamera::RecordCommand(const std::string& sName)
+{
+    m_sentCommands.push_back({.sName = sName, .timeout = GenApi::CFloatPtr{GetNode(LINK_COMMAND_TIMEOUT)}->GetValue(), .retryCount = GenApi::CIntegerPtr{GetNode(LINK_COMMAND_RETRY_COUNT)}->GetValue()});
 }
 
 void CFakeCamera::DestroyCallback()
