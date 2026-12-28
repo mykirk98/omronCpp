@@ -53,7 +53,7 @@ A file is named after its class without the `C` prefix: `CLightManager` is in `L
 
 **Threading / producer-consumer pattern:**
 Each `CGigECamera` runs a capture thread that pushes `FrameData` into `CThreadSafeQueue`.
-An image that lost packets on its way is dropped with a warning, because the SDK reports it as an image too.
+An image that lost packets on its way never reaches this code, because the SDK discards it by default (`StreamIncompleteBufferHandlingMode` is `Discard`).
 `CImageSaverThreadPool` workers pop from the queue and write files asynchronously.
 
 **Logging:**

@@ -383,17 +383,6 @@ TEST_F(CConnectedCameraTest, shouldReceiveOneImageAfterAnother)
     }
 }
 
-TEST_F(CConnectedCameraTest, shouldDropIncompleteImage)
-{
-    ASSERT_TRUE(m_pConnection->Trigger());
-
-    m_camera.DeliverIncompleteImage(1);
-    m_camera.DeliverImage(2, StApi::StPFNC_Mono8);
-
-    ExpectFrame(2);
-    EXPECT_THAT(m_log.GetLines(), Contains("[warning] [" + m_known.sName + "] Frame 1 is incomplete and was dropped.").Times(1));
-}
-
 TEST_F(CConnectedCameraTest, shouldWaitUntilImageComes)
 {
     ASSERT_TRUE(m_pConnection->Trigger());
