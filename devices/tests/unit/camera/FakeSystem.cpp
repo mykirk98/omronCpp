@@ -2,7 +2,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <stdexcept>
+#include <utility>
 
 #include <StApi_TL.h>
 #include <gmock/gmock.h>
@@ -39,12 +41,22 @@ CFakeSystem::CFakeSystem(std::initializer_list<std::reference_wrapper<CFakeCamer
 
 CFakeSystem::~CFakeSystem()
 {
+    EXPECT_FALSE(m_bOpen) << "The system was not released.";
     g_pSystem = nullptr;
 }
 
 StApi::IStSystemReleasable* CFakeSystem::Open()
 {
     EXPECT_FALSE(m_bOpen) << "The system was opened again before it was released.";
+    if (m_onOpen)
+    {
+        m_onOpen();
+    }
     m_bOpen = true;
     return &m_system;
+}
+
+void CFakeSystem::SetOnOpen(std::function<void()> onOpen)
+{
+    m_onOpen = std::move(onOpen);
 }

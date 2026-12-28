@@ -34,6 +34,7 @@ A file is named after its class without the `C` prefix: `CLightManager` is in `L
 |---|---|
 | `CGigEManager` | Top-level coordinator: initializes StApi, discovers cameras, manages `CGigECamera` instances and their threads |
 | `CGigECamera` | Wraps a single camera: configures trigger mode, grabs frames |
+| `gige::FindCameras` (`CameraFinder.h`) | Lists the cameras of every network as `CameraInfo`, without connecting to them or changing them. For code outside `devices/`, so its headers include none of the SDK |
 | `CThreadSafeQueue<T>` | Mutex + condition-variable queue used between capture threads and the saver pool |
 | `CImageSaverThreadPool` | Fixed thread pool that dequeues `FrameData` and saves to disk |
 | `CImageProcess` | 프레임 정보 출력, 포맷 변환, 다중 포맷 저장 등 이미지 처리 유틸리티 |
@@ -56,7 +57,7 @@ Each `CGigECamera` runs a capture thread that pushes `FrameData` into `CThreadSa
 **Logging:**
 The camera code writes to the `spdlog::logger` that it is given. `app/main.cpp` creates one whose messages another
 thread writes to the standard output, so logging never blocks the capture path.
-A function that returns its failure (`CGigECamera::Initialize`, `StartAcquisition`) does not log it; the caller does, once.
+A function that returns its failure (`CGigECamera::Initialize`, `StartAcquisition`, `gige::FindCameras`) does not log it; the caller does, once.
 
 **Save directory:**
 `app/main.cpp` passes `HOME_PC_DIRECTORY` (`camera/config.h`) to `CGigEManager` after `path::ExpandHome`
@@ -68,6 +69,6 @@ The SDK creates the folder of each camera when it saves an image.
 
 **Tests without hardware:**
 `tests/unit/camera/FakeCamera.h` simulates a camera behind the SDK interfaces, and
-`tests/unit/camera/FakeSystem.h` makes `CGigEManager` find it instead of searching the network.
+`tests/unit/camera/FakeSystem.h` makes `CGigEManager` and `gige::FindCameras` find it instead of searching the network.
 `tests/integration/light/FakeSerialDevice.h` simulates the serial device of a light controller.
 No test looks for real cameras or opens a real port.

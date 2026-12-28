@@ -1,7 +1,9 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -68,15 +70,33 @@ public:
     void SetPluggedIn(bool bPluggedIn) noexcept;
 
     /**
+     * @brief Plug another camera into the same network interface, which lists it behind this one, and only while this one is plugged in.
+     * @param neighbor Camera whose information can be read there, but which cannot be connected to there; it must outlive this one
+     */
+    void AddNeighbor(CFakeCamera& neighbor);
+
+    /**
      * @brief Run code in the middle of every search for cameras, such as code that requests a stop or plugs the camera in.
      * @param onSearch Runs on the thread that searches, before the result is decided; set it while nothing is searching
      */
     void SetOnSearch(std::function<void()> onSearch);
 
     /**
+     * @brief Run code whenever a network interface is asked for the information about the camera, such as code that requests a stop or throws.
+     * @param onRead Runs on the thread that asks, before it gets the information
+     */
+    void SetOnRead(std::function<void()> onRead);
+
+    /**
      * @brief Tell whether the code under test is connected to the camera.
      */
     bool IsConnected() const noexcept;
+
+    /**
+     * @brief Get how often the code under test connected to the camera.
+     * @return Number of connections, including those that have ended
+     */
+    int GetConnectionCount() const noexcept;
 
     /**
      * @brief Get how often the camera was told to start capturing.
@@ -121,6 +141,12 @@ public:
     std::string GetSetting(const std::string& sName) const;
 
     /**
+     * @brief Read every setting of the network interface and of the camera, to compare them later.
+     * @return Values as text, by the name of the node
+     */
+    std::map<std::string, std::string> GetSettings() const;
+
+    /**
      * @brief Tell whether a command of the network interface or of the camera was executed.
      * @param sName Name of the command node
      */
@@ -155,6 +181,7 @@ private:
     void ConnectMocks();
     void ConnectStreamMocks();
     void Search();
+    const StApi::IStDeviceInfo* ReadInfo(size_t index) const;
     void DestroyCallback();
     void FillImage(uint8_t value);
     void AnnounceBuffer();
@@ -173,9 +200,12 @@ private:
     testing::NiceMock<CMockStreamBufferInfo> m_bufferInfo;
     testing::NiceMock<CMockStreamBuffer> m_buffer;
     StApi::IStCallback* m_pCallback{nullptr};
+    std::vector<std::reference_wrapper<const CFakeCamera>> m_neighbors;
     std::function<void()> m_onSearch;
+    std::function<void()> m_onRead;
     bool m_bPluggedIn{true};
     bool m_bConnected{false};
+    int m_iConnectionCount{0};
     bool m_bReceiving{false};
     std::string m_sStopReceivingFailure;
     int m_iStartCount{0};
