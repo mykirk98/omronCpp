@@ -8,7 +8,7 @@ file(GLOB_RECURSE INTEGRATION_TEST_SOURCES
 list(FILTER INTEGRATION_TEST_SOURCES EXCLUDE REGEX "^screen/")
 
 add_executable(vision_integration_tests ${INTEGRATION_TEST_SOURCES})
-target_link_libraries(vision_integration_tests PRIVATE visionStorage visionTestSupport GTest::gmock_main)
+target_link_libraries(vision_integration_tests PRIVATE visionStorage visionLight visionTestSupport GTest::gmock_main)
 # app/Launch_test.cpp starts the program itself.
 target_compile_definitions(vision_integration_tests PRIVATE VISION_INSPECTOR_FILE="$<TARGET_FILE:VisionInspector>")
 add_dependencies(vision_integration_tests VisionInspector)
