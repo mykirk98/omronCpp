@@ -1,12 +1,35 @@
 #include "GigECamera.h"
 
+#include <algorithm>
 #include <chrono>
-#include <thread>
+#include <condition_variable>
+#include <expected>
+#include <format>
+#include <mutex>
+#include <stop_token>
+#include <string>
 #include <utility>
 
 #include <spdlog/logger.h>
 
 #include "ImageProcess.h"
+
+static constexpr std::chrono::seconds PAUSE_BEFORE_ATTEMPT{1};
+
+/**
+ * @brief Wait for a moment unless a stop is requested before.
+ * @param end Moment to wait for
+ * @param stopToken Ends the wait early
+ * @return Whether the moment came without a stop
+ */
+static bool WaitUntil(std::chrono::steady_clock::time_point end, const std::stop_token& stopToken)
+{
+    std::mutex mutex;
+    std::unique_lock lock{mutex};
+    std::condition_variable_any stopped;
+    stopped.wait_until(lock, stopToken, end, [] { return false; });
+    return !stopToken.stop_requested();
+}
 
 CGigECamera::CGigECamera(std::string sRootDir, std::shared_ptr<spdlog::logger> pLogger)
     : m_pInterface(nullptr),
@@ -23,14 +46,23 @@ CGigECamera::~CGigECamera()
     StopAcquisition();
 }
 
-std::expected<void, CameraFailure> CGigECamera::Initialize(IStInterface* pInterface, uint32_t deviceIndex)
+std::expected<void, CameraFailure> CGigECamera::Initialize(IStInterface* pInterface, uint32_t deviceIndex, std::chrono::milliseconds timeout, std::stop_token stopToken)
 {
+    if (stopToken.stop_requested())
+    {
+        return std::unexpected(CameraFailure{.kind = CameraFailureKind::Stopped});
+    }
+
+    const std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + timeout;
     try
     {
         m_pInterface = pInterface;
         m_pLogger->info("Device {} : {} connecting...", deviceIndex, m_pInterface->GetIStDeviceInfo(deviceIndex)->GetDisplayName().c_str());
         CGigEUtil::UpdateDeviceIPAddress(m_pInterface, deviceIndex, m_sUDFName, m_pLogger);
-        ConnectToDevice();
+        if (const std::expected<void, CameraFailure> connected = ConnectToDevice(deadline, stopToken); !connected)
+        {
+            return connected;
+        }
         m_pLogger->info("Device {} : {} connected. User define name is \"{}\"", deviceIndex, m_pDevice->GetIStDeviceInfo()->GetDisplayName().c_str(), GetUserDefinedName());
 
         m_sSerialNumber = m_pDevice->GetIStDeviceInfo()->GetSerialNumber().c_str();
@@ -43,29 +75,38 @@ std::expected<void, CameraFailure> CGigECamera::Initialize(IStInterface* pInterf
     }
     catch (const GenICam::GenericException& e)
     {
-        return std::unexpected(CameraFailure{.kind = CameraFailureKind::Failed, .sCause = e.GetDescription()});
+        // A caller that stopped waiting does not count the end of the last attempt as a failure.
+        const CameraFailureKind kind = stopToken.stop_requested() ? CameraFailureKind::Stopped : CameraFailureKind::Failed;
+        return std::unexpected(CameraFailure{.kind = kind, .sCause = e.GetDescription()});
     }
 }
 
-void CGigECamera::ConnectToDevice()
+std::expected<void, CameraFailure> CGigECamera::ConnectToDevice(std::chrono::steady_clock::time_point deadline, const std::stop_token& stopToken)
 {
     const GenApi::CIntegerPtr pForcedAddress(m_pInterface->GetIStPort()->GetINodeMap()->GetNode(GEV_DEVICE_FORCE_IP_ADDRESS));
     const int64_t deviceIPAddress = pForcedAddress->GetValue();
+    // A search selects other cameras, so the node does not keep showing this address.
+    const std::string sDeviceIPAddress = pForcedAddress->ToString().c_str();
 
     // The camera disappears for a while after its address changes.
-    for (size_t i = 0; i < 30; ++i)
+    while (WaitUntil(std::min(std::chrono::steady_clock::now() + PAUSE_BEFORE_ATTEMPT, deadline), stopToken))
     {
-        std::this_thread::sleep_for(std::chrono::milliseconds(1000));
-        if (IStDeviceReleasable* const pDevice = CGigEUtil::CreateIStDeviceByIPAddress(m_pInterface, deviceIPAddress))
+        CIStDevicePtr pDevice(CGigEUtil::CreateIStDeviceByIPAddress(m_pInterface, deviceIPAddress));
+        if (stopToken.stop_requested())
         {
-            m_pDevice.Reset(pDevice);
             break;
         }
+        if (pDevice.IsValid())
+        {
+            m_pDevice.Reset(pDevice.Move());
+            return {};
+        }
+        if (std::chrono::steady_clock::now() >= deadline)
+        {
+            return std::unexpected(CameraFailure{.kind = CameraFailureKind::TimedOut, .sCause = std::format("A device with an IP address of {} could not be found.", sDeviceIPAddress)});
+        }
     }
-    if (!m_pDevice.IsValid())
-    {
-        throw RUNTIME_EXCEPTION("A device with an IP address of %s could not be found.", pForcedAddress->ToString().c_str());
-    }
+    return std::unexpected(CameraFailure{.kind = CameraFailureKind::Stopped});
 }
 
 void CGigECamera::SetUpSoftwareTrigger()
@@ -73,6 +114,10 @@ void CGigECamera::SetUpSoftwareTrigger()
     GenApi::CNodeMapPtr pINodeMap(m_pDevice->GetRemoteIStPort()->GetINodeMap());
     CNodeMapUtil::SetTriggerMode(pINodeMap, TRIGGER_SELECTOR_FRAME_START, TRIGGER_MODE_ON, TRIGGER_SOURCE_SOFTWARE);
     m_pICommandTriggerSoftware = pINodeMap->GetNode(TRIGGER_SOFTWARE);
+    if (!m_pICommandTriggerSoftware.IsValid())
+    {
+        throw RUNTIME_EXCEPTION("The camera has no command %s.", TRIGGER_SOFTWARE);
+    }
 }
 
 std::expected<void, std::string> CGigECamera::StartAcquisition()

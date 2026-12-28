@@ -1,8 +1,10 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <expected>
 #include <memory>
+#include <stop_token>
 #include <string>
 
 #include <StApi_TL.h>
@@ -15,6 +17,8 @@
 #include "config.h"
 
 using namespace StApi;
+
+constexpr std::chrono::seconds CONNECT_TIMEOUT{30};
 
 class CGigECamera
 {
@@ -35,9 +39,11 @@ public:
      * @brief Connect to a camera and make it wait for software triggers.
      * @param pInterface Network interface that found the camera
      * @param deviceIndex Position of the camera in the list of the interface
+     * @param timeout Time after which no further attempt to connect begins
+     * @param stopToken Ends the connecting early, once the attempt that is under way has ended
      * @return Nothing, or the failure, which is not logged
      */
-    [[nodiscard]] std::expected<void, CameraFailure> Initialize(IStInterface* pInterface, uint32_t deviceIndex);
+    [[nodiscard]] std::expected<void, CameraFailure> Initialize(IStInterface* pInterface, uint32_t deviceIndex, std::chrono::milliseconds timeout = CONNECT_TIMEOUT, std::stop_token stopToken = {});
     /**
      * @brief Start receiving the images that are triggered from now on.
      * @return Nothing, or the cause of the failure, which is not logged
@@ -61,7 +67,7 @@ protected:
 private:
     static void OnStCallbackMethod(IStCallbackParamBase* pIStCallbackParamBase, void* pContext);
     void OnCallback(IStCallbackParamBase* pCallbackParam);
-    void ConnectToDevice();
+    [[nodiscard]] std::expected<void, CameraFailure> ConnectToDevice(std::chrono::steady_clock::time_point deadline, const std::stop_token& stopToken);
     void SetUpSoftwareTrigger();
     bool StopReceiving();
     void QueueImage(const CIStStreamBufferPtr& pStreamBuffer);

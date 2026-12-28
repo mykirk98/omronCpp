@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -65,6 +66,12 @@ public:
      * @param bPluggedIn Whether a search finds the camera
      */
     void SetPluggedIn(bool bPluggedIn) noexcept;
+
+    /**
+     * @brief Run code in the middle of every search for cameras, such as code that requests a stop or plugs the camera in.
+     * @param onSearch Runs on the thread that searches, before the result is decided; set it while nothing is searching
+     */
+    void SetOnSearch(std::function<void()> onSearch);
 
     /**
      * @brief Tell whether the code under test is connected to the camera.
@@ -147,6 +154,7 @@ private:
     GenApi::CNodePtr GetNode(const std::string& sName) const;
     void ConnectMocks();
     void ConnectStreamMocks();
+    void Search();
     void DestroyCallback();
     void FillImage(uint8_t value);
     void AnnounceBuffer();
@@ -165,6 +173,7 @@ private:
     testing::NiceMock<CMockStreamBufferInfo> m_bufferInfo;
     testing::NiceMock<CMockStreamBuffer> m_buffer;
     StApi::IStCallback* m_pCallback{nullptr};
+    std::function<void()> m_onSearch;
     bool m_bPluggedIn{true};
     bool m_bConnected{false};
     bool m_bReceiving{false};
