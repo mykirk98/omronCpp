@@ -5,7 +5,9 @@
 #include <filesystem>
 #include <functional>
 #include <optional>
+#include <set>
 #include <stop_token>
+#include <vector>
 
 #include <QObject>
 #include <QString>
@@ -15,6 +17,7 @@
 #include "AllowedActions.h"
 #include "InspectionListModel.h"
 #include "JobThread.h"
+#include "Mode.h"
 #include "Notice.h"
 #include "NoticeViewModel.h"
 #include "Sensitivity.h"
@@ -40,8 +43,10 @@ struct InspectorUseCases
     CFolderSelection& folderSelection;     ///< Fills the list of the dataset mode
     CDatasetInspection& datasetInspection; ///< Inspects that list
     CReinspection& datasetReinspection;    ///< Judges that list again
-    CResultExport& datasetExport;          ///< Saves the results of that list
-    CSettingsKeeper& settings;             ///< Gets the sensitivity
+    CReinspection& liveReinspection;       ///< Judges the list of the live mode again
+    CResultExport& datasetExport;          ///< Saves the results of the list of the dataset mode
+    CResultExport& liveExport;             ///< Saves the results of the list of the live mode
+    CSettingsKeeper& settings;             ///< Gets the mode and the sensitivity
 };
 
 /**
@@ -50,6 +55,7 @@ struct InspectorUseCases
 struct InspectorParts
 {
     CInspectionListModel& datasetList; ///< List of the dataset mode
+    CInspectionListModel& liveList;    ///< List of the live mode
     CSelectionViewModel& selection;    ///< Image that is shown large
     CNoticeViewModel& notice;          ///< Notice at the top
     CReferenceViewModel& reference;    ///< Reference, and the window that makes a new one
@@ -63,7 +69,7 @@ class CInspectorViewModel final : public QObject
     Q_OBJECT
     QML_NAMED_ELEMENT(InspectorViewModel)
     QML_UNCREATABLE("InspectorViewModel is made in C++")
-    Q_PROPERTY(bool liveMode READ IsLiveMode CONSTANT)
+    Q_PROPERTY(bool liveMode READ IsLiveMode NOTIFY ModeChanged)
     Q_PROPERTY(bool cameraSdkAvailable READ IsCameraSdkAvailable CONSTANT)
     Q_PROPERTY(bool inspecting READ IsInspecting NOTIFY Changed)
     Q_PROPERTY(bool canChangeMode READ CanChangeMode NOTIFY Changed)
@@ -79,7 +85,7 @@ class CInspectorViewModel final : public QObject
     Q_PROPERTY(int sensitivity READ GetSensitivity NOTIFY Changed)
     Q_PROPERTY(int lowestSensitivity READ GetLowestSensitivity CONSTANT)
     Q_PROPERTY(int highestSensitivity READ GetHighestSensitivity CONSTANT)
-    Q_PROPERTY(CInspectionListModel* list READ GetList CONSTANT)
+    Q_PROPERTY(CInspectionListModel* list READ GetList NOTIFY ModeChanged)
     Q_PROPERTY(QString summaryText READ GetSummaryText NOTIFY Changed)
     Q_PROPERTY(QString caughtRateText READ GetCaughtRateText NOTIFY Changed)
     Q_PROPERTY(QString falseAlarmRateText READ GetFalseAlarmRateText NOTIFY Changed)
@@ -104,7 +110,13 @@ public:
     void StartUp();
 
     /**
-     * @brief Start to replace the list with the images of a folder, unless an inspection runs.
+     * @brief Show the list and the reference of a mode, and remember the mode for the next start, if `CanChangeMode` and `CanEnterLive` allow it.
+     * @param bLive Whether it is the live mode.
+     */
+    Q_INVOKABLE void SetLiveMode(bool bLive);
+
+    /**
+     * @brief Start to replace the list with the images of a folder, if `CanSelectFolder` allows it.
      * @param folder Address of a local folder.
      */
     Q_INVOKABLE void SelectFolder(const QUrl& folder);
@@ -152,7 +164,7 @@ public:
     Q_INVOKABLE void KeepRunning();
 
     /**
-     * @brief Tell whether the images come from a camera, which this program cannot do yet.
+     * @brief Tell whether the live mode is on the screen, in which the images come from a camera.
      */
     [[nodiscard]] bool IsLiveMode() const noexcept;
 
@@ -260,20 +272,20 @@ public:
     [[nodiscard]] QString GetFalseAlarmRateText() const;
 
     /**
-     * @brief Get why there is no rate although images were inspected.
-     * @return Text with the reason, or an empty text when there is a rate or nothing to calculate one from.
+     * @brief Get why there is no rate.
+     * @return Text with the reason, which the live mode always has, or an empty text when there is a rate or nothing to calculate one from.
      */
     [[nodiscard]] QString GetRatesNoteText() const;
 
     /**
      * @brief Get what the program does now or did last.
-     * @return Text for the left of the status line, which may be empty.
+     * @return Text for the left of the status line; with nothing to tell, it asks for the image folder that is missing, or is empty.
      */
     [[nodiscard]] QString GetStatusText() const;
 
     /**
      * @brief Get how many images are done.
-     * @return Text for the right of the status line, or an empty text without images.
+     * @return Text for the right of the status line, which the live mode always has, or an empty text without images.
      */
     [[nodiscard]] QString GetProgressText() const;
 
@@ -284,7 +296,12 @@ public:
 
 signals:
     /**
-     * @brief Tell that something that this object shows may be different.
+     * @brief Tell that another mode with its own list may be on the screen, before `Changed` tells about everything else.
+     */
+    void ModeChanged();
+
+    /**
+     * @brief Tell that something that this object shows may be different, except for the mode and which list it is.
      */
     void Changed();
 
@@ -331,8 +348,20 @@ private:
     /** @brief Let the list be used again, unless another change of it waits. */
     void EndListChange();
 
+    /** @brief Put a mode on the screen, with nothing left there that was about the other one. */
+    void ShowMode(Mode mode);
+
+    /** @brief Tell what came of a job for a mode, now or as soon as that mode is on the screen. */
+    void TellInMode(Mode mode, std::function<void()> tell);
+
+    /** @brief Tell that the reference of the mode on the screen could not be read, unless somebody knows or there is a new one. */
+    void TellUnreadableReference();
+
     /** @brief Show with what the program starts, unless it already ends again. */
     void FinishStartUp(const std::optional<StartupOutcome>& outcome);
+
+    /** @brief Tell about the problems that the start of the program found. */
+    void ShowStartProblems(const StartupOutcome& outcome);
 
     /** @brief Show what came of the selection of a folder. */
     void FinishFolderSelection(const std::filesystem::path& folder, const FolderSelectionOutcome& outcome);
@@ -361,6 +390,9 @@ private:
     /** @brief Show another text in the status line, together with everything else that changed. */
     void ShowStatus(const QString& text);
 
+    /** @brief Get the mode on the screen. */
+    [[nodiscard]] Mode GetMode() const noexcept;
+
     /** @brief Decide which buttons can be pressed now. */
     [[nodiscard]] AllowedActions GetAllowed() const noexcept;
 
@@ -369,12 +401,15 @@ private:
     const InspectorParts m_parts;
     const bool m_bCameraSdk;
     const std::filesystem::path m_logFile;
+    std::optional<Mode> m_mode;                       ///< Nothing until it was loaded or a person chose one
+    std::vector<std::function<void()>> m_waitingNews; ///< What jobs for the mode that is not on the screen have to tell, in their order
+    std::set<Mode> m_untoldReferences;                ///< Modes whose reference could not be read at the start, which nobody was told
     QString m_datasetFolder;
     std::optional<CSensitivity> m_sensitivity;        ///< Nothing until it was loaded or a person chose one
     std::optional<std::stop_source> m_inspectionStop; ///< Stops the running inspection only; there is one only while an inspection runs
     std::optional<Progress> m_reinspectionProgress;   ///< There is one only while images are judged again
     int m_iListChanges = 0;                           ///< Jobs that are about to replace the list
-    QString m_statusText;
+    QString m_statusText;                             ///< Empty until something is done in the mode on the screen
     bool m_bQuitPromptVisible = false;
     bool m_bQuitting = false; ///< The program ends as soon as nothing runs any more
 };

@@ -35,6 +35,7 @@
 #include "FakeResultWriter.h"
 #include "FakeSettingsRepository.h"
 #include "FolderSelection.h"
+#include "IResultWriter.h"
 #include "InspectionItem.h"
 #include "InspectionListModel.h"
 #include "InspectionResult.h"
@@ -63,6 +64,7 @@
 
 using testing::Each;
 using testing::ElementsAre;
+using testing::Field;
 using testing::HasSubstr;
 using testing::IsEmpty;
 using testing::SizeIs;
@@ -164,6 +166,12 @@ private:
 class CInspectorViewModelTest : public testing::Test
 {
 protected:
+    /** @param bCameraSdk Whether the program was built with the camera SDK. */
+    explicit CInspectorViewModelTest(bool bCameraSdk = false)
+        : m_bCameraSdk{bCameraSdk}
+    {
+    }
+
     void TearDown() override
     {
         // The jobs use the view model, so they end first, as in the program.
@@ -178,6 +186,19 @@ protected:
         {
             m_reader.SetImage(folder / name, cv::Mat::zeros(IMAGE_SIZE, CV_8UC3));
         }
+    }
+
+    /** @brief Fill a folder with images of normal nuts, which are enough for a reference from 20 on. */
+    void AddNuts(const std::filesystem::path& folder, int iCount)
+    {
+        std::vector<std::filesystem::path> names;
+        for (int iNumber = 1; iNumber <= iCount; ++iNumber)
+        {
+            names.emplace_back(std::format("{}.png", iNumber));
+            m_reader.SetImage(folder / names.back(), DrawNutImage({.scale = 0.9}));
+        }
+
+        m_lister.SetFiles(folder, names);
     }
 
     /** @brief Wait until all jobs have ended and the window shows what they reported. */
@@ -246,7 +267,7 @@ protected:
         });
     }
 
-    /** @brief Read the results of the list on the screen. */
+    /** @brief Read the results of the list of the dataset mode. */
     std::vector<std::optional<CInspectionResult>> GetResults() const
     {
         return ::GetResults(m_list.GetItems());
@@ -255,6 +276,11 @@ protected:
     std::string GetStatus() const
     {
         return m_viewModel.GetStatusText().toStdString();
+    }
+
+    std::string GetSummary() const
+    {
+        return m_viewModel.GetSummaryText().toStdString();
     }
 
     std::string GetProgress() const
@@ -267,6 +293,7 @@ protected:
         return m_notice.GetText().toStdString();
     }
 
+    const bool m_bCameraSdk;
     CFakeImageFolder m_lister;
     CFakeImageReader m_reader;
     CFakeSettingsRepository m_settingsRepository;
@@ -278,22 +305,27 @@ protected:
     CSettingsKeeper m_settings{m_settingsRepository, m_logger};
     CReferenceShelf m_references{m_referenceRepository, m_logger};
     const CCurrentBasis m_basis{Mode::Dataset, m_references, m_settings};
+    const CCurrentBasis m_liveBasis{Mode::Live, m_references, m_settings};
     CInspectionListModel m_list;
+    CInspectionListModel m_liveList;
     CInspectionSession m_session{m_list};
-    CStartup m_startup{m_settings, m_references, m_session, StartupPorts{.lister = m_lister, .logger = m_logger}, false};
+    CInspectionSession m_liveSession{m_liveList};
+    CStartup m_startup{m_settings, m_references, m_session, StartupPorts{.lister = m_lister, .logger = m_logger}, m_bCameraSdk};
     CFolderSelection m_folderSelection{m_lister, m_session, m_settings, m_logger};
     CDatasetInspection m_inspection{m_session, m_basis, m_reader, m_logger};
     CReinspection m_reinspection{m_session, m_basis, m_reader, m_logger};
+    CReinspection m_liveReinspection{m_liveSession, m_liveBasis, m_reader, m_logger};
     CResultExport m_export{m_session, m_writer, m_clock, m_logger};
+    CResultExport m_liveExport{m_liveSession, m_writer, m_clock, m_logger};
     CReferenceCreation m_creation{m_lister, m_reader, m_references, m_clock, m_logger};
-    const InspectorUseCases m_useCases{.startup = m_startup, .folderSelection = m_folderSelection, .datasetInspection = m_inspection, .datasetReinspection = m_reinspection, .datasetExport = m_export, .settings = m_settings};
+    const InspectorUseCases m_useCases{.startup = m_startup, .folderSelection = m_folderSelection, .datasetInspection = m_inspection, .datasetReinspection = m_reinspection, .liveReinspection = m_liveReinspection, .datasetExport = m_export, .liveExport = m_liveExport, .settings = m_settings};
 
     CJobThread m_jobThread{m_logger};
     CSelectionViewModel m_selection{m_list};
     CNoticeViewModel m_notice;
     CReferenceViewModel m_reference{m_jobThread, m_creation, LOG_FILE};
-    const InspectorParts m_parts{.datasetList = m_list, .selection = m_selection, .notice = m_notice, .reference = m_reference};
-    CInspectorViewModel m_viewModel{m_jobThread, m_useCases, m_parts, false, LOG_FILE};
+    const InspectorParts m_parts{.datasetList = m_list, .liveList = m_liveList, .selection = m_selection, .notice = m_notice, .reference = m_reference};
+    CInspectorViewModel m_viewModel{m_jobThread, m_useCases, m_parts, m_bCameraSdk, LOG_FILE};
 };
 
 // The start of the program
@@ -371,14 +403,23 @@ TEST_F(CInspectorViewModelTest, shouldKeepTheSensitivityThatWasChosenBeforeTheSt
     EXPECT_EQ(m_settingsRepository.GetSaves()[0].datasetFolder, FOLDER);
 }
 
-TEST_F(CInspectorViewModelTest, shouldOfferTheLiveModeOnlyWithTheCameraSdk)
+TEST_F(CInspectorViewModelTest, shouldStayInTheDatasetModeWithoutTheCameraSdk)
 {
-    const CInspectorViewModel withSdk{m_jobThread, m_useCases, m_parts, true, LOG_FILE};
+    m_settingsRepository.SetLoadResult(Settings{.mode = Mode::Live, .datasetFolder = std::nullopt, .cameraSerial = std::nullopt, .sensitivity = {}});
+    m_referenceRepository.SetLoadResult(Mode::Live, std::unexpected{"broken"});
+
+    StartUp();
+    m_viewModel.SetLiveMode(true);
+    FinishJobs();
 
     EXPECT_FALSE(m_viewModel.IsCameraSdkAvailable());
-    EXPECT_FALSE(m_viewModel.CanEnterLive());
-    EXPECT_TRUE(withSdk.IsCameraSdkAvailable());
-    EXPECT_TRUE(withSdk.CanEnterLive());
+    EXPECT_EQ(GetButtons(m_viewModel), "mode folder settings");
+    EXPECT_FALSE(m_viewModel.IsLiveMode());
+    EXPECT_EQ(GetStatus(), "이미지 폴더를 고르면 시작할 수 있습니다.");
+    // The reference that cannot be read is only for the live mode.
+    EXPECT_FALSE(m_notice.IsVisible());
+    ASSERT_THAT(m_settingsRepository.GetSaves(), SizeIs(1));
+    EXPECT_EQ(m_settingsRepository.GetSaves()[0].mode, Mode::Dataset);
 }
 
 // The image folder
@@ -982,13 +1023,7 @@ TEST_F(CInspectorViewModelTest, shouldTellAboutANewReferenceAndLeaveTheVerdictsA
     StartUpWithImages({"1.png"});
     InspectAll();
     const std::filesystem::path normalFolder = "/images/normal";
-    std::vector<std::filesystem::path> names;
-    for (int iNumber = 1; iNumber <= 22; ++iNumber)
-    {
-        names.emplace_back(std::format("{}.png", iNumber));
-        m_reader.SetImage(normalFolder / names.back(), DrawNutImage({.scale = 0.9}));
-    }
-    m_lister.SetFiles(normalFolder, names);
+    AddNuts(normalFolder, 22);
     m_reader.RemoveImage(normalFolder / "1.png");
     m_reader.RemoveImage(normalFolder / "2.png");
 
@@ -1017,6 +1052,7 @@ TEST_F(CInspectorViewModelTest, shouldTakeOnlyTheNoticeAboutTheReferenceOfTheMod
 
     emit m_reference.Created(QStringLiteral("검사 기준을 만들었습니다: 너트 (정상 이미지 20장)."));
     EXPECT_FALSE(m_notice.IsVisible());
+    EXPECT_EQ(GetStatus(), "검사 기준을 만들었습니다: 너트 (정상 이미지 20장).");
 
     for (const Notice& other : std::vector<Notice>{ReferenceUnreadable{.mode = Mode::Live}, SettingsUnreadable{}})
     {
@@ -1043,6 +1079,536 @@ TEST_F(CInspectorViewModelTest, shouldTellThatAReferenceWasCancelledButNotThatIt
     FinishJobs();
     EXPECT_EQ(GetStatus(), "검사 기준 만들기를 취소했습니다. 전에 쓰던 검사 기준은 그대로입니다.");
     EXPECT_FALSE(m_notice.IsVisible());
+}
+
+// The two modes
+
+/**
+ * @brief The program built with the camera SDK, but without a camera.
+ */
+class CInspectorViewModelLiveTest : public CInspectorViewModelTest
+{
+protected:
+    CInspectorViewModelLiveTest()
+        : CInspectorViewModelTest{true}
+    {
+    }
+
+    /** @brief Save the settings of a person who left the program in a mode. */
+    void LeaveIn(Mode mode, const std::optional<std::filesystem::path>& folder = std::nullopt)
+    {
+        m_settingsRepository.SetLoadResult(Settings{.mode = mode, .datasetFolder = folder, .cameraSerial = std::nullopt, .sensitivity = {}});
+    }
+
+    /** @brief Fill the list of the live mode with images that were captured without a reference. No job may run meanwhile. */
+    void Capture(const std::vector<std::string>& names)
+    {
+        EXPECT_EQ(m_liveSession.BeginRun(m_liveBasis.Get()), 0);
+        for (const std::string& sName : names)
+        {
+            const std::filesystem::path file = std::filesystem::path{"/captures"} / sName;
+            m_reader.SetImage(file, cv::Mat::zeros(IMAGE_SIZE, CV_8UC1));
+            m_liveSession.Append({.file = file, .sName = sName, .truth = std::nullopt, .capturedAt = NOW, .result = NO_REFERENCE});
+        }
+
+        QCoreApplication::processEvents();
+    }
+
+    std::string GetCaption() const
+    {
+        return m_selection.GetCaption().toStdString();
+    }
+};
+
+static const std::string DATASET_REFERENCE_UNREADABLE = "데이터셋 모드의 검사 기준을 읽지 못했습니다. 다시 만들어 주세요.";
+static const std::string LIVE_REFERENCE_UNREADABLE = "실시간 캡처 모드의 검사 기준을 읽지 못했습니다. 다시 만들어 주세요.";
+static const std::string TRUTH_UNKNOWN = " |  | 정답을 알 수 없어 비율은 계산하지 않습니다";
+
+TEST_F(CInspectorViewModelLiveTest, shouldShowTheListOfEachModeAsItWasLeft)
+{
+    StartUpWithImages({"1.png", "2.png", "3.png"});
+    InspectAndStopAt("2.png");
+    m_selection.Select(0);
+    Capture({"1.bmp", "2.bmp"});
+
+    m_viewModel.SetLiveMode(true);
+    EXPECT_TRUE(m_viewModel.IsLiveMode());
+    EXPECT_EQ(m_viewModel.GetList(), &m_liveList);
+    EXPECT_EQ(GetCaption(), "2.bmp");
+    EXPECT_EQ(GetSummary(), "찍은 이미지 2장 · 판정 안 함 2");
+    EXPECT_EQ(GetRates(m_viewModel), TRUTH_UNKNOWN);
+    EXPECT_EQ(GetProgress(), "찍은 이미지 2장");
+    EXPECT_EQ(GetStatus(), "");
+    m_selection.Select(0);
+
+    m_viewModel.SetLiveMode(false);
+    EXPECT_FALSE(m_viewModel.IsLiveMode());
+    EXPECT_EQ(m_viewModel.GetList(), &m_list);
+    EXPECT_THAT(GetResults(), ElementsAre(NO_REFERENCE, NO_REFERENCE, std::nullopt));
+    EXPECT_EQ(GetCaption(), "2.png");
+    EXPECT_EQ(GetSummary(), "이미지 3장 · 검사함 2장 · 판정 안 함 2");
+    EXPECT_EQ(GetProgress(), "2 / 3");
+    // What it said before is gone, although the list is as it was.
+    EXPECT_EQ(GetStatus(), "");
+
+    m_viewModel.SetLiveMode(true);
+    EXPECT_EQ(GetCaption(), "2.bmp");
+    EXPECT_EQ(GetSummary(), "찍은 이미지 2장 · 판정 안 함 2");
+}
+
+TEST_F(CInspectorViewModelLiveTest, shouldShowAnEmptyListBeforeTheFirstCapture)
+{
+    StartUpWithImages({"1.png"}, true);
+    InspectAll();
+
+    m_viewModel.SetLiveMode(true);
+
+    EXPECT_EQ(m_selection.GetIndex(), -1);
+    EXPECT_EQ(GetSummary(), "찍은 이미지 0장");
+    EXPECT_EQ(GetRates(m_viewModel), TRUTH_UNKNOWN);
+    EXPECT_EQ(GetProgress(), "찍은 이미지 0장");
+    EXPECT_EQ(GetButtons(m_viewModel), "mode live camera settings");
+}
+
+TEST_F(CInspectorViewModelLiveTest, shouldAskForAFolderAgainInTheDatasetModeWithoutOne)
+{
+    StartUp();
+
+    m_viewModel.SetLiveMode(true);
+    EXPECT_EQ(GetStatus(), "");
+
+    m_viewModel.SetLiveMode(false);
+    EXPECT_EQ(GetStatus(), "이미지 폴더를 고르면 시작할 수 있습니다.");
+}
+
+TEST_F(CInspectorViewModelLiveTest, shouldSumUpTheVerdictsOfCapturedImages)
+{
+    m_viewModel.SetLiveMode(true);
+    std::vector<std::string> changes;
+    QObject::connect(&m_viewModel, &CInspectorViewModel::Changed, [this, &changes] { changes.push_back(GetSummary()); });
+    std::vector<InspectionItem> items = Join({MakeItems(4, std::nullopt, OK), MakeItems(3, std::nullopt, NG), MakeItems(1, std::nullopt, UNREADABLE)});
+
+    m_liveList.OnListReplaced(items, Summarize(items));
+    QCoreApplication::processEvents();
+    items.back().result = NG;
+    m_liveList.OnItemJudged(items.size() - 1, NG, Summarize(items));
+    QCoreApplication::processEvents();
+
+    EXPECT_THAT(changes, ElementsAre("찍은 이미지 8장 · OK 4 · NG 3 · 읽지 못함 1", "찍은 이미지 8장 · OK 4 · NG 4"));
+    EXPECT_EQ(GetRates(m_viewModel), TRUTH_UNKNOWN);
+}
+
+TEST_F(CInspectorViewModelLiveTest, shouldTellOfAnotherListOnlyWhenTheModeChanges)
+{
+    StartUpWithImages({"1.png", "2.png"}, true);
+    std::vector<CInspectionListModel*> lists;
+    QObject::connect(&m_viewModel, &CInspectorViewModel::ModeChanged, [this, &lists] { lists.push_back(m_viewModel.GetList()); });
+
+    InspectAll();
+    m_viewModel.Reinspect();
+    FinishJobs();
+    m_viewModel.SetLiveMode(false);
+    EXPECT_THAT(lists, IsEmpty());
+
+    m_viewModel.SetLiveMode(true);
+    m_viewModel.SetLiveMode(true);
+    m_viewModel.SetLiveMode(false);
+    EXPECT_THAT(lists, ElementsAre(&m_liveList, &m_list));
+}
+
+TEST_F(CInspectorViewModelLiveTest, shouldShowTheOtherListBeforeItSelectsAnImageThere)
+{
+    StartUpWithImages({"1.png"});
+    Capture({"1.bmp"});
+    std::vector<std::string> changes;
+    QObject::connect(&m_viewModel, &CInspectorViewModel::ModeChanged, [&changes] { changes.emplace_back("list"); });
+    QObject::connect(&m_selection, &CSelectionViewModel::Changed, [&changes] { changes.emplace_back("image"); });
+
+    m_viewModel.SetLiveMode(true);
+
+    EXPECT_THAT(changes, ElementsAre("list", "image"));
+}
+
+TEST_F(CInspectorViewModelLiveTest, shouldNotChangeTheModeDuringAnInspection)
+{
+    StartUpWithImages({"1.png"});
+
+    m_viewModel.Start();
+    m_viewModel.SetLiveMode(true);
+    FinishJobs();
+    EXPECT_FALSE(m_viewModel.IsLiveMode());
+    EXPECT_THAT(m_settingsRepository.GetSaves(), IsEmpty());
+
+    m_viewModel.SetLiveMode(true);
+    EXPECT_TRUE(m_viewModel.IsLiveMode());
+}
+
+TEST_F(CInspectorViewModelLiveTest, shouldJudgeTheListOfTheLiveModeAgain)
+{
+    m_referenceRepository.SetLoadResult(Mode::Live, MakeSampleReference("너트 (카메라)"));
+    StartUpWithImages({"1.png"});
+    InspectAll();
+    Capture({"1.bmp", "2.bmp"});
+    m_viewModel.SetLiveMode(true);
+    EXPECT_EQ(GetButtons(m_viewModel), "mode live camera settings reinspect save");
+
+    m_viewModel.Reinspect();
+    EXPECT_EQ(GetProgress(), "0 / 2");
+    FinishJobs();
+
+    EXPECT_THAT(::GetResults(m_liveList.GetItems()), ElementsAre(SIZE_DIFFERS, SIZE_DIFFERS));
+    EXPECT_THAT(GetResults(), ElementsAre(NO_REFERENCE));
+    EXPECT_EQ(GetStatus(), "2장을 다시 검사했습니다 · 민감도 7");
+    EXPECT_EQ(GetProgress(), "찍은 이미지 2장");
+}
+
+TEST_F(CInspectorViewModelLiveTest, shouldSaveTheResultsOfTheModeOnTheScreen)
+{
+    StartUpWithImages({"1.png"});
+    InspectAll();
+    Capture({"1.bmp", "2.bmp"});
+
+    m_viewModel.SetLiveMode(true);
+    m_viewModel.SaveResults();
+    m_viewModel.SetLiveMode(false);
+    m_viewModel.SaveResults();
+    FinishJobs();
+
+    ASSERT_THAT(m_writer.GetWrites(), SizeIs(2));
+    EXPECT_THAT(m_writer.GetWrites()[0].rows, ElementsAre(Field(&ResultRow::image, "/captures/1.bmp"), Field(&ResultRow::image, "/captures/2.bmp")));
+    EXPECT_THAT(m_writer.GetWrites()[1].rows, ElementsAre(Field(&ResultRow::image, FOLDER / "1.png")));
+}
+
+TEST_F(CInspectorViewModelLiveTest, shouldTellAboutSavedResultsOnlyInTheirMode)
+{
+    StartUpWithImages({"1.png"});
+    InspectAll();
+    Capture({"1.bmp", "2.bmp"});
+
+    m_viewModel.SaveResults();
+    m_viewModel.SetLiveMode(true);
+    m_notice.Show(ResultNotSaved{.folder = "/results"});
+    FinishJobs();
+    EXPECT_THAT(m_writer.GetWrites(), SizeIs(1));
+    EXPECT_EQ(GetStatus(), "");
+    // This one is about the results of the live mode.
+    EXPECT_TRUE(m_notice.IsVisible());
+
+    m_viewModel.SetLiveMode(false);
+    m_writer.SetWriteResult(std::unexpected{StorageFailure{.folder = "/results", .sCause = "disk full"}});
+    m_viewModel.SaveResults();
+    m_viewModel.SetLiveMode(true);
+    FinishJobs();
+    EXPECT_FALSE(m_notice.IsVisible());
+
+    // The button of the notice saves the list on the screen, so the notice waits for the right one.
+    m_viewModel.SetLiveMode(false);
+    EXPECT_EQ(GetNotice(), "결과를 저장하지 못했습니다. 디스크의 남은 공간과 /results에 쓸 수 있는지 확인해 주세요.");
+    m_notice.InvokeAction();
+    FinishJobs();
+    ASSERT_THAT(m_writer.GetWrites(), SizeIs(3));
+    EXPECT_THAT(m_writer.GetWrites()[2].rows, SizeIs(1));
+}
+
+TEST_F(CInspectorViewModelLiveTest, shouldForgetThatResultsWereNotSavedWhenTheyWereSavedAfterAll)
+{
+    StartUpWithImages({"1.png"});
+    InspectAll();
+    m_writer.SetWriteResult(std::unexpected{StorageFailure{.folder = "/results", .sCause = "disk full"}});
+
+    m_viewModel.SaveResults();
+    m_jobThread.Post([this](std::stop_token) { m_writer.SetWriteResult("/results/2026-01-02_03-04-59.csv"); }, [] {});
+    m_viewModel.SaveResults();
+    m_viewModel.SetLiveMode(true);
+    FinishJobs();
+    ASSERT_THAT(m_writer.GetWrites(), SizeIs(2));
+
+    m_viewModel.SetLiveMode(false);
+    EXPECT_EQ(GetNotice(), "");
+    EXPECT_EQ(GetStatus(), "");
+}
+
+TEST_F(CInspectorViewModelLiveTest, shouldLookOnlyAtTheListOnTheScreenWhenTheSensitivityChanges)
+{
+    StartUpWithImages({"1.png"});
+    InspectAll();
+    m_viewModel.SetLiveMode(true);
+
+    m_viewModel.SetSensitivity(8);
+    EXPECT_EQ(GetStatus(), "");
+
+    Capture({"1.bmp"});
+    m_viewModel.SetSensitivity(9);
+    EXPECT_EQ(GetStatus(), "민감도 9");
+
+    // Both modes have the same one.
+    m_viewModel.SetLiveMode(false);
+    EXPECT_EQ(m_viewModel.GetSensitivity(), 9);
+}
+
+TEST_F(CInspectorViewModelLiveTest, shouldTakeTheNoticeAwayWithTheMode)
+{
+    StartUp();
+
+    for (const bool bLive : {true, false})
+    {
+        m_notice.Show(SettingsUnreadable{});
+        m_viewModel.SetLiveMode(bLive);
+        EXPECT_FALSE(m_notice.IsVisible());
+    }
+}
+
+// The mode of the last time
+
+TEST_F(CInspectorViewModelLiveTest, shouldSaveTheMode)
+{
+    StartUp();
+
+    m_viewModel.SetLiveMode(true);
+    m_viewModel.SetLiveMode(true);
+    m_viewModel.SetLiveMode(false);
+    FinishJobs();
+
+    EXPECT_THAT(m_settingsRepository.GetSaves(), ElementsAre(Field(&Settings::mode, Mode::Live), Field(&Settings::mode, Mode::Dataset)));
+}
+
+TEST_F(CInspectorViewModelLiveTest, shouldStartInTheModeOfTheLastTime)
+{
+    AddImages(FOLDER, {"1.png", "2.png"});
+    LeaveIn(Mode::Live, FOLDER);
+    m_referenceRepository.SetLoadResult(Mode::Dataset, MakeSampleReference("너트"));
+    m_referenceRepository.SetLoadResult(Mode::Live, MakeSampleReference("너트 (카메라)"));
+
+    StartUp();
+    EXPECT_TRUE(m_viewModel.IsLiveMode());
+    EXPECT_EQ(m_viewModel.GetList(), &m_liveList);
+    EXPECT_EQ(m_reference.GetName().toStdString(), "너트 (카메라)");
+    EXPECT_EQ(GetButtons(m_viewModel), "mode live camera settings");
+    EXPECT_EQ(GetStatus(), "");
+    EXPECT_FALSE(m_notice.IsVisible());
+
+    // The images of the folder are there too.
+    m_viewModel.SetLiveMode(false);
+    EXPECT_EQ(m_viewModel.GetDatasetFolder().toStdString(), "/images/nuts");
+    EXPECT_EQ(GetSummary(), "이미지 2장 · 검사함 0장");
+    EXPECT_EQ(m_reference.GetName().toStdString(), "너트");
+    EXPECT_EQ(GetStatus(), "");
+}
+
+TEST_F(CInspectorViewModelLiveTest, shouldKeepTheModeThatWasChosenBeforeTheStartEnded)
+{
+    LeaveIn(Mode::Dataset);
+
+    m_viewModel.StartUp();
+    m_viewModel.SetLiveMode(true);
+    EXPECT_TRUE(m_viewModel.IsLiveMode());
+    FinishJobs();
+
+    EXPECT_TRUE(m_viewModel.IsLiveMode());
+    EXPECT_EQ(GetStatus(), "");
+    EXPECT_THAT(m_settingsRepository.GetSaves(), ElementsAre(Field(&Settings::mode, Mode::Live)));
+}
+
+TEST_F(CInspectorViewModelLiveTest, shouldKeepTheDatasetModeWhenItWasChosenBeforeTheStartEnded)
+{
+    AddImages(FOLDER, {"1.png"});
+    LeaveIn(Mode::Live, FOLDER);
+
+    m_viewModel.StartUp();
+    // The window shows this mode until it knows better, but a person can ask for it all the same.
+    m_viewModel.SetLiveMode(false);
+    // Nobody knows yet whether there is a folder.
+    EXPECT_EQ(GetStatus(), "");
+    FinishJobs();
+
+    EXPECT_FALSE(m_viewModel.IsLiveMode());
+    EXPECT_EQ(GetSummary(), "이미지 1장 · 검사함 0장");
+    EXPECT_EQ(GetStatus(), "");
+    EXPECT_THAT(m_settingsRepository.GetSaves(), ElementsAre(Field(&Settings::mode, Mode::Dataset)));
+}
+
+// The references of the two modes
+
+TEST_F(CInspectorViewModelLiveTest, shouldTellAboutAnUnreadableReferenceWhenItsModeIsChosenForTheFirstTime)
+{
+    m_referenceRepository.SetLoadResult(Mode::Live, std::unexpected{"broken"});
+
+    StartUp();
+    EXPECT_EQ(GetNotice(), "");
+    EXPECT_THAT(m_logger.GetLines(), ElementsAre(HasSubstr("reference_unreadable mode=live")));
+
+    // A new reference of the dataset mode changes nothing for the live mode.
+    emit m_reference.Created(QStringLiteral("검사 기준을 만들었습니다: 너트 (정상 이미지 20장)."));
+    m_viewModel.SetLiveMode(true);
+    EXPECT_EQ(GetNotice(), LIVE_REFERENCE_UNREADABLE);
+
+    m_viewModel.SetLiveMode(false);
+    EXPECT_EQ(GetNotice(), "");
+    m_viewModel.SetLiveMode(true);
+    EXPECT_EQ(GetNotice(), "");
+}
+
+TEST_F(CInspectorViewModelLiveTest, shouldTellAboutBothUnreadableReferencesOneAfterTheOther)
+{
+    LeaveIn(Mode::Live);
+    m_referenceRepository.SetLoadResult(Mode::Dataset, std::unexpected{"broken"});
+    m_referenceRepository.SetLoadResult(Mode::Live, std::unexpected{"broken"});
+
+    StartUp();
+    EXPECT_EQ(GetNotice(), LIVE_REFERENCE_UNREADABLE);
+
+    m_viewModel.SetLiveMode(false);
+    EXPECT_EQ(GetNotice(), DATASET_REFERENCE_UNREADABLE);
+
+    m_viewModel.SetLiveMode(true);
+    EXPECT_EQ(GetNotice(), "");
+}
+
+TEST_F(CInspectorViewModelLiveTest, shouldTellAboutTheReferenceOfTheModeThatWasChosenBeforeTheStartEnded)
+{
+    LeaveIn(Mode::Dataset);
+    m_referenceRepository.SetLoadResult(Mode::Dataset, std::unexpected{"broken"});
+    m_referenceRepository.SetLoadResult(Mode::Live, std::unexpected{"broken"});
+
+    m_viewModel.StartUp();
+    m_viewModel.SetLiveMode(true);
+    FinishJobs();
+    EXPECT_EQ(GetNotice(), LIVE_REFERENCE_UNREADABLE);
+
+    m_viewModel.SetLiveMode(false);
+    EXPECT_EQ(GetNotice(), DATASET_REFERENCE_UNREADABLE);
+}
+
+TEST_F(CInspectorViewModelLiveTest, shouldMakeTheReferenceOfTheModeOnTheScreen)
+{
+    LeaveIn(Mode::Live);
+    m_referenceRepository.SetLoadResult(Mode::Live, std::unexpected{"broken"});
+    AddNuts("/captures/normal", 20);
+    StartUp();
+    Capture({"1.bmp"});
+    EXPECT_EQ(GetNotice(), LIVE_REFERENCE_UNREADABLE);
+
+    m_reference.Create(QStringLiteral("너트 (카메라)"), GetUrl("/captures/normal"));
+    FinishJobs();
+    ASSERT_THAT(m_referenceRepository.GetSaves(), SizeIs(1));
+    EXPECT_EQ(m_referenceRepository.GetSaves()[0].mode, Mode::Live);
+    EXPECT_EQ(m_reference.GetName().toStdString(), "너트 (카메라)");
+    EXPECT_FALSE(m_notice.IsVisible());
+    EXPECT_EQ(GetStatus(), "검사 기준을 만들었습니다: 너트 (카메라) (정상 이미지 20장). 「다시 검사」를 누르면 지금 목록을 판정합니다.");
+    EXPECT_EQ(GetButtons(m_viewModel), "mode live camera settings reinspect save");
+
+    m_viewModel.SetLiveMode(false);
+    EXPECT_EQ(m_reference.GetName().toStdString(), "");
+}
+
+// A person can use the window before the start of the program has ended, while it still shows the dataset mode.
+
+TEST_F(CInspectorViewModelLiveTest, shouldNotTellThatAReferenceIsUnreadableWhenThereIsANewOne)
+{
+    LeaveIn(Mode::Live);
+    m_referenceRepository.SetLoadResult(Mode::Dataset, std::unexpected{"broken"});
+    AddNuts("/images/normal", 20);
+
+    m_viewModel.StartUp();
+    m_reference.Create(QStringLiteral("너트"), GetUrl("/images/normal"));
+    FinishJobs();
+    EXPECT_TRUE(m_viewModel.IsLiveMode());
+
+    m_viewModel.SetLiveMode(false);
+    EXPECT_EQ(m_reference.GetName().toStdString(), "너트");
+    EXPECT_FALSE(m_notice.IsVisible());
+}
+
+TEST_F(CInspectorViewModelLiveTest, shouldTellThatAReferenceIsUnreadableAlthoughThereIsAnotherFolder)
+{
+    LeaveIn(Mode::Live);
+    m_referenceRepository.SetLoadResult(Mode::Dataset, std::unexpected{"broken"});
+    AddImages(FOLDER, {"1.png"});
+
+    m_viewModel.StartUp();
+    m_viewModel.SelectFolder(GetUrl(FOLDER));
+    FinishJobs();
+    EXPECT_TRUE(m_viewModel.IsLiveMode());
+    EXPECT_EQ(GetNotice(), "");
+
+    m_viewModel.SetLiveMode(false);
+    EXPECT_EQ(GetSummary(), "이미지 1장 · 검사함 0장");
+    EXPECT_EQ(GetNotice(), DATASET_REFERENCE_UNREADABLE);
+}
+
+// The image folder and the other mode
+
+TEST_F(CInspectorViewModelLiveTest, shouldNotTellInTheLiveModeWhatWasFoundInAFolder)
+{
+    StartUpWithImages({"1.png"});
+    Capture({"1.bmp"});
+    AddImages("/images/other", {"2.png", "3.png"});
+
+    m_viewModel.SelectFolder(GetUrl("/images/other"));
+    m_viewModel.SetLiveMode(true);
+    m_notice.Show(SettingsUnreadable{});
+    EXPECT_EQ(GetButtons(m_viewModel), "mode live camera settings");
+    FinishJobs();
+    EXPECT_TRUE(m_viewModel.IsLiveMode());
+    EXPECT_EQ(GetStatus(), "");
+    EXPECT_TRUE(m_notice.IsVisible());
+    EXPECT_EQ(GetProgress(), "찍은 이미지 1장");
+    EXPECT_EQ(GetButtons(m_viewModel), "mode live camera settings save");
+
+    m_viewModel.SetLiveMode(false);
+    EXPECT_EQ(m_viewModel.GetDatasetFolder().toStdString(), "/images/other");
+    EXPECT_EQ(GetProgress(), "0 / 2");
+    EXPECT_EQ(GetStatus(), "");
+}
+
+TEST_F(CInspectorViewModelLiveTest, shouldTellInTheDatasetModeThatAFolderHasNoImages)
+{
+    StartUp();
+
+    m_viewModel.SelectFolder(GetUrl("/images/empty"));
+    m_viewModel.SetLiveMode(true);
+    FinishJobs();
+    EXPECT_FALSE(m_notice.IsVisible());
+
+    m_viewModel.SetLiveMode(false);
+    EXPECT_EQ(GetNotice(), NO_IMAGES);
+    EXPECT_EQ(GetStatus(), "이미지 폴더를 고르면 시작할 수 있습니다.");
+
+    // Only once.
+    m_viewModel.SetLiveMode(true);
+    EXPECT_FALSE(m_notice.IsVisible());
+    m_viewModel.SetLiveMode(false);
+    EXPECT_FALSE(m_notice.IsVisible());
+}
+
+TEST_F(CInspectorViewModelLiveTest, shouldForgetTheEmptyFolderWhenTheNextOneHasImages)
+{
+    StartUp();
+    AddImages("/images/other", {"1.png"});
+
+    m_viewModel.SelectFolder(GetUrl("/images/empty"));
+    m_viewModel.SelectFolder(GetUrl("/images/other"));
+    m_viewModel.SetLiveMode(true);
+    FinishJobs();
+
+    m_viewModel.SetLiveMode(false);
+    EXPECT_EQ(GetProgress(), "0 / 1");
+    EXPECT_FALSE(m_notice.IsVisible());
+}
+
+TEST_F(CInspectorViewModelLiveTest, shouldGoToTheDatasetModeToReplaceAMissingFolder)
+{
+    LeaveIn(Mode::Live, "/missing");
+    std::vector<bool> modes;
+    QObject::connect(&m_viewModel, &CInspectorViewModel::FolderDialogRequested, [this, &modes] { modes.push_back(m_viewModel.IsLiveMode()); });
+    StartUp();
+    EXPECT_TRUE(m_viewModel.IsLiveMode());
+    EXPECT_EQ(GetNotice(), "마지막에 쓴 이미지 폴더를 찾지 못했습니다: /missing");
+
+    m_notice.InvokeAction();
+
+    EXPECT_THAT(modes, ElementsAre(false));
+    EXPECT_TRUE(m_viewModel.CanSelectFolder());
 }
 
 /**
@@ -1288,6 +1854,26 @@ TEST_F(CInspectorViewModelTest, shouldBeATypeThatQmlReceivesAndFollows)
     m_notice.InvokeAction();
     QMetaObject::invokeMethod(pObject.get(), "quit");
     EXPECT_EQ(pObject->property("requests").toStringList().join(" ").toStdString(), "folder reference quit");
+}
+
+TEST_F(CInspectorViewModelLiveTest, shouldLetQmlFollowTheMode)
+{
+    QQmlEngine engine;
+    const std::unique_ptr<QQmlComponent> pComponent = MakeComponent(engine, R"(QtObject {
+        required property InspectorViewModel inspector
+        readonly property bool live: inspector.liveMode
+        readonly property InspectionListModel list: inspector.list
+        function setLive(live: bool) { inspector.SetLiveMode(live) }
+    })");
+    const std::unique_ptr<QObject> pObject{pComponent->createWithInitialProperties({{"inspector", QVariant::fromValue(&m_viewModel)}})};
+    ASSERT_NE(pObject, nullptr) << pComponent->errorString().toStdString();
+    EXPECT_FALSE(pObject->property("live").toBool());
+    EXPECT_EQ(pObject->property("list").value<CInspectionListModel*>(), &m_list);
+
+    QMetaObject::invokeMethod(pObject.get(), "setLive", true);
+
+    EXPECT_TRUE(pObject->property("live").toBool());
+    EXPECT_EQ(pObject->property("list").value<CInspectionListModel*>(), &m_liveList);
 }
 
 TEST(InspectorViewModelTest, shouldNotBeMadeInQml)

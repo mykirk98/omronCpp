@@ -7,7 +7,6 @@
 #include <string>
 #include <utility>
 #include <variant>
-#include <vector>
 
 #include "IImageFolder.h"
 #include "ILogger.h"
@@ -46,10 +45,10 @@ std::optional<StartupOutcome> CStartup::Run(std::stop_token stopToken)
         return std::nullopt;
     }
 
-    std::vector<Notice> notices;
+    StartupOutcome outcome;
     if (!m_settings.Load())
     {
-        notices.emplace_back(SettingsUnreadable{});
+        outcome.notices.emplace_back(SettingsUnreadable{});
     }
 
     const std::optional<std::filesystem::path> folder = m_settings.Get().datasetFolder;
@@ -69,14 +68,15 @@ std::optional<StartupOutcome> CStartup::Run(std::stop_token stopToken)
 
     if (!found)
     {
-        notices.emplace_back(ForgetFolder(*folder, std::get<FolderUnreadable>(found.error()).sCause));
+        outcome.notices.emplace_back(ForgetFolder(*folder, std::get<FolderUnreadable>(found.error()).sCause));
         found = images::DatasetItems{};
     }
 
     images::LogSkippedFolders(m_ports.logger, found->skippedFolders);
     m_datasetSession.Replace(std::move(found->items));
-    LoadReferences(notices);
-    return StartupOutcome{.settings = m_settings.Get(), .datasetReference = m_references.GetInfo(Mode::Dataset), .liveReference = m_references.GetInfo(Mode::Live), .notices = std::move(notices)};
+    outcome.settings = m_settings.Get();
+    LoadReferences(outcome);
+    return outcome;
 }
 
 LastFolderMissing CStartup::ForgetFolder(const std::filesystem::path& folder, const std::string& sCause)
@@ -87,15 +87,15 @@ LastFolderMissing CStartup::ForgetFolder(const std::filesystem::path& folder, co
     return notice;
 }
 
-void CStartup::LoadReferences(std::vector<Notice>& notices)
+void CStartup::LoadReferences(StartupOutcome& outcome)
 {
-    const Mode currentMode = m_settings.Get().mode;
-    const Mode otherMode = currentMode == Mode::Dataset ? Mode::Live : Mode::Dataset;
-    for (const Mode mode : {otherMode, currentMode})
+    const Mode mode = outcome.settings.mode;
+    if (!m_references.Load(mode))
     {
-        if (!m_references.Load(mode))
-        {
-            notices.emplace_back(ReferenceUnreadable{.mode = mode});
-        }
+        outcome.notices.emplace_back(ReferenceUnreadable{.mode = mode});
     }
+
+    outcome.bOtherReferenceUnreadable = !m_references.Load(mode == Mode::Dataset ? Mode::Live : Mode::Dataset);
+    outcome.datasetReference = m_references.GetInfo(Mode::Dataset);
+    outcome.liveReference = m_references.GetInfo(Mode::Live);
 }

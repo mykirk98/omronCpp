@@ -204,10 +204,11 @@ public:
     /**
      * @brief Start the whole program without its window, in place of the one that was started before.
      * @param folder Image folder that a person used the last time, or an empty address for none.
-     * @param referenceName Name of the reference that a person made the last time, or an empty text for none.
+     * @param referenceName Name of the reference that a person made the last time in the dataset mode, or an empty text for none.
+     * @param bCameraSdk Whether the program is one with the camera SDK, which has the live mode too.
      * @return Objects that the program gives to `Main.qml`, by the names of its properties.
      */
-    Q_INVOKABLE [[nodiscard]] QVariantMap StartProgram(const QUrl& folder, const QString& referenceName);
+    Q_INVOKABLE [[nodiscard]] QVariantMap StartProgram(const QUrl& folder, const QString& referenceName, bool bCameraSdk);
 
     /**
      * @brief Choose where the program saves results from now on.

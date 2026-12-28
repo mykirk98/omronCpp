@@ -98,10 +98,12 @@ public:
                   .folderSelection = m_folderSelection,
                   .datasetInspection = m_inspection,
                   .datasetReinspection = m_reinspection,
+                  .liveReinspection = m_liveReinspection,
                   .datasetExport = m_resultExport,
+                  .liveExport = m_liveExport,
                   .settings = m_settings,
               },
-              {.datasetList = m_list, .selection = m_selection, .notice = m_notice, .reference = m_reference},
+              {.datasetList = m_list, .liveList = m_liveList, .selection = m_selection, .notice = m_notice, .reference = m_reference},
               CAMERA_SDK,
               logFile,
           }
@@ -161,18 +163,23 @@ private:
     CSettingsFile m_settingsFile;
     CCsvResultWriter m_resultWriter;
     CInspectionListModel m_list;
+    CInspectionListModel m_liveList;
 
     CSettingsKeeper m_settings{m_settingsFile, m_logger};
     CReferenceShelf m_references{m_referenceFiles, m_logger};
     CInspectionSession m_session{m_list};
+    CInspectionSession m_liveSession{m_liveList};
     const CCurrentBasis m_basis{Mode::Dataset, m_references, m_settings};
+    const CCurrentBasis m_liveBasis{Mode::Live, m_references, m_settings};
 
     CStartup m_startup{m_settings, m_references, m_session, {.lister = m_imageFiles, .logger = m_logger}, CAMERA_SDK};
     CFolderSelection m_folderSelection{m_imageFiles, m_session, m_settings, m_logger};
     CReferenceCreation m_referenceCreation{m_imageFiles, m_imageFiles, m_references, m_clock, m_logger};
     CDatasetInspection m_inspection{m_session, m_basis, m_imageFiles, m_logger};
     CReinspection m_reinspection{m_session, m_basis, m_imageFiles, m_logger};
+    CReinspection m_liveReinspection{m_liveSession, m_liveBasis, m_imageFiles, m_logger};
     CResultExport m_resultExport{m_session, m_resultWriter, m_clock, m_logger};
+    CResultExport m_liveExport{m_liveSession, m_resultWriter, m_clock, m_logger};
 
     CJobThread m_jobThread{m_logger};
     CSelectionViewModel m_selection{m_list};

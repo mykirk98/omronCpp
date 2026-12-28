@@ -25,6 +25,7 @@ struct StartupOutcome
     std::optional<ReferenceInfo> datasetReference; ///< Reference of the dataset mode, or nothing when it has none
     std::optional<ReferenceInfo> liveReference;    ///< Reference of the live mode, or nothing when it has none
     std::vector<Notice> notices;                   ///< Problems in the order in which they were found, so the last one is the one to show
+    bool bOtherReferenceUnreadable = false;        ///< The reference of the mode that is not in use could not be read, which no notice tells yet
 };
 
 /**
@@ -62,8 +63,8 @@ private:
     /** @brief Select no folder in place of a missing one, and log that it is missing. */
     LastFolderMissing ForgetFolder(const std::filesystem::path& folder, const std::string& sCause);
 
-    /** @brief Load the reference of each mode, that of the mode in use last, and add a notice for each that cannot be read. */
-    void LoadReferences(std::vector<Notice>& notices);
+    /** @brief Load the reference of each mode, and note which one cannot be read. */
+    void LoadReferences(StartupOutcome& outcome);
 
     CSettingsKeeper& m_settings;
     CReferenceShelf& m_references;
