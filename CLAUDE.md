@@ -1,7 +1,7 @@
 # Vision Inspection Automation - Project Guide
 
 ## Project Overview
-A machine vision system that manages multiple GigE cameras for real-time control and image capture, and VisionInspector, a desktop program that finds defects of parts in images. VisionInspector inspects the image files of a folder; it cannot use the cameras yet.
+A machine vision system that manages multiple GigE cameras for real-time control and image capture, and VisionInspector, a desktop program that finds defects of parts in images. VisionInspector inspects the image files of a folder (dataset mode), or images that it captures with one of the cameras (live mode).
 
 ## Tech Stack
 - **C++23**, built with CMake 3.25+ and Apple clang on macOS
@@ -24,7 +24,7 @@ ctest --test-dir build --output-on-failure
 ```
 
 - The build type is `RelWithDebInfo` unless `-DCMAKE_BUILD_TYPE=<type>` is given
-- On a computer without the camera SDK, CMake says so and skips the camera code, its tests and `captureConsole`; everything else is built and tested. `-DWITHOUT_CAMERA_SDK=ON` does the same where the SDK is installed
+- On a computer without the camera SDK, CMake says so and skips the camera code, its tests and `captureConsole`; everything else is built and tested, and VisionInspector has only the dataset mode. `-DWITHOUT_CAMERA_SDK=ON` does the same where the SDK is installed
 - `devices/` also builds on its own, with the same commands run from `devices/`; there the build type has no default
 - The tests that inspect the metal nut of the MVTec AD dataset are skipped unless the environment variable `MVTEC_AD_DIR` names the folder of the dataset
 
@@ -35,7 +35,9 @@ open build/visionInspector/app/VisionInspector.app   # macOS
 build/visionInspector/app/VisionInspector            # Linux
 ```
 
-It keeps its settings, references, results and logs in `~/Documents/VisionInspector/`. To try it without touching these, start the executable in the bundle (`Contents/MacOS/VisionInspector`) with `HOME` set to another folder, and with `QT_QPA_PLATFORM=offscreen` when no window should open.
+It keeps its settings, references, results and logs in `~/Documents/VisionInspector/`, and the captured images in `~/Pictures/SentechExperiments/`. To try it without touching these, start the executable in the bundle (`Contents/MacOS/VisionInspector`) with `HOME` set to another folder, and with `QT_QPA_PLATFORM=offscreen` when no window should open.
+
+The live mode looks for real cameras as soon as it is on, also when the program starts in it. macOS lets it find them only when VisionInspector is allowed under System Settings > Privacy & Security > Local Network; an executable started from the terminal of another app, such as VS Code, needs that permission for that app instead. macOS may ask again after a new build, because the program has no proper signature. The tests start the program only in the dataset mode, which does not touch the network.
 
 The commit gate (format, lint, build, tests) is defined in `.claude/standards/cpp-code-style.md`. For QML files it has two more commands, run in the same place after the same configure command:
 
@@ -73,6 +75,7 @@ visionInspector/     # C++23 inspection program; each folder is one CMake target
 ├── storage/         # Image, reference, settings and result files
 ├── system/          # Clock, folders, log file
 ├── light/           # Virtual light, which sends nothing to any device
+├── camera/          # The cameras of devices/ behind the interfaces of usecase/; built only with the camera SDK
 ├── screen/          # View models, and the window in QML (qml/)
 ├── app/             # main.cpp, which puts the parts together
 └── tests/
