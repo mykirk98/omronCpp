@@ -26,7 +26,7 @@ using testing::EndsWith;
 using testing::HasSubstr;
 using testing::SizeIs;
 
-static constexpr std::string_view STARTED_LINE = "] [info] app_started camera_sdk=false";
+static constexpr std::string_view STARTED_LINE = "] [info] app_started camera_sdk=" CAMERA_SDK_TEXT;
 
 /** @brief Turn this process into the program, which opens no window on the screen. */
 [[noreturn]] static void BecomeProgram(const std::optional<std::filesystem::path>& home, const std::filesystem::path& errorFile)

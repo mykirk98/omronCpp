@@ -9,8 +9,10 @@ list(FILTER INTEGRATION_TEST_SOURCES EXCLUDE REGEX "^screen/")
 
 add_executable(vision_integration_tests ${INTEGRATION_TEST_SOURCES})
 target_link_libraries(vision_integration_tests PRIVATE visionStorage visionLight visionTestSupport GTest::gmock_main)
-# app/Launch_test.cpp starts the program itself.
-target_compile_definitions(vision_integration_tests PRIVATE VISION_INSPECTOR_FILE="$<TARGET_FILE:VisionInspector>")
+# app/Launch_test.cpp starts the program itself, which can use cameras only when the camera code was built.
+target_compile_definitions(vision_integration_tests PRIVATE
+    VISION_INSPECTOR_FILE="$<TARGET_FILE:VisionInspector>"
+    CAMERA_SDK_TEXT="$<IF:$<TARGET_EXISTS:deviceCamera>,true,false>")
 add_dependencies(vision_integration_tests VisionInspector)
 # The limit is there to end a test that hangs, not one that is slow on a busy computer.
 gtest_discover_tests(vision_integration_tests TEST_FILTER "-CMetalNutAcceptanceTest.*:CMetalNutDatasetModeTest.*" PROPERTIES TIMEOUT 120)

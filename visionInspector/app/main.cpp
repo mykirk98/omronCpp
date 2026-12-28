@@ -21,11 +21,15 @@
 #include <QVariant>
 
 #include "AppFolders.h"
+#include "CameraSearch.h"
 #include "CameraViewModel.h"
+#include "CameraWiring.h"
+#include "CaptureStore.h"
 #include "CsvResultWriter.h"
 #include "CurrentBasis.h"
 #include "DatasetInspection.h"
 #include "FolderSelection.h"
+#include "ICameraGateway.h"
 #include "IClock.h"
 #include "ILogger.h"
 #include "ImageFiles.h"
@@ -34,6 +38,7 @@
 #include "InspectionSession.h"
 #include "InspectorViewModel.h"
 #include "JobThread.h"
+#include "LiveCapture.h"
 #include "LogEvent.h"
 #include "LogFile.h"
 #include "Mode.h"
@@ -50,11 +55,9 @@
 #include "SpdLogger.h"
 #include "Startup.h"
 #include "SystemClock.h"
+#include "VirtualLight.h"
 
 using namespace Qt::StringLiterals;
-
-/** @brief Whether the program can use cameras. */
-static constexpr bool CAMERA_SDK = false;
 
 /** @brief Write the last few errors of a QML file, which tell why it cannot be used. */
 static std::string DescribeErrors(const QList<QQmlError>& errors)
@@ -82,16 +85,19 @@ public:
     /**
      * @param folders Where the program keeps its files.
      * @param logFile Path of the log file, which the program names after an unexpected error.
-     * @param clock Tells when references are made and results are saved; must outlive this object.
+     * @param clock Tells when images are captured, references are made and results are saved; must outlive this object.
      * @param logger Gets the lines of every part; must outlive this object.
+     * @param pCameraGateway Reaches the cameras, or `nullptr` in a program without the camera SDK, which has no live mode; must outlive this object.
      */
-    CInspectorProgram(const AppFolders& folders, const std::filesystem::path& logFile, const IClock& clock, ILogger& logger)
+    CInspectorProgram(const AppFolders& folders, const std::filesystem::path& logFile, const IClock& clock, ILogger& logger, ICameraGateway* pCameraGateway)
         : m_clock{clock},
           m_logger{logger},
+          m_pCameraGateway{pCameraGateway},
           m_referenceFiles{folders.program},
           m_settingsFile{folders.program},
           m_resultWriter{folders.results},
-          m_cameras{m_jobThread, m_searchThread, {.pSearch = nullptr, .settings = m_settings}, m_notice, logFile},
+          m_captureStore{folders.captures},
+          m_cameras{m_jobThread, m_searchThread, {.pSearch = m_pCameraSearch.get(), .settings = m_settings}, m_notice, logFile},
           m_reference{m_jobThread, m_referenceCreation, logFile},
           m_inspector{
               m_jobThread,
@@ -99,7 +105,7 @@ public:
                   .startup = m_startup,
                   .folderSelection = m_folderSelection,
                   .datasetInspection = m_inspection,
-                  .pLiveCapture = nullptr,
+                  .pLiveCapture = m_pLiveCapture.get(),
                   .datasetReinspection = m_reinspection,
                   .liveReinspection = m_liveReinspection,
                   .datasetExport = m_resultExport,
@@ -107,7 +113,7 @@ public:
                   .settings = m_settings,
               },
               {.datasetList = m_list, .liveList = m_liveList, .selection = m_selection, .notice = m_notice, .cameras = m_cameras, .reference = m_reference},
-              CAMERA_SDK,
+              pCameraGateway != nullptr,
               logFile,
           }
     {
@@ -163,10 +169,13 @@ private:
     // Each member uses only those above it, which therefore live longer.
     const IClock& m_clock;
     ILogger& m_logger;
+    ICameraGateway* const m_pCameraGateway;
     const CImageFiles m_imageFiles;
     CReferenceFiles m_referenceFiles;
     CSettingsFile m_settingsFile;
     CCsvResultWriter m_resultWriter;
+    CCaptureStore m_captureStore;
+    CVirtualLight m_light;
     CInspectionListModel m_list;
     CInspectionListModel m_liveList;
 
@@ -177,10 +186,13 @@ private:
     const CCurrentBasis m_basis{Mode::Dataset, m_references, m_settings};
     const CCurrentBasis m_liveBasis{Mode::Live, m_references, m_settings};
 
-    CStartup m_startup{m_settings, m_references, m_session, {.lister = m_imageFiles, .logger = m_logger}, CAMERA_SDK};
+    CStartup m_startup{m_settings, m_references, m_session, {.lister = m_imageFiles, .logger = m_logger}, m_pCameraGateway != nullptr};
     CFolderSelection m_folderSelection{m_imageFiles, m_session, m_settings, m_logger};
     CReferenceCreation m_referenceCreation{m_imageFiles, m_imageFiles, m_references, m_clock, m_logger};
     CDatasetInspection m_inspection{m_session, m_basis, m_imageFiles, m_logger};
+    // Without the camera SDK there is neither of these two.
+    const std::unique_ptr<CCameraSearch> m_pCameraSearch{m_pCameraGateway != nullptr ? std::make_unique<CCameraSearch>(*m_pCameraGateway, m_logger) : nullptr};
+    const std::unique_ptr<CLiveCapture> m_pLiveCapture{m_pCameraGateway != nullptr ? std::make_unique<CLiveCapture>(m_liveSession, m_liveBasis, LiveCapturePorts{.camera = *m_pCameraGateway, .light = m_light, .store = m_captureStore, .clock = m_clock, .logger = m_logger}) : nullptr};
     CReinspection m_reinspection{m_session, m_basis, m_imageFiles, m_logger};
     CReinspection m_liveReinspection{m_liveSession, m_liveBasis, m_imageFiles, m_logger};
     CResultExport m_resultExport{m_session, m_resultWriter, m_clock, m_logger};
@@ -224,13 +236,14 @@ static int RunProgram(int& argc, char** argv)
     const CSystemClock clock;
     const CLogFile logFile{folders->logs, clock.Now()};
     CSpdLogger logger{logFile.GetLogger()};
-    LogEvent(logger, LogLevel::Info, "app_started", {{.key = "camera_sdk", .sValue = CAMERA_SDK ? "true" : "false"}});
+    const std::unique_ptr<ICameraGateway> pCameraGateway = wiring::CreateCameraGateway(logFile.GetLogger());
+    LogEvent(logger, LogLevel::Info, "app_started", {{.key = "camera_sdk", .sValue = pCameraGateway != nullptr ? "true" : "false"}});
     try
     {
         const QGuiApplication app{argc, argv};
         AddKoreanFont();
         // The object is gone after this line, so its last job has ended.
-        const int iExitCode = CInspectorProgram{*folders, logFile.GetPath(), clock, logger}.Run();
+        const int iExitCode = CInspectorProgram{*folders, logFile.GetPath(), clock, logger, pCameraGateway.get()}.Run();
         LogEvent(logger, LogLevel::Info, "app_stopped");
         return iExitCode;
     }
