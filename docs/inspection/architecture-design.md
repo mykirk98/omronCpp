@@ -199,7 +199,7 @@ SDK와 함께 빌드한 실행 파일은 SDK가 없는 컴퓨터에서 켜지지
 | `camera/CameraInfo.h`, `camera/CameraFailure.h` | 새로. SDK 헤더를 포함하지 않는 값 형식 | 검사 |
 | `camera/CameraFinder.h/.cpp` | 새로. 연결하지 않고 카메라를 찾는다 | 검사 |
 | `camera/CameraConnection.h/.cpp` | 새로. 카메라 한 대에 연결해 촬영을 요청하고 이미지를 받는다 | 검사 |
-| `camera/GigECamera.h/.cpp` | `Initialize`와 `StartAcquisition`의 시그니처. 생성자가 받는 로거. 실패를 스스로 남기지 않고 결과로 돌려준다. 연결하는 방법은 바꾸지 않는다 | 검사, 로거 |
+| `camera/GigECamera.h/.cpp` | `Initialize`와 `StartAcquisition`의 시그니처. 생성자가 받는 로거. 실패를 스스로 남기지 않고 결과로 돌려준다. 없앨 때 답을 기다리는 시간을 줄인다. 연결하는 방법은 바꾸지 않는다 | 검사, 로거 |
 | `camera/GigEManager.h/.cpp` | 생성자가 로거를 받는다. 카메라가 돌려준 실패의 원인을 남긴다. `StartAll`이 불릴 때마다 새 시각 폴더에 저장한다 | 로거, 이슈 #23 |
 | `camera/ImageSaverThreadPool.h/.cpp` | 생성자가 받는 로거 | 로거 |
 | `camera/GigEUtil.h/.cpp` | `UpdateDeviceIPAddress`가 받는 로거. `UpdateHeartbeatTimeout`의 출력을 없앤다 | 로거 |
@@ -208,7 +208,7 @@ SDK와 함께 빌드한 실행 파일은 SDK가 없는 컴퓨터에서 켜지지
 | `camera/Logger.h/.cpp` | 없앤다 | 로거 |
 | `app/main.cpp` | 로거를 만들어 `CGigEManager`에 넘긴다 | 로거 |
 | `tests/unit/camera/` | 새 두 파일의 테스트. 지금 있는 `FakeCamera`, `FakeSystem`을 쓴다. 트리거를 설정할 수 없는 카메라의 테스트. `CapturedLog`는 `CLogger`의 출력 대신 테스트용 로거의 출력을 모으고, `CLogger`를 만들던 테스트는 그 로거를 쓴다. 다시 촬영해도 앞의 이미지가 남는지의 테스트 | 검사, 로거, 트리거, 이슈 #23 |
-| `CMakeLists.txt` | 위 1번의 동작. 새 소스와 테스트. `deviceCamera`가 spdlog를 링크한다. GoogleTest와 spdlog는 `../cmake/`의 두 파일을 include한다. `deviceCamera`를 링크한 실행 파일이 따로 설정하지 않아도 SDK 라이브러리를 찾게 한다(지금은 `CMAKE_BUILD_RPATH`가 이 디렉터리의 실행 파일에만 걸린다, `devices/CMakeLists.txt:58`) | 검사, 로거 |
+| `CMakeLists.txt` | 위 1번의 동작. 새 소스와 테스트. `deviceCamera`가 spdlog를 링크한다. GoogleTest와 spdlog는 `../cmake/`의 두 파일을 include한다. SDK 라이브러리를 찾는 경로는 고치지 않는다. `deviceCamera`를 링크한 `devices/` 밖의 실행 파일에도 CMake가 그 경로를 넣는 것을 확인했다(2026-12-27) | 검사, 로거 |
 
 `light/`의 파일, `camera/config.h`, `camera/ThreadSafeQueue.h`는 바꾸지 않는다. VisionInspector는 `CGigEManager`, `CImageSaverThreadPool`, `deviceLight`를 쓰지 않는다.
 
@@ -279,7 +279,7 @@ screen ──▶ Qt Quick        storage ──▶ OpenCV imgcodecs, Qt Core    
 - `CJobThread`는 넣은 작업을 넣은 순서대로 하나씩 돌린다. 그래서 `usecase/`의 상태(`CSettingsKeeper`, `CReferenceShelf`, `CInspectionSession`)와 `CCameraSearch`를 뺀 유스케이스는 작업 스레드에서만 불리고, 잠금 없이 쓴다.
 - 카메라 찾기를 다른 스레드에 둔 이유: 찾는 동안에도 데이터셋 모드로 돌아가 검사를 시작할 수 있어야 한다(명세 5.1의 1). `CCameraSearch`는 상태를 갖지 않고, 마지막에 쓴 카메라의 시리얼 번호를 인자로 받는다.
 - 여러 스레드에서 불리는 것은 `IImageReader`(작업, 이미지 읽기), `ILogger`(전부), `IClock`의 구현뿐이다. 이 셋은 어느 스레드에서 함께 불러도 된다.
-- 카메라 찾기와 실시간 캡처는 동시에 돌지 않는다(명세 6.1). **가정**: 카메라 SDK는 서로 다른 스레드에서 차례로 불러도 된다. 가짜 카메라로는 확인할 수 없고, 실제 카메라로 확인한다(명세 9.2).
+- 카메라 찾기와 실시간 캡처는 동시에 돌지 않는다(명세 6.1). 카메라 SDK는 서로 다른 스레드에서 차례로 불러도 된다. 실제 카메라 두 대로 확인했다(2026-12-28).
 
 **화면 스레드로 넘기는 방법**
 
@@ -319,7 +319,7 @@ screen ──▶ Qt Quick        storage ──▶ OpenCV imgcodecs, Qt Core    
 | 5.2의 5 | `CLiveCapture::Run`이 연결하기 전에, `ICameraGateway::Connect`가 연결 시도 사이에. 연결된 뒤 정지가 걸려 있으면 `CLiveCapture::Run`이 찍지 않고 끊는다 |
 | 5.3의 5 | `CLiveCapture::Run`이 한 장의 저장과 검사를 마칠 때마다 |
 | 3.1의 7 | `CReferenceCreation::Run`이 첫 장을 읽기 전에, 그리고 두 번의 읽기에서 이미지 한 장마다. 두 읽기 사이의 `CReferenceBuilder::FindParts`와 다 읽은 뒤의 `Finish`가 1초보다 짧은 간격으로 |
-| 8.3의 1 | 카메라를 찾는 중에 끌 때: `Shutdown()`이 찾기 작업에 정지를 걸고, `ICameraGateway::Find`가 1초 안에 돌아온다 |
+| 8.3의 1 | 카메라를 찾는 중에 끌 때: `Shutdown()`이 찾기 작업에 정지를 걸고, `ICameraGateway::Find`가 3초 안에 돌아온다. 창은 그 전에 닫혀 있다 |
 | 8.3의 1 | 폴더를 훑는 중에 끌 때(켜기, 폴더 고르기, 이미지 수 세기): `Shutdown()`이 그 작업에 정지를 걸고, `IImageFolder::ListFiles`가 1초 안에 돌아온다(로컬 디스크에서). 목록도 설정도 바뀌지 않는다 |
 | 8.3의 2 | 「끄기」는 검사 작업의 `request_stop()`을 부르고, 작업이 끝났다는 값을 받은 뒤 프로그램을 끝낸다 |
 | 8.3의 3 | `CReferenceViewModel::Cancel()`이 만들기 작업의 `request_stop()`을 부르고, 끝났다는 값을 받은 뒤 끝낸다 |
@@ -327,7 +327,7 @@ screen ──▶ Qt Quick        storage ──▶ OpenCV imgcodecs, Qt Core    
 - 명세 6.3의 1: 목록을 누르면 `CSelectionViewModel`이 화면 스레드에서 고른 이미지를 바꾸고, 이미지는 이미지 읽기 스레드가 파일에서 읽는다. 작업 스레드를 기다리지 않는다. 그 스레드는 하나이고 나중에 요청한 것부터 읽는다. 그래서 `ImageView`는 읽는 중에 주소를 바꾸지 않고 끝난 뒤 그때 고른 이미지를 읽으며, 그동안 목록의 칸은 새 그림을 요청하지 않는다. 그러지 않으면 검사가 읽기보다 빠를 때 큰 그림이 끝내 바뀌지 않는다.
 - 명세 5.1의 5, 5.2의 4, 5.3의 6의 시간(30초, 30초, 5초)은 유스케이스의 상수이고, 포트의 `timeout` 인자로 내려간다. 포트의 구현은 그 시간 안에 돌아와야 한다.
 - 끝낼 때 `main.cpp`는 `app.exec()`가 돌아온 뒤 두 `CJobThread`의 `Shutdown()`을 먼저 부르고, 그다음에 뷰모델을 없앤다. 작업이 뷰모델을 가리키기 때문이다. `Shutdown()`은 도는 작업과 기다리는 작업 모두에 정지를 걸고, 남은 작업을 차례로 돌린 뒤 스레드를 끝낸다. 기다리던 설정 저장이 사라지지 않는다(명세 8.1의 2).
-- 검사 중이 아닐 때 끄면 바로 꺼져야 한다(명세 8.3의 1). 이때 돌고 있을 수 있는 작업 가운데 카메라 찾기는 30초까지 걸린다. 그래서 `CCameraSearch::Run`, `ICameraGateway::Find`, `gige::FindCameras`가 토큰을 받고, 정지가 걸리면 1초 안에 돌아온다. **가정**: SDK를 한 번 부르는 일(`CreateIStSystem`, `IStInterface::UpdateDeviceList`)을 1초 안에 끝나게 할 수 있다. `UpdateDeviceList`가 기다리는 시간은 `SetUpdateDeviceListTimeout`으로 줄일 수 있다(SDK 헤더 `StApi/IStInterface.h`). `CreateIStSystem`이 걸리는 시간은 재지 않았다.
+- 검사 중이 아닐 때 끄면 창은 바로 닫힌다(명세 8.3의 1). 이때 돌고 있을 수 있는 작업 가운데 카메라 찾기는 30초까지 걸린다. 그래서 `CCameraSearch::Run`, `ICameraGateway::Find`, `gige::FindCameras`가 토큰을 받고, 정지가 걸리면 3초 안에 돌아온다. SDK의 함수를 부르는 동안에는 토큰을 볼 수 없고, 가장 오래 걸리는 것은 `CreateIStSystem`이다. 실제 카메라가 있는 이 컴퓨터에서 세 번 재니 1.72~1.73초였다(2026-12-26). 이 함수가 네트워크마다 카메라를 찾아 두어서, 돌아온 뒤에는 카메라가 이미 목록에 있었다. 30초의 제한도 SDK의 함수를 부르는 사이에만 볼 수 있다.
 - 폴더를 훑는 일도 토큰을 받는다. 파일이 아주 많은 폴더를 고른 직후에 꺼도 바로 꺼져야 하기 때문이다(명세 8.3의 1). `IImageFolder::ListFiles`, `images::Find`, `images::MakeDatasetItems`, `CStartup::Run`, `CFolderSelection::Run`, `CReferenceCreation::CountImages`가 받는다.
 - 정지로 멈춘 것을 "폴더가 없다"나 "이미지가 없다"로 다루지 않는다. 그렇게 다루면 끌 때 저장된 이미지 폴더가 지워진다. 그래서 `ListFiles`의 실패는 `FolderUnreadable`과 `ListStopped`로 나뉘고, 정지로 멈춘 유스케이스는 목록도 설정도 바꾸지 않고 돌아온다.
 - 토큰을 보지 않는 일은 결과 저장, 설정 저장, 다 만든 검사 기준의 저장뿐이다. 값이 메모리에 있고 파일 하나를 쓰면 끝난다.
@@ -509,7 +509,7 @@ struct InspectionItem
     std::filesystem::path file;              // 이미지 파일의 전체 경로
     std::string sName;                       // 데이터셋: 고른 폴더에서 시작하는 경로. 실시간 캡처: 파일 이름
     std::optional<Truth> truth;              // 모르면 없음
-    std::optional<LocalTime> capturedAt;     // 찍은 때. 데이터셋의 이미지는 없음
+    std::optional<LocalTime> capturedAt;     // 촬영을 요청한 때 (명세 5.3의 11). 데이터셋의 이미지는 없음
     std::optional<CInspectionResult> result; // 검사하지 않았으면 없음
 };
 [[nodiscard]] std::optional<Mismatch> GetMismatch(const InspectionItem& item) noexcept; // 명세 2.4의 7
@@ -707,7 +707,8 @@ class IImageFolder
 // usecase/ICaptureStore.h — 명세 5.4
 class ICaptureStore
 {
-    // 이미지를 저장할 디스크에서 지금 바로 쓸 수 있는 바이트 수. 알 수 없으면 0
+    // 이미지를 저장할 디스크에서 지금 바로 쓸 수 있는 바이트 수. 저장 위치가 아직 없으면 있는 것 가운데 가장 가까운 위 폴더의
+    // 디스크를 본다. 알 수 없으면 0
     [[nodiscard]] virtual uint64_t GetAvailableBytes() const = 0;
     // <저장 위치>/<시각 이름>[-2, -3, …]/<카메라 이름>을 만들어 그 경로를 돌려준다 (5.4의 2~4)
     [[nodiscard]] virtual std::expected<std::filesystem::path, StorageFailure> CreateFolder(const LocalTime& startedAt, const std::string& sCameraName) = 0;
@@ -754,7 +755,7 @@ class ICameraGateway
 {
     // 어떤 카메라에도 연결하지 않고, 설정도 IP 주소도 바꾸지 않는다. 한 대도 없으면 빈 목록.
     // timeout 안에 돌아온다. 그 안에 끝내지 못하면 TimedOut.
-    // stopToken에 정지가 걸리면 1초 안에 Stopped로 돌아온다 (명세 8.3의 1)
+    // stopToken에 정지가 걸리면 3초 안에 Stopped로 돌아온다 (명세 8.3의 1)
     [[nodiscard]] virtual std::expected<std::vector<CameraDescriptor>, CameraError> Find(std::chrono::milliseconds timeout, std::stop_token stopToken) = 0;
     // camera에만 연결하고 소프트웨어 트리거로 바꾼다 (5.2의 1~3). timeout 안에 연결하지 못하면 TimedOut.
     // 연결 시도 사이에 stopToken을 확인하고, 정지가 걸렸으면 Stopped
@@ -850,7 +851,6 @@ public:
     CReferenceShelf(IReferenceRepository& repository, ILogger& logger);
     // mode의 검사 기준을 불러온다. false: 파일을 읽지 못해 없는 상태로 뒀다 (명세 8.2의 4). 파일이 없는 것은 true다.
     // false일 때 ReferenceUnreadable을 LogNotice로 남긴다. 원인을 아는 곳이 여기다.
-    // 어느 모드를 먼저 부를지는 CStartup이 정한다 (명세 8.2의 7)
     [[nodiscard]] bool Load(Mode mode);
     [[nodiscard]] std::shared_ptr<const CReference> Get(Mode mode) const noexcept; // 없으면 nullptr
     [[nodiscard]] std::optional<ReferenceInfo> GetInfo(Mode mode) const;
@@ -900,9 +900,11 @@ struct StartupOutcome
     Settings settings;                             // 켠 뒤의 값. 8.2의 3, 5, 6을 적용했다
     std::optional<ReferenceInfo> datasetReference;
     std::optional<ReferenceInfo> liveReference;
-    // 확인한 순서 (8.2의 7): SettingsUnreadable, LastFolderMissing, 다른 모드의 ReferenceUnreadable,
-    // 지금 모드의 ReferenceUnreadable. 화면은 이 순서로 보여주므로 마지막 것이 남는다
+    // 확인한 순서 (8.2의 7): SettingsUnreadable, LastFolderMissing, 지금 모드의 ReferenceUnreadable.
+    // 화면은 이 순서로 보여주므로 마지막 것이 남는다
     std::vector<Notice> notices;
+    // 다른 모드의 검사 기준을 읽지 못했다. CInspectorViewModel이 그 모드로 처음 바꿨을 때 알린다 (8.2의 4)
+    bool bOtherReferenceUnreadable = false;
 };
 struct StartupPorts
 {
@@ -914,7 +916,7 @@ class CStartup final
 public:
     // bCameraSdk: 카메라 SDK가 있는 프로그램이다
     CStartup(CSettingsKeeper& settings, CReferenceShelf& references, CInspectionSession& datasetSession, const StartupPorts& ports, bool bCameraSdk);
-    // 설정, 이미지 폴더, 다른 모드의 검사 기준, 지금 모드의 검사 기준의 순서로 확인한다 (8.2의 7).
+    // 설정, 이미지 폴더, 지금 모드의 검사 기준의 순서로 확인하고 (8.2의 7), 다른 모드의 검사 기준도 불러온다.
     // "지금 모드"는 8.2의 6을 적용한 뒤의 모드다.
     // 정지로 멈췄으면 없음. 이때 저장된 설정을 바꾸지 않는다
     [[nodiscard]] std::optional<StartupOutcome> Run(std::stop_token stopToken);
@@ -994,6 +996,10 @@ public:
     // TurnOff가 실패했으면 이미 받은 이미지를 저장하고 검사한 뒤에 멈추고 LightNotResponding을 알린다 (5.3의 10).
     // 이때는 조명이 꺼져 있다고 약속하지 못한다.
     // 문제가 둘 이상 생겼으면 나중에 생긴 것이 notice다 (6.2의 1). 문제마다 한 번씩 LogNotice로 남긴다.
+    // 연결은 어떤 까닭으로 실패했든 CameraNotConnected다. 연결된 뒤 촬영을 요청하지 못했거나 받은 이미지를 쓸 수 없으면
+    // ImageNotArrived다. 무엇이었는지는 로그의 원인이 말한다.
+    // 폴더를 만든 뒤 observer의 OnCaptureStarted를 한 번, 조명을 켜거나 끄는 데 성공할 때마다 OnLightChanged를 부른다.
+    // 목록의 판정 근거는 이 촬영에 쓴 basis다. 그래서 찍은 직후에도 결과를 저장할 수 있다 (7의 3).
     // 장마다 `light_on`, `image_requested`, `image_received`, `light_off`를 `number=<번호>`와 함께 Info로 남긴다 (5.5의 3)
     [[nodiscard]] CaptureOutcome Run(const CameraDescriptor& camera, ICaptureObserver& observer, std::stop_token stopToken);
 };
@@ -1048,7 +1054,8 @@ public:
     static constexpr std::chrono::seconds TIMEOUT{30};
 
     CCameraSearch(ICameraGateway& gateway, ILogger& logger);
-    // 정지가 걸리면 1초 안에 돌아온다. 그때 cameras는 비어 있고 notice는 없다
+    // 한 대도 없을 때, 30초 안에 끝나지 않았을 때, 찾기에 실패했을 때 모두 CameraNotFound다. 로그의 원인이 셋을 가른다 (5.1의 5)
+    // 정지가 걸리면 3초 안에 돌아온다. 그때 cameras는 비어 있고 notice는 없다
     [[nodiscard]] CameraSearchOutcome Run(const std::optional<std::string>& lastSerialNumber, std::stop_token stopToken);
 };
 
@@ -1241,6 +1248,7 @@ public:
     void Show(const Notice& notice); // 앞의 알림을 바꾼다
     void Clear();
     // 알린 일이 다시 해서 되었을 때 그 알림만 지운다. 다른 알림은 그대로 둔다 (명세 6.2의 2)
+    void ClearCameraNotFound();
     void ClearResultNotSaved();
     void ClearReferenceUnreadable(Mode mode);
 signals:
@@ -1261,6 +1269,9 @@ class CCameraViewModel final : public QObject
 {
 public:
     void SetLastSerial(const std::optional<std::string>& lastSerialNumber); // 켠 뒤에 한 번
+    // 모드가 바뀌었다. 실시간 캡처 모드가 되면 찾기를 시작하고, 이미 찾는 중이면 그 결과를 기다린다 (5.1의 1).
+    // 데이터셋 모드인 동안 끝난 찾기는 알리지 않는다 (5.1의 6)
+    void SetLiveMode(bool bLive);
     [[nodiscard]] std::optional<CameraDescriptor> GetSelected() const;
     [[nodiscard]] bool IsSearching() const noexcept;
 signals:
@@ -1299,7 +1310,7 @@ public:
 | `CCameraViewModel` | 작업 스레드, 카메라 찾기 스레드, `CCameraSearch`, `CSettingsKeeper`, `CNoticeViewModel`, 로그 파일의 경로 |
 | `CReferenceViewModel` | 작업 스레드, `CReferenceCreation`, 로그 파일의 경로 |
 
-- `CInspectorViewModel`은 다른 네 뷰모델의 함수를 부르고, `CCameraViewModel`은 `CNoticeViewModel::Show`를 부른다. 그 반대 방향은 Qt 시그널이다(`ActionRequested`, `Changed`, `InfoChanged`, `Created`, `CreatingChanged`). 그래서 뷰모델 사이에 서로를 부르는 고리가 없다.
+- `CInspectorViewModel`은 다른 네 뷰모델의 함수를 부르고, `CCameraViewModel`은 `CNoticeViewModel`의 `Show`와, 카메라를 찾았을 때 `ClearCameraNotFound`를 부른다. 그 반대 방향은 Qt 시그널이다(`ActionRequested`, `Changed`, `InfoChanged`, `Created`, `CreatingChanged`). 그래서 뷰모델 사이에 서로를 부르는 고리가 없다.
 - `CInspectorViewModel`과 `CReferenceViewModel`은 자기가 넣은 긴 작업의 `std::stop_source`를 갖고 있는다(「정지와 취소」). 작업이 끝났다는 값을 받으면 버린다.
 - 작업을 넣는 세 뷰모델은 `Post`에 넘기는 `onFailure`에서 화면 스레드로 넘어가, 하던 일의 표시를 풀고 예상하지 못한 오류를 알린다. `CInspectorViewModel`과 `CCameraViewModel`은 `CNoticeViewModel::Show(UnexpectedError{로그 파일의 경로})`를 부른다. `CReferenceViewModel`의 작업은 모두 만들기 창의 일이므로 창 안의 `errorText`에 명세 6.2의 4의 넷째 문구를 넣는다. 끄려고 작업이 끝나기를 기다리던 중이었으면(명세 8.3의 2, 3) 프로그램을 끝낸다.
 - `CCameraViewModel`은 사람이 `Select`로 고른 카메라만 `CSettingsKeeper::SetCameraSerial`에 넣는다. 찾은 뒤 골라 둔 카메라는 넣지 않는다(명세 8.1의 4).
@@ -1387,7 +1398,7 @@ public:
 |---|---|---|
 | `index` | int | 고른 자리. 없으면 -1 |
 | `source` | url | 고른 이미지의 주소. 없으면 빈 주소 |
-| `caption` | string | 이미지 위에 적는 이름 |
+| `caption` | string | 이미지 위에 적는 글. 데이터셋의 이미지는 이름이고, 찍은 이미지는 `카메라 이름 · 파일 이름 · 찍은 시각`이다 (명세 5.3의 11). 카메라 이름은 그 이미지가 든 폴더의 이름이다 (명세 5.4의 2와 4) |
 | `imageWidth`, `imageHeight` | int | 원본의 픽셀 수. 불량 위치를 그릴 때 쓴다. 모르면 0 |
 | `verdictKind` | string | `ok`, `ng`, `none`, `unreadable`, 빈 문자열(검사하지 않음) |
 | `verdictText`, `detailText` | string | 판정 칸의 큰 글과 작은 글 |
@@ -1440,7 +1451,8 @@ public:
 // app/CameraWiring.h — main.cpp가 쓴다. 정의는 CameraWiring.cpp와 NoCameraWiring.cpp 가운데 하나
 namespace wiring
 {
-// 카메라 SDK와 함께 빌드했으면 카메라 어댑터, 아니면 nullptr. pLogger는 카메라 코드가 쓸 로거다
+// 카메라 SDK와 함께 빌드했으면 카메라 어댑터, 아니면 nullptr. pLogger는 카메라 코드가 쓸 로거다.
+// 만드는 것만으로는 SDK를 켜지 않는다. SDK는 카메라를 찾거나 연결할 때 처음 켠다. 데이터셋 모드로 켠 프로그램은 네트워크를 건드리지 않는다
 [[nodiscard]] std::unique_ptr<ICameraGateway> CreateCameraGateway(std::shared_ptr<spdlog::logger> pLogger);
 }
 ```
@@ -1496,7 +1508,7 @@ namespace gige
 {
 // 네트워크의 카메라를 찾는다. 연결하지 않고, 어떤 카메라의 설정도 IP 주소도 바꾸지 않는다.
 // 한 카메라가 여러 번 나올 수 있다. timeout 안에 돌아온다.
-// stopToken에 정지가 걸리면 1초 안에 Stopped로 돌아온다.
+// stopToken에 정지가 걸리면 3초 안에 Stopped로 돌아온다.
 // pLogger에는 찾은 것만 Info로 남긴다. 실패는 남기지 않고 돌려준다
 [[nodiscard]] std::expected<std::vector<CameraInfo>, CameraFailure> FindCameras(std::chrono::milliseconds timeout, std::stop_token stopToken, std::shared_ptr<spdlog::logger> pLogger);
 }
@@ -1508,6 +1520,7 @@ public:
     // 그 시리얼 번호의 카메라에만 연결하고, 소프트웨어 트리거로 바꾸고, 이미지를 받기 시작한다.
     // 카메라가 CAMERA_MAP에 있고 표의 주소가 컴퓨터와 같은 네트워크이면 IP 주소를 표의 주소로 바꾼다.
     // 다른 카메라는 건드리지 않는다. 소프트웨어 트리거로 바꾸지 못했으면 Failed다 (명세 5.2의 2).
+    // 그 카메라가 보이지 않으면 timeout까지 다시 찾는다. 케이블을 다시 꽂은 카메라는 주소를 다시 받는 동안 보이지 않는다 (명세 9.2의 4)
     // pLogger에는 연결의 진행만 남긴다. 실패는 남기지 않고 돌려준다
     [[nodiscard]] static std::expected<std::unique_ptr<CCameraConnection>, CameraFailure> Open(const std::string& sSerialNumber, std::chrono::milliseconds timeout, std::stop_token stopToken, std::shared_ptr<spdlog::logger> pLogger);
     ~CCameraConnection();
@@ -1558,13 +1571,14 @@ static void SetTriggerMode(GenApi::CNodeMapPtr& pINodeMap, const char* pszTrigge
 
 - `Initialize`는 연결 시도 사이에 `stopToken`을 확인하고(`Stopped`), `timeout`이 지나면 그만둔다(`TimedOut`). 트리거를 설정하지 못한 것을 포함해 실패하면 원인을 결과에 싣는다(`Failed`).
 - `StartAcquisition`은 실패하면 원인을 돌려준다.
+- `CGigECamera`를 없앨 때는 첫 명령보다 먼저, 답을 기다리는 시간을 0.2초로, 다시 보내는 횟수를 한 번으로 줄인다. `IStDevice::GetLocalIStPort()`의 노드 `LinkCommandTimeout`(µs)과 `LinkCommandRetryCount`이고, 컴퓨터 쪽의 설정이라 카메라에는 남지 않는다. 줄이지 못해도 촬영을 멈추고 연결을 끊는다. SDK의 기본값은 1.01초와 세 번이어서, 케이블이 빠진 카메라를 놓는 데 13초가 걸렸다(실제 카메라, 2026-12-28).
 - 트리거의 결함은 가짜 카메라의 `TriggerMode`를 읽기 전용으로 만들어 확인했다. 지금은 `Initialize`가 성공을 돌려준다. `SetEnumeration`과 `SetTriggerMode`가 예외를 내보내면 실패를 돌려주고, 나머지 카메라 테스트도 모두 통과한다.
 
 로그의 규칙:
 
 - 카메라 코드는 받은 로거에 쓴다. 로거는 `nullptr`이 아니어야 한다. `CLogger`의 `Start`와 `Stop`을 부르던 곳은 없어진다.
 - 같은 실패를 두 번 남기지 않는다(`logging-principles.md`). 실패를 결과로 돌려주는 함수(`Initialize`, `StartAcquisition`, `gige::FindCameras`, `CCameraConnection`의 함수)는 그 실패를 로거에 남기지 않는다. 받은 쪽이 한 번 남긴다. VisionInspector에서는 유스케이스가 `ILogger`로, `captureConsole`에서는 `CGigEManager`가 남긴다.
-- 카메라 코드가 스스로 남기는 것은 돌려줄 곳이 없는 것뿐이다: 연결과 촬영의 진행(Info), 이미지가 없는 버퍼(Warn), SDK 콜백 안에서 난 예외(Error), 소멸자가 부른 `StopAcquisition`의 실패(Warn), `CImageSaverThreadPool`이 저장하지 못한 이미지(Error), `CGigEManager`가 만들지 못한 촬영 폴더(촬영마다 한 번, Error).
+- 카메라 코드가 스스로 남기는 것은 돌려줄 곳이 없는 것뿐이다: 연결과 촬영의 진행(Info), 이미지가 없는 버퍼(Warn), SDK 콜백 안에서 난 예외(Error), 소멸자가 부른 `StopAcquisition`의 실패와 소멸자가 줄이지 못한 기다림(Warn), `CImageSaverThreadPool`이 저장하지 못한 이미지(Error), `CGigEManager`가 만들지 못한 촬영 폴더(촬영마다 한 번, Error).
 - 장마다 남기는 프레임 정보(`CImageProcess::PrintFrameInfo`)는 Debug다. 되풀이되는 기록은 Debug로 내리라는 규칙 때문이고, 로그 파일에는 Info부터 남는다(데이터 모델 4절).
 - `captureConsole`의 로거는 `devices/app/main.cpp`가 만들어 `CGigEManager`에 넘긴다. 표준 출력에 쓰고, SDK의 콜백을 기다리게 하지 않도록 전처럼 다른 스레드가 쓴다. 전처럼 프레임 정보도 보이도록 Debug까지 보여준다.
 
@@ -1585,6 +1599,7 @@ static void SetTriggerMode(GenApi::CNodeMapPtr& pINodeMap, const char* pszTrigge
 확인한 것:
 
 - 연결하는 방법은 바꾸지 않는다. IP 주소를 바꾸지 않은 카메라에도 지금 코드가 연결한다. 실제 카메라로 확인했다(2026-12-27): 표의 주소가 컴퓨터와 다른 네트워크인 카메라에서 `CGigEUtil::UpdateDeviceIPAddress`는 주소를 바꾸지 않고 돌아왔고, `GevDeviceForceIPAddress` 노드의 처음 값이 카메라의 지금 주소여서 `ConnectToDevice`가 그 주소로 장치를 찾아 연결했다. 카메라 표에 없는 카메라도 코드에서 같은 길을 탄다(`GigEUtil.cpp:39-56`, `GigECamera.cpp:52-64`). 그래서 명세 5.1의 3과 5.2의 1, 3은 지금의 연결 방법으로 된다.
+- 전송 중에 일부가 빠진 이미지는 SDK가 버린다. 두 카메라에서 스트림의 `StreamIncompleteBufferHandlingMode`가 기본값 `Discard`였다(실제 카메라, 2026-12-28). 그래서 카메라 코드는 `IsIncomplete`를 보지 않고, 그런 이미지는 오지 않은 이미지와 같은 알림이 된다(명세 5.3의 6).
 - `Initialize`와 `StartAcquisition`의 반환형만 바꾼 사본에서는 다른 코드를 고치지 않고 빌드했고, 테스트 103개가 모두 통과했다(2026-12-27). `if`와 `ASSERT_TRUE`가 `std::expected`를 그대로 받는다. `Initialize`의 새 인자에는 기본값이 있다.
 - `CLogger`를 spdlog로 바꾼 사본에서도 테스트 103개가 모두 통과했고, clang-tidy가 지적한 것이 없었다.
 - `captureConsole`에서 달라지는 것은 넷이다.
@@ -1633,7 +1648,7 @@ CMake:
 | 남은 공간 | `ICaptureStore`가 답한다 | **포트를 따로 둔다**: 어느 디스크를 볼지를 유스케이스가 저장 위치에서 다시 알아내야 한다 |
 | 정지를 거는 방법 | `CJobThread::Post`가 그 작업의 `std::stop_source`를 돌려주고, 넣은 쪽이 쥔다 | **`CJobThread`에 "지금 도는 작업을 멈춰라"를 둔다**: 「시작」을 누른 직후에는 앞의 짧은 작업이 돌고 있을 수 있어서, 정지가 그 작업에 걸리거나 사라지고 검사는 끝까지 돈다 |
 | 끝낼 때 기다리던 작업 | 정지를 걸고 모두 돌린다 | **버린다**: 기다리던 설정 저장이 사라진다(명세 8.1의 2). 정지가 걸린 작업은 바로 돌아오므로 돌려도 늦어지지 않는다 |
-| 카메라를 찾는 중에 끄기 | 찾기가 `std::stop_token`을 받아 1초 안에 돌아온다 | **찾기가 끝나기를 기다린다**: 최대 30초 동안 꺼지지 않는다(명세 8.3의 1). **찾기 스레드를 기다리지 않고 끝낸다**: 기다리지 않은 스레드를 남기지 말라는 규칙(`cpp-code-style.md`)과 어긋나고, SDK를 쓰는 도중에 프로그램이 내려간다 |
+| 카메라를 찾는 중에 끄기 | 찾기가 `std::stop_token`을 받아 3초 안에 돌아온다 | **찾기가 끝나기를 기다린다**: 최대 30초 동안 꺼지지 않는다(명세 8.3의 1). **찾기 스레드를 기다리지 않고 끝낸다**: 기다리지 않은 스레드를 남기지 말라는 규칙(`cpp-code-style.md`)과 어긋나고, SDK를 쓰는 도중에 프로그램이 내려간다 |
 | 소스 목록 | 디렉터리마다 `CMakeLists.txt`를 두고 `file(GLOB … CONFIGURE_DEPENDS)`로 모은다 | **손으로 적는다**: 파일을 더하는 모든 스텝이 같은 `CMakeLists.txt`를 고치게 되어 동시에 돌 수 없다. 고른 안의 값: 빌드할 때마다 파일 목록을 다시 확인하고, 지운 파일이나 잘못 놓인 파일도 말없이 반영된다 |
 | macOS의 실행 파일 | 앱 번들 | **그냥 실행 파일**: 로컬 네트워크 권한 목록에 이 프로그램의 이름이 나오지 않아 명세 6.2의 3의 문구와 맞지 않는다 |
 | 로그 라이브러리 | spdlog | **직접 만든 `CLogger`를 고쳐 쓴다**: 수준, 파일, 파일 넘기기를 직접 만들고 테스트해야 한다. `logging-principles.md`는 로그 라이브러리를 쓰라고 한다. **glog**: 2025년에 보관 처리되어 더 고쳐지지 않는다. **quill**: 지연을 극도로 줄이는 용도다. 한 장에 수십 ms가 걸리는 이 프로그램에는 필요 없다 |
