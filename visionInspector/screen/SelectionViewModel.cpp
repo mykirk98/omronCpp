@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <format>
 #include <iterator>
 #include <optional>
 #include <stdexcept>
@@ -23,6 +24,7 @@
 #include "InspectionItem.h"
 #include "InspectionListModel.h"
 #include "InspectionResult.h"
+#include "LocalTime.h"
 
 using namespace Qt::StringLiterals;
 
@@ -50,6 +52,19 @@ struct TruthContent
     QString matchKind; ///< What QML chooses the look by
 };
 } // namespace
+
+/** @brief Write what tells an image from the others: its name, and for a captured one also its camera and its time. */
+static QString MakeCaption(const InspectionItem& item)
+{
+    if (!item.capturedAt)
+    {
+        return QString::fromStdString(item.sName);
+    }
+
+    // The folder of a captured image has the name of the camera.
+    const LocalTime& time = *item.capturedAt;
+    return QString::fromStdString(std::format("{} · {} · {:02}:{:02}:{:02}", item.file.parent_path().filename().string(), item.sName, time.iHour, time.iMinute, time.iSecond));
+}
 
 /** @brief Name why an image was not judged. */
 static QString GetReasonText(NotJudgedReason reason)
@@ -183,7 +198,7 @@ QUrl CSelectionViewModel::GetSource() const
 
 QString CSelectionViewModel::GetCaption() const
 {
-    return m_shown ? QString::fromStdString(m_shown->item.sName) : QString{};
+    return m_shown ? MakeCaption(m_shown->item) : QString{};
 }
 
 int CSelectionViewModel::GetImageWidth() const noexcept

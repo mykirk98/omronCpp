@@ -172,6 +172,17 @@ public:
     Q_INVOKABLE void HoldSearch();
 
     /**
+     * @brief Make the next capture wait while it connects to its camera, until `Continue`, `Fail` or `HoldAfterImages` is called.
+     */
+    Q_INVOKABLE void HoldConnection();
+
+    /**
+     * @brief Make a capture wait for an image, with the light on, until `Continue` or `Fail` is called.
+     * @param iImageCount Images of the capture that come before the wait.
+     */
+    Q_INVOKABLE void HoldAfterImages(int iImageCount);
+
+    /**
      * @brief Tell whether the wait has begun that one of the functions above asked for.
      */
     Q_INVOKABLE [[nodiscard]] bool IsWaiting() const noexcept;
@@ -221,13 +232,21 @@ public:
     Q_INVOKABLE void SetCameras(const QStringList& names);
 
     /**
+     * @brief Choose what the cameras see from the next connection on, which is one nut after another, and then no more images.
+     * @param folder Full path of the folder that the first capture of a program saves the images of its first camera in.
+     * @param iCount Images of a capture before none arrives.
+     */
+    Q_INVOKABLE void AddCaptures(const QString& folder, int iCount);
+
+    /**
      * @brief Start the whole program without its window, in place of the one that was started before.
      * @param folder Image folder that a person used the last time, or an empty address for none.
      * @param referenceName Name of the reference that a person made the last time in the dataset mode, or an empty text for none.
      * @param bCameraSdk Whether the program is one with the camera SDK, which has the live mode too.
+     * @param liveReferenceName Name of the reference that a person made the last time in the live mode, or an empty text for none.
      * @return Objects that the program gives to `Main.qml`, by the names of its properties.
      */
-    Q_INVOKABLE [[nodiscard]] QVariantMap StartProgram(const QUrl& folder, const QString& referenceName, bool bCameraSdk);
+    Q_INVOKABLE [[nodiscard]] QVariantMap StartProgram(const QUrl& folder, const QString& referenceName, bool bCameraSdk, const QString& liveReferenceName);
 
     /**
      * @brief Choose where the program saves results from now on.
@@ -251,11 +270,27 @@ public slots:
     void qmlEngineAvailable(QQmlEngine* pEngine); // NOLINT(readability-identifier-naming)
 
 private:
+    /**
+     * @brief Where a job can wait until a test lets it go on.
+     */
+    enum class Place
+    {
+        Nowhere,
+        Read,        ///< While it reads an image
+        Calculation, ///< Before the last calculation of a reference
+        Search,      ///< While it searches for cameras
+        Connection,  ///< While it connects to a camera
+        Image        ///< While it waits for an image from a camera
+    };
+
     /** @brief Show another list and select what the program selects by itself. */
     void Show(const std::vector<InspectionItem>& items);
 
-    /** @brief Wait on the job thread as long as a test wants. */
-    void WaitWhileHeld();
+    /** @brief Make the next job wait that comes to a place, and let one go on that waits at another. */
+    void HoldAt(Place place);
+
+    /** @brief Wait on the thread of a job, which is at a place, as long as a test wants. */
+    void WaitWhileHeld(Place place);
 
     std::atomic<int> m_readDelay = 0;
     CFakeImageReader m_reader;
@@ -265,10 +300,11 @@ private:
     CInspectionListModel* m_pList = &m_list; ///< The one of the two that is on the screen
     CSelectionViewModel m_selection{m_list};
 
-    std::atomic<bool> m_bHeld = false;
-    std::atomic<bool> m_bWaiting = false; ///< A job is at the place where it waits while it is held
+    std::atomic<Place> m_heldPlace = Place::Nowhere;    ///< Where jobs wait
+    std::atomic<Place> m_waitingPlace = Place::Nowhere; ///< Where a job waits
     std::atomic<bool> m_bFailing = false;
-    std::atomic<size_t> m_unheldReads = 0; ///< Reads by `m_normalReader` since this object was made that do not wait
+    std::atomic<size_t> m_unheldReads = 0;  ///< Reads by `m_normalReader` since this object was made that do not wait
+    std::atomic<size_t> m_unheldImages = 0; ///< Images of a capture that do not wait
     CFakeImageFolder m_normalFolders;
     CFakeImageReader m_normalReader; ///< Reads what a reference is made from and what a program inspects
     CFakeReferenceRepository m_repository;
@@ -277,7 +313,7 @@ private:
     CReferenceCreation m_creation{m_normalFolders, m_normalReader, m_references, m_clock, m_logger};
     CJobThread m_jobThread{m_logger};
     CReferenceViewModel m_reference;
-    std::vector<std::string> m_cameraCalls; ///< Nobody reads it, but the network needs it
+    std::vector<std::string> m_cameraCalls; ///< Nobody reads it, but the network, the light and the disk of a capture need it
     CFakeCameraGateway m_cameraGateway{m_cameraCalls};
 
     std::unique_ptr<CTestProgram> m_pProgram; ///< The last one, so that it ends before the objects above

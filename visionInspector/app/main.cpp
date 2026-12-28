@@ -99,6 +99,7 @@ public:
                   .startup = m_startup,
                   .folderSelection = m_folderSelection,
                   .datasetInspection = m_inspection,
+                  .pLiveCapture = nullptr,
                   .datasetReinspection = m_reinspection,
                   .liveReinspection = m_liveReinspection,
                   .datasetExport = m_resultExport,

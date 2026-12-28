@@ -7,6 +7,8 @@ import VisionInspector
 Item {
     id: root
 
+    // Where the first capture of a program saves its images.
+    readonly property string captureFolder: "/captures/2026-12-27_12-40-00/2MP_1"
     readonly property string folder: "/images/너트 #1/test"
     property Main window: null
 
@@ -50,9 +52,9 @@ Item {
             tryVerify(condition, 30000);
         }
 
-        // Start the program, with the folder and the reference that a person used the last time.
-        function start(folder, reference, cameraSdk = false) {
-            root.window = createTemporaryObject(mainWindow, null, setup.StartProgram(folder === "" ? "" : getAddress(folder), reference, cameraSdk));
+        // Start the program, with the folder and the references that a person used the last time.
+        function start(folder, reference, cameraSdk = false, liveReference = "") {
+            root.window = createTemporaryObject(mainWindow, null, setup.StartProgram(folder === "" ? "" : getAddress(folder), reference, cameraSdk, liveReference));
             root.window.width = 1280;
             root.window.height = 800;
             waitFor(() => root.window.inspector.datasetFolder !== "" || root.window.inspector.statusText !== "");
@@ -138,9 +140,10 @@ Item {
             enterLiveMode();
 
             verify(root.window.inspector.liveMode);
-            for (const name of ["path", "folderButton", "light", "noticeButton", "tile"])
+            for (const name of ["path", "folderButton", "noticeButton", "tile"])
                 compare(setup.FindItems(root.window.contentItem, name).length, 0, name);
             verify(!shows("이미지 폴더"));
+            compare(setup.GetTexts(find("light")), ["가상 조명", "꺼짐"]);
             verify(shows("검사 기준 · 실시간 캡처 모드용"));
             verify(shows("없음 · 이 모드에서는 판정하지 않습니다"));
             verify(!shows("금속 너트"));
@@ -166,7 +169,7 @@ Item {
             verify(shows("17 / 17"));
             compare(setup.FindItems(root.window.contentItem, "tile").length, 17);
             compare(root.window.selection.index, 16);
-            find("light");
+            compare(setup.GetTexts(find("light")), ["조명", "쓰지 않음"]);
             save("dataset-again");
         }
 
@@ -251,6 +254,53 @@ Item {
             verify(shows("이미지 1장을 읽지 못해 건너뛰었습니다. 나머지 16장은 검사했습니다."));
         }
 
+        function test_shouldCaptureUntilAPersonStopsIt() {
+            setup.AddCaptures(root.captureFolder, 12);
+            start(root.folder, "", true, "금속 너트 (카메라)");
+            enterLiveMode();
+
+            setup.HoldConnection();
+            click("startButton");
+            waitFor(() => setup.IsWaiting());
+            compare(getEnabled(), ["stopButton"]);
+            verify(shows("카메라에 연결하는 중"));
+            compare(setup.GetTexts(find("light")), ["가상 조명", "꺼짐"]);
+            save("live-connecting");
+
+            setup.HoldAfterImages(6);
+            waitFor(() => setup.IsWaiting() && shows("찍은 이미지 6장 · OK 4 · NG 2"));
+            compare(getEnabled(), ["stopButton"]);
+            verify(shows(`촬영 중 · 이미지 저장: ${root.captureFolder}`));
+            compare(setup.GetTexts(find("light")), ["가상 조명", "켜짐"]);
+            verify(shows("2MP_1 · SERIAL0-6.bmp · 12:40:00"));
+            save("live-capturing");
+
+            mouseClick(setup.FindItems(root.window.contentItem, "tile")[1]);
+            click("stopButton");
+            setup.Continue();
+            waitFor(() => !root.window.inspector.inspecting);
+            compare(getEnabled(), ["datasetButton", "liveButton", "cameraBox", "findButton", "startButton", "saveButton", "sensitivitySlider", "reinspectButton", "createButton"]);
+            verify(shows(`멈췄습니다. 이미지 저장: ${root.captureFolder}`));
+            compare(setup.GetTexts(find("light")), ["가상 조명", "꺼짐"]);
+            verify(shows("찍은 이미지 7장 · OK 5 · NG 2"));
+            verify(shows("2MP_1 · SERIAL0-2.bmp · 12:40:00"));
+            save("live-stopped");
+        }
+
+        function test_shouldTellThatNoImageCame() {
+            setup.AddCaptures(root.captureFolder, 3);
+            start(root.folder, "", true);
+            enterLiveMode();
+
+            click("startButton");
+            waitFor(() => shows("오류"));
+
+            verify(shows("카메라에서 이미지가 오지 않았습니다. 5초 동안 기다린 뒤 검사를 멈췄습니다. 그때까지 찍은 이미지 3장은 남아 있습니다."));
+            verify(shows("찍은 이미지 3장 · 판정 안 함 3"));
+            verify(!root.window.inspector.inspecting);
+            save("live-no-image");
+        }
+
         function test_shouldNotChangeTheModeDuringAnInspection() {
             start(root.folder, "금속 너트", true);
             inspectSome(3);
@@ -299,15 +349,32 @@ Item {
             verify(!root.window.inspector.canStart);
         }
 
-        function test_shouldTellWhyThereIsNoLight() {
-            start("", "");
+        function test_shouldTellAboutTheLight_data() {
+            return [
+                {
+                    "tag": "dataset mode",
+                    "live": false,
+                    "text": "데이터셋 모드에서는 조명을 쓰지 않습니다"
+                },
+                {
+                    "tag": "live mode",
+                    "live": true,
+                    "text": "가상 조명은 장비로 아무것도 보내지 않고, 받은 요청을 기록합니다"
+                }
+            ];
+        }
+
+        function test_shouldTellAboutTheLight(data) {
+            start("", "", true);
+            if (data.live)
+                enterLiveMode();
             waitForPolish(root.window);
             const light = find("light");
 
             mouseMove(light);
 
             tryVerify(() => light.ToolTip.toolTip.opened);
-            compare(light.ToolTip.toolTip.text, "데이터셋 모드에서는 조명을 쓰지 않습니다");
+            compare(light.ToolTip.toolTip.text, data.text);
         }
 
         function test_shouldInspectUntilAPersonStopsIt() {
@@ -520,6 +587,16 @@ Item {
             // The buttons stay where they are when a person chooses another camera.
             compare(box.width, widthBefore);
             save(`live-${data.tag.replace(" ", "-")}`);
+
+            // And while the light goes on and off.
+            const lightWidth = find("light").width;
+            setup.AddCaptures(`/captures/2026-12-27_12-40-00/${data.name}`, 1);
+            setup.HoldAfterImages(0);
+            click("startButton");
+            waitFor(() => setup.IsWaiting() && shows("켜짐"));
+            checkButtons(["datasetButton", "liveButton", "findButton", "startButton", "stopButton", "saveButton"]);
+            compare(find("light").width, lightWidth);
+            compare(box.width, widthBefore);
         }
 
         function test_shouldScrollAVerdictThatIsTooHigh() {

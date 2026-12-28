@@ -18,11 +18,13 @@
 #include <Qt>
 
 #include "AllowedActions.h"
+#include "CameraDescriptor.h"
 #include "CameraViewModel.h"
 #include "DatasetInspection.h"
 #include "FolderSelection.h"
 #include "InspectionListModel.h"
 #include "JobThread.h"
+#include "LiveCapture.h"
 #include "Mode.h"
 #include "Notice.h"
 #include "NoticeViewModel.h"
@@ -80,6 +82,7 @@ CInspectorViewModel::CInspectorViewModel(CJobThread& jobThread, const InspectorU
     for (const CInspectionListModel* const pList : {&m_parts.datasetList, &m_parts.liveList})
     {
         connect(pList, &CInspectionListModel::ListReplaced, this, &CInspectorViewModel::Changed);
+        connect(pList, &CInspectionListModel::ItemsAppended, this, &CInspectorViewModel::Changed);
         connect(pList, &CInspectionListModel::ItemsJudged, this, &CInspectorViewModel::Changed);
     }
 
@@ -150,18 +153,21 @@ void CInspectorViewModel::SetSensitivity(int iLevel)
 
 void CInspectorViewModel::Start()
 {
-    // The live mode cannot capture images yet.
-    if (!CanStart() || m_bQuitting || IsLiveMode())
+    if (!CanStart() || m_bQuitting)
     {
         return;
     }
 
     m_parts.notice.Clear();
     m_parts.selection.FollowLatest();
-    BeginInspection([this](const std::stop_token& stopToken) {
-        const InspectionOutcome outcome = m_useCases.datasetInspection.Run(stopToken);
-        QueueOnScreen([this, outcome] { FinishStart(outcome); });
-    });
+    if (IsLiveMode())
+    {
+        CaptureImages();
+    }
+    else
+    {
+        InspectDataset();
+    }
 }
 
 void CInspectorViewModel::Stop()
@@ -181,7 +187,7 @@ void CInspectorViewModel::Reinspect()
 
     m_parts.notice.Clear();
     m_reinspectionProgress = Progress{.done = 0, .total = GetList()->GetSummary().inspectedCount};
-    BeginInspection([this, mode = GetMode()](const std::stop_token& stopToken) {
+    BeginInspection(u"검사 중"_s, [this, mode = GetMode()](const std::stop_token& stopToken) {
         const ProgressCallback onProgress = [this](size_t done, size_t total) {
             QueueOnScreen([this, done, total] {
                 m_reinspectionProgress = Progress{.done = done, .total = total};
@@ -420,6 +426,29 @@ bool CInspectorViewModel::IsQuitPromptVisible() const noexcept
     return m_bQuitPromptVisible;
 }
 
+bool CInspectorViewModel::IsLightOn() const noexcept
+{
+    return m_bLightOn;
+}
+
+// The capture calls the two functions below on the job thread.
+
+void CInspectorViewModel::OnCaptureStarted(const std::filesystem::path& folder)
+{
+    QueueOnScreen([this, folder] {
+        m_captureFolder = GetPathText(folder);
+        ShowStatus(u"촬영 중 · 이미지 저장: %1"_s.arg(m_captureFolder));
+    });
+}
+
+void CInspectorViewModel::OnLightChanged(bool bOn)
+{
+    QueueOnScreen([this, bOn] {
+        m_bLightOn = bOn;
+        emit Changed();
+    });
+}
+
 void CInspectorViewModel::QueueOnScreen(std::function<void()> show)
 {
     QMetaObject::invokeMethod(this, std::move(show), Qt::QueuedConnection);
@@ -434,16 +463,17 @@ std::stop_source CInspectorViewModel::PostJob(CJobThread::Job job, std::function
     return m_jobThread.Post(std::move(job), [this, showFailure] { QueueOnScreen(showFailure); });
 }
 
-void CInspectorViewModel::BeginInspection(CJobThread::Job job)
+void CInspectorViewModel::BeginInspection(const QString& status, CJobThread::Job job)
 {
-    m_inspectionStop = PostJob(std::move(job), [this] { EndInspection(u"멈췄습니다."_s); });
-    ShowStatus(u"검사 중"_s);
+    m_inspectionStop = PostJob(std::move(job), [this] { EndInspection(GetStoppedText()); });
+    ShowStatus(status);
 }
 
 void CInspectorViewModel::EndInspection(const QString& status)
 {
     m_inspectionStop.reset();
     m_reinspectionProgress.reset();
+    m_captureFolder.clear();
     ShowStatus(status);
     QuitWhenIdle();
 }
@@ -459,6 +489,24 @@ void CInspectorViewModel::EndListChange()
 {
     --m_iListChanges;
     emit Changed();
+}
+
+void CInspectorViewModel::InspectDataset()
+{
+    BeginInspection(u"검사 중"_s, [this](const std::stop_token& stopToken) {
+        const InspectionOutcome outcome = m_useCases.datasetInspection.Run(stopToken);
+        QueueOnScreen([this, outcome] { FinishStart(outcome); });
+    });
+}
+
+void CInspectorViewModel::CaptureImages()
+{
+    // The search may have selected the camera, but now a person uses it, so the next start and the next search select it too.
+    m_parts.cameras.Select(m_parts.cameras.GetSelectedIndex());
+    BeginInspection(u"카메라에 연결하는 중"_s, [this, camera = m_parts.cameras.GetSelected().value()](const std::stop_token& stopToken) {
+        const CaptureOutcome outcome = m_useCases.pLiveCapture->Run(camera, *this, stopToken);
+        QueueOnScreen([this, outcome] { FinishCapture(outcome); });
+    });
 }
 
 void CInspectorViewModel::ShowMode(Mode mode)
@@ -583,6 +631,16 @@ void CInspectorViewModel::FinishStart(const InspectionOutcome& outcome)
     EndInspection(outcome.bCompleted ? u"검사를 마쳤습니다."_s : u"멈췄습니다. 「시작」을 누르면 이어서 검사합니다."_s);
 }
 
+void CInspectorViewModel::FinishCapture(const CaptureOutcome& outcome)
+{
+    if (outcome.notice)
+    {
+        m_parts.notice.Show(*outcome.notice);
+    }
+
+    EndInspection(GetStoppedText());
+}
+
 void CInspectorViewModel::FinishReinspection(bool bCompleted)
 {
     const size_t imageCount = GetList()->GetSummary().inspectedCount;
@@ -625,7 +683,9 @@ void CInspectorViewModel::OnNoticeAction(NoticeAction action)
             m_parts.cameras.Find();
         }
         break;
-    case NoticeAction::Restart: // Only notices about capturing ask for this.
+    case NoticeAction::Restart: // Only notices about a capture ask for this.
+        Start();
+        break;
     case NoticeAction::Close:
         break;
     }
@@ -671,6 +731,11 @@ void CInspectorViewModel::ShowStatus(const QString& text)
 {
     m_statusText = text;
     emit Changed();
+}
+
+QString CInspectorViewModel::GetStoppedText() const
+{
+    return m_captureFolder.isEmpty() ? u"멈췄습니다."_s : u"멈췄습니다. 이미지 저장: %1"_s.arg(m_captureFolder);
 }
 
 Mode CInspectorViewModel::GetMode() const noexcept

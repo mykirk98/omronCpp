@@ -301,9 +301,14 @@ Rectangle {
 
         // The dataset mode uses no light, and this says so.
         Rectangle {
+            id: lightBox
+
+            readonly property bool live: root.inspector.liveMode
+            readonly property bool on: live && root.inspector.lightOn
+
             Layout.leftMargin: 6
             ToolTip.delay: 500
-            ToolTip.text: "데이터셋 모드에서는 조명을 쓰지 않습니다"
+            ToolTip.text: live ? "가상 조명은 장비로 아무것도 보내지 않고, 받은 요청을 기록합니다" : "데이터셋 모드에서는 조명을 쓰지 않습니다"
             ToolTip.visible: hover.hovered
             border.color: Theme.line
             color: Theme.panel
@@ -311,7 +316,6 @@ Rectangle {
             implicitWidth: light.width + 24
             objectName: "light"
             radius: 16
-            visible: !root.inspector.liveMode
 
             HoverHandler {
                 id: hover
@@ -325,19 +329,30 @@ Rectangle {
 
                 Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
-                    color: "#c3c8d0"
+                    color: lightBox.on ? "#f5b301" : "#c3c8d0"
                     height: 10
                     radius: 5
                     width: 10
+
+                    // The shine around the dot.
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.margins: -3
+                        border.color: "#47f5b301"
+                        border.width: 3
+                        color: "transparent"
+                        radius: 8
+                        visible: lightBox.on
+                    }
                 }
 
                 Label {
-                    text: "조명"
+                    text: lightBox.live ? "가상 조명" : "조명"
                 }
 
                 Label {
                     color: Theme.ink
-                    text: "쓰지 않음"
+                    text: !lightBox.live ? "쓰지 않음" : lightBox.on ? "켜짐" : "꺼짐"
                 }
             }
         }
