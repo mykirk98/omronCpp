@@ -1,5 +1,6 @@
 #include "FakeCamera.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -21,9 +22,6 @@ using testing::_;
 using testing::An;
 using testing::Return;
 
-static constexpr size_t IMAGE_WIDTH = 8;
-static constexpr size_t IMAGE_HEIGHT = 4;
-
 static constexpr const char* DOCUMENT_START = R"(<?xml version="1.0" encoding="utf-8"?>
 <RegisterDescription ModelName="Fake" VendorName="Fake" StandardNameSpace="None"
     SchemaMajorVersion="1" SchemaMinorVersion="1" SchemaSubMinorVersion="0"
@@ -35,13 +33,13 @@ static constexpr const char* DOCUMENT_START = R"(<?xml version="1.0" encoding="u
 
 static constexpr const char* DOCUMENT_END = "</RegisterDescription>";
 
-// A command writes 1 into the node named after it with `Done` at the end.
+// The `GevDevice` nodes show the camera that `DeviceSelector` selects. A command writes 1 into the node named after it with `Done` at the end.
 static constexpr const char* INTERFACE_NODES = R"(
   <Category Name="Root"/>
   <Integer Name="GevInterfaceSubnetIPAddress"><Value>0</Value><Representation>IPV4Address</Representation></Integer>
   <Integer Name="GevInterfaceSubnetMask"><Value>0xFFFFFF00</Value><Representation>IPV4Address</Representation></Integer>
   <Integer Name="DeviceSelector"><Value>0</Value><Min>0</Min><Max>3</Max></Integer>
-  <Integer Name="GevDeviceIPAddress"><Value>0xA9FE0101</Value><Representation>IPV4Address</Representation></Integer>
+  <Integer Name="GevDeviceIPAddress"><Value>0</Value><Representation>IPV4Address</Representation></Integer>
   <Integer Name="GevDeviceSubnetMask"><Value>0xFFFF0000</Value><Representation>IPV4Address</Representation></Integer>
   <Integer Name="GevDeviceForceIPAddress"><Value>0</Value><Representation>IPV4Address</Representation></Integer>
   <Integer Name="GevDeviceForceSubnetMask"><Value>0</Value><Representation>IPV4Address</Representation></Integer>
@@ -67,6 +65,7 @@ static constexpr const char* CAMERA_NODES = R"(
     <EnumEntry Name="Software"><Value>1</Value></EnumEntry>
     <Value>0</Value>
   </Enumeration>
+  <Integer Name="GevCurrentIPAddress"><Value>0xA9FE0101</Value><Representation>IPV4Address</Representation></Integer>
   <Integer Name="GevHeartbeatTimeout"><Value>3000</Value></Integer>
   <Command Name="TriggerSoftware"><pValue>TriggerSoftwareDone</pValue><CommandValue>1</CommandValue></Command>
   <Integer Name="TriggerSoftwareDone"><Value>0</Value></Integer>)";
@@ -86,6 +85,22 @@ static uint32_t ToNumber(const std::string& sAddress)
 static std::string ToText(uint32_t address)
 {
     return inet_ntoa(in_addr{.s_addr = htonl(address)});
+}
+
+static std::map<std::string, std::string> ReadSettings(const GenApi::CNodeMapRef& nodeMap)
+{
+    std::map<std::string, std::string> settings;
+    GenApi::NodeList_t nodes;
+    nodeMap._GetNodes(nodes);
+    for (GenApi::INode* pNode : nodes)
+    {
+        const GenApi::CValuePtr pValue{pNode};
+        if (GenApi::IsReadable(pValue))
+        {
+            settings[pNode->GetName().c_str()] = pValue->ToString().c_str();
+        }
+    }
+    return settings;
 }
 
 KnownCamera GetKnownCamera()
@@ -111,10 +126,18 @@ CFakeCamera::CFakeCamera(const std::string& sSerialNumber, const std::string& sH
     ON_CALL(m_deviceInfo, GetDisplayName).WillByDefault(Return("Fake camera"));
     ON_CALL(m_deviceInfo, GetModel).WillByDefault(Return("Fake model"));
     ConnectMocks();
+
+    ShowSelectedCamera();
+    SetOnWrite(DEVICE_SELECTOR, [this] { ShowSelectedCamera(); });
+    SetOnWrite(GEV_DEVICE_FORCE_IP, [this] { GetSelectedCamera().m_forcedAddress = GenApi::CIntegerPtr{GetNode(GEV_DEVICE_FORCE_IP_ADDRESS)}->GetValue(); });
 }
 
 CFakeCamera::~CFakeCamera()
 {
+    for (const GenApi::CallbackHandleType callback : m_writeCallbacks)
+    {
+        GenApi::Deregister(callback);
+    }
     DestroyCallback();
 }
 
@@ -131,6 +154,8 @@ void CFakeCamera::SetPluggedIn(bool bPluggedIn) noexcept
 void CFakeCamera::AddNeighbor(CFakeCamera& neighbor)
 {
     m_neighbors.emplace_back(neighbor);
+    const int64_t ownAddress = GenApi::CIntegerPtr{GetNode(CAMERA_IP_ADDRESS)}->GetValue();
+    GenApi::CIntegerPtr{neighbor.GetNode(CAMERA_IP_ADDRESS)}->SetValue(ownAddress + static_cast<int64_t>(m_neighbors.size()));
 }
 
 void CFakeCamera::SetOnSearch(std::function<void()> onSearch)
@@ -143,9 +168,20 @@ void CFakeCamera::SetOnRead(std::function<void()> onRead)
     m_onRead = std::move(onRead);
 }
 
+void CFakeCamera::SetOnWrite(const std::string& sName, std::function<void()> onWrite)
+{
+    const std::function<void(GenApi::INode*)> onNode = [onWrite = std::move(onWrite)](GenApi::INode*) { onWrite(); };
+    m_writeCallbacks.push_back(GenApi::Register(GetNode(sName), onNode));
+}
+
 bool CFakeCamera::IsConnected() const noexcept
 {
     return m_bConnected;
+}
+
+bool CFakeCamera::IsNetworkInUse() const noexcept
+{
+    return m_bConnected || std::ranges::any_of(m_neighbors, &CFakeCamera::IsConnected);
 }
 
 int CFakeCamera::GetConnectionCount() const noexcept
@@ -190,21 +226,14 @@ std::string CFakeCamera::GetSetting(const std::string& sName) const
 
 std::map<std::string, std::string> CFakeCamera::GetSettings() const
 {
-    std::map<std::string, std::string> settings;
-    for (const GenApi::CNodeMapRef* pNodes : {&m_interfaceNodes, &m_cameraNodes})
-    {
-        GenApi::NodeList_t nodes;
-        pNodes->_GetNodes(nodes);
-        for (GenApi::INode* pNode : nodes)
-        {
-            const GenApi::CValuePtr pValue{pNode};
-            if (GenApi::IsReadable(pValue))
-            {
-                settings[pNode->GetName().c_str()] = pValue->ToString().c_str();
-            }
-        }
-    }
+    std::map<std::string, std::string> settings = ReadSettings(m_interfaceNodes);
+    settings.merge(GetCameraSettings());
     return settings;
+}
+
+std::map<std::string, std::string> CFakeCamera::GetCameraSettings() const
+{
+    return ReadSettings(m_cameraNodes);
 }
 
 bool CFakeCamera::IsExecuted(const std::string& sName) const
@@ -216,9 +245,25 @@ void CFakeCamera::DeliverImage(uint64_t frameID, StApi::EStPixelFormatNamingConv
 {
     m_pImage->CreateBuffer(IMAGE_WIDTH, IMAGE_HEIGHT, pixelFormat);
     FillImage(static_cast<uint8_t>(frameID));
-    ON_CALL(m_bufferInfo, IsImagePresent).WillByDefault(Return(true));
-    ON_CALL(m_bufferInfo, GetFrameID).WillByDefault(Return(frameID));
-    AnnounceBuffer();
+    AnnounceImage(frameID);
+}
+
+void CFakeCamera::DeliverPixels(const std::vector<uint8_t>& pixels, StApi::EStPixelFormatNamingConvention_t pixelFormat)
+{
+    m_pImage->CreateBuffer(IMAGE_WIDTH, IMAGE_HEIGHT, pixelFormat);
+    if (pixels.size() != m_pImage->GetBufferSize())
+    {
+        throw std::invalid_argument("the bytes do not fill the image");
+    }
+    std::ranges::copy(pixels, static_cast<uint8_t*>(m_pImage->GetBufferPtr()));
+    AnnounceImage(1);
+}
+
+void CFakeCamera::DeliverIncompleteImage(uint64_t frameID)
+{
+    ON_CALL(m_bufferInfo, IsIncomplete).WillByDefault(Return(true));
+    DeliverImage(frameID, StApi::StPFNC_Mono8);
+    ON_CALL(m_bufferInfo, IsIncomplete).WillByDefault(Return(false));
 }
 
 void CFakeCamera::DeliverEmptyBuffer()
@@ -258,17 +303,9 @@ void CFakeCamera::ConnectMocks()
 
     ON_CALL(m_interface, GetIStPort).WillByDefault(Return(&m_interfacePort));
     ON_CALL(m_interface, GetIStInterfaceInfo).WillByDefault(Return(&m_interfaceInfo));
-    ON_CALL(m_interface, GetDeviceCount).WillByDefault([this] { return m_bPluggedIn ? static_cast<uint32_t>(1 + m_neighbors.size()) : 0U; });
-    ON_CALL(m_interface, GetIStDeviceInfo).WillByDefault([this](size_t index) { return ReadInfo(index); });
-    ON_CALL(m_interface, CreateIStDevice(An<size_t>(), _)).WillByDefault([this] {
-        if (m_bConnected)
-        {
-            throw RUNTIME_EXCEPTION("The camera accepts only one connection at a time.");
-        }
-        m_bConnected = true;
-        ++m_iConnectionCount;
-        return &m_device;
-    });
+    ON_CALL(m_interface, GetDeviceCount).WillByDefault([this] { return m_bPluggedIn ? static_cast<uint32_t>(1 + std::ranges::count(m_neighbors, true, &CFakeCamera::m_bPluggedIn)) : 0U; });
+    ON_CALL(m_interface, GetIStDeviceInfo).WillByDefault([this](size_t index) { return GetCamera(index).ReadInfo(); });
+    ON_CALL(m_interface, CreateIStDevice(An<size_t>(), _)).WillByDefault([this](size_t index, STGENTL_NAMESPACE::DEVICE_ACCESS_FLAGS) { return GetCamera(index).Connect(); });
     ON_CALL(m_interface, UpdateDeviceList).WillByDefault([this] {
         Search();
         return true;
@@ -333,22 +370,73 @@ void CFakeCamera::Search()
     {
         GetNode(pszAddress)->ImposeAccessMode(m_bPluggedIn ? GenApi::RW : GenApi::NA);
     }
-    if (m_bPluggedIn && IsExecuted(GEV_DEVICE_FORCE_IP))
+    if (m_bPluggedIn)
     {
-        const int64_t forced = GenApi::CIntegerPtr{GetNode(GEV_DEVICE_FORCE_IP_ADDRESS)}->GetValue();
-        GenApi::CIntegerPtr{GetNode(GEV_DEVICE_IP_ADDRESS)}->SetValue(forced);
+        TakeOverForcedAddress();
+        std::ranges::for_each(m_neighbors, &CFakeCamera::TakeOverForcedAddress);
+        ShowSelectedCamera();
     }
 }
 
-const StApi::IStDeviceInfo* CFakeCamera::ReadInfo(size_t index) const
+CFakeCamera& CFakeCamera::GetCamera(size_t index)
 {
-    // This camera answers at every position that no neighbor has.
-    const CFakeCamera& camera = index >= 1 && index <= m_neighbors.size() ? m_neighbors[index - 1].get() : *this;
-    if (camera.m_onRead)
+    size_t position = 0;
+    for (CFakeCamera& neighbor : m_neighbors)
     {
-        camera.m_onRead();
+        if (neighbor.m_bPluggedIn && ++position == index)
+        {
+            return neighbor;
+        }
     }
-    return &camera.m_deviceInfo;
+    // This camera answers at every position that no neighbor has.
+    return *this;
+}
+
+CFakeCamera& CFakeCamera::GetSelectedCamera()
+{
+    return GetCamera(static_cast<size_t>(GenApi::CIntegerPtr{GetNode(DEVICE_SELECTOR)}->GetValue()));
+}
+
+void CFakeCamera::ShowSelectedCamera()
+{
+    const int64_t address = GenApi::CIntegerPtr{GetSelectedCamera().GetNode(CAMERA_IP_ADDRESS)}->GetValue();
+    for (const char* pszAddress : {GEV_DEVICE_IP_ADDRESS, GEV_DEVICE_FORCE_IP_ADDRESS})
+    {
+        const GenApi::CIntegerPtr pAddress{GetNode(pszAddress)};
+        if (GenApi::IsWritable(pAddress))
+        {
+            pAddress->SetValue(address);
+        }
+    }
+}
+
+void CFakeCamera::TakeOverForcedAddress()
+{
+    if (m_bPluggedIn && m_forcedAddress)
+    {
+        GenApi::CIntegerPtr{GetNode(CAMERA_IP_ADDRESS)}->SetValue(*m_forcedAddress);
+        m_forcedAddress.reset();
+    }
+}
+
+const StApi::IStDeviceInfo* CFakeCamera::ReadInfo()
+{
+    if (m_onRead)
+    {
+        m_onRead();
+    }
+    return &m_deviceInfo;
+}
+
+StApi::IStDeviceReleasable* CFakeCamera::Connect()
+{
+    if (m_bConnected)
+    {
+        throw RUNTIME_EXCEPTION("The camera accepts only one connection at a time.");
+    }
+    m_bConnected = true;
+    ++m_iConnectionCount;
+    return &m_device;
 }
 
 void CFakeCamera::DestroyCallback()
@@ -363,6 +451,13 @@ void CFakeCamera::DestroyCallback()
 void CFakeCamera::FillImage(uint8_t value)
 {
     std::memset(m_pImage->GetBufferPtr(), value, m_pImage->GetBufferSize());
+}
+
+void CFakeCamera::AnnounceImage(uint64_t frameID)
+{
+    ON_CALL(m_bufferInfo, IsImagePresent).WillByDefault(Return(true));
+    ON_CALL(m_bufferInfo, GetFrameID).WillByDefault(Return(frameID));
+    AnnounceBuffer();
 }
 
 void CFakeCamera::AnnounceBuffer()

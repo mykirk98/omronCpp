@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <functional>
 #include <initializer_list>
 #include <vector>
@@ -38,8 +39,15 @@ public:
      */
     void SetOnOpen(std::function<void()> onOpen);
 
+    /**
+     * @brief Plug in a network interface, which the system lists only after it was opened or was told to update its interfaces.
+     * @param camera Camera at the network interface, which must outlive the system
+     */
+    void AddInterface(CFakeCamera& camera);
+
 private:
-    const std::vector<std::reference_wrapper<CFakeCamera>> m_cameras;
+    std::vector<std::reference_wrapper<CFakeCamera>> m_cameras;
+    uint32_t m_listedInterfaces{0};
     testing::NiceMock<CMockSystem> m_system;
     std::function<void()> m_onOpen;
     bool m_bOpen{false};
