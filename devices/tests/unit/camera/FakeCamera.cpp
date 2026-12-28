@@ -1,8 +1,10 @@
 #include "FakeCamera.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <map>
 #include <optional>
 #include <regex>
 #include <stdexcept>
@@ -107,6 +109,7 @@ CFakeCamera::CFakeCamera(const std::string& sSerialNumber, const std::string& sH
 
     ON_CALL(m_deviceInfo, GetSerialNumber).WillByDefault(Return(sSerialNumber.c_str()));
     ON_CALL(m_deviceInfo, GetDisplayName).WillByDefault(Return("Fake camera"));
+    ON_CALL(m_deviceInfo, GetModel).WillByDefault(Return("Fake model"));
     ConnectMocks();
 }
 
@@ -125,14 +128,29 @@ void CFakeCamera::SetPluggedIn(bool bPluggedIn) noexcept
     m_bPluggedIn = bPluggedIn;
 }
 
+void CFakeCamera::AddNeighbor(CFakeCamera& neighbor)
+{
+    m_neighbors.emplace_back(neighbor);
+}
+
 void CFakeCamera::SetOnSearch(std::function<void()> onSearch)
 {
     m_onSearch = std::move(onSearch);
 }
 
+void CFakeCamera::SetOnRead(std::function<void()> onRead)
+{
+    m_onRead = std::move(onRead);
+}
+
 bool CFakeCamera::IsConnected() const noexcept
 {
     return m_bConnected;
+}
+
+int CFakeCamera::GetConnectionCount() const noexcept
+{
+    return m_iConnectionCount;
 }
 
 int CFakeCamera::GetStartCount() const noexcept
@@ -168,6 +186,25 @@ void CFakeCamera::LockSetting(const std::string& sName)
 std::string CFakeCamera::GetSetting(const std::string& sName) const
 {
     return GenApi::CValuePtr{GetNode(sName)}->ToString().c_str();
+}
+
+std::map<std::string, std::string> CFakeCamera::GetSettings() const
+{
+    std::map<std::string, std::string> settings;
+    for (const GenApi::CNodeMapRef* pNodes : {&m_interfaceNodes, &m_cameraNodes})
+    {
+        GenApi::NodeList_t nodes;
+        pNodes->_GetNodes(nodes);
+        for (GenApi::INode* pNode : nodes)
+        {
+            const GenApi::CValuePtr pValue{pNode};
+            if (GenApi::IsReadable(pValue))
+            {
+                settings[pNode->GetName().c_str()] = pValue->ToString().c_str();
+            }
+        }
+    }
+    return settings;
 }
 
 bool CFakeCamera::IsExecuted(const std::string& sName) const
@@ -221,14 +258,15 @@ void CFakeCamera::ConnectMocks()
 
     ON_CALL(m_interface, GetIStPort).WillByDefault(Return(&m_interfacePort));
     ON_CALL(m_interface, GetIStInterfaceInfo).WillByDefault(Return(&m_interfaceInfo));
-    ON_CALL(m_interface, GetDeviceCount).WillByDefault([this] { return m_bPluggedIn ? 1U : 0U; });
-    ON_CALL(m_interface, GetIStDeviceInfo).WillByDefault(Return(&m_deviceInfo));
+    ON_CALL(m_interface, GetDeviceCount).WillByDefault([this] { return m_bPluggedIn ? static_cast<uint32_t>(1 + m_neighbors.size()) : 0U; });
+    ON_CALL(m_interface, GetIStDeviceInfo).WillByDefault([this](size_t index) { return ReadInfo(index); });
     ON_CALL(m_interface, CreateIStDevice(An<size_t>(), _)).WillByDefault([this] {
         if (m_bConnected)
         {
             throw RUNTIME_EXCEPTION("The camera accepts only one connection at a time.");
         }
         m_bConnected = true;
+        ++m_iConnectionCount;
         return &m_device;
     });
     ON_CALL(m_interface, UpdateDeviceList).WillByDefault([this] {
@@ -300,6 +338,17 @@ void CFakeCamera::Search()
         const int64_t forced = GenApi::CIntegerPtr{GetNode(GEV_DEVICE_FORCE_IP_ADDRESS)}->GetValue();
         GenApi::CIntegerPtr{GetNode(GEV_DEVICE_IP_ADDRESS)}->SetValue(forced);
     }
+}
+
+const StApi::IStDeviceInfo* CFakeCamera::ReadInfo(size_t index) const
+{
+    // This camera answers at every position that no neighbor has.
+    const CFakeCamera& camera = index >= 1 && index <= m_neighbors.size() ? m_neighbors[index - 1].get() : *this;
+    if (camera.m_onRead)
+    {
+        camera.m_onRead();
+    }
+    return &camera.m_deviceInfo;
 }
 
 void CFakeCamera::DestroyCallback()

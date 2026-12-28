@@ -10,7 +10,7 @@
 #include "StApiMocks.h"
 
 /**
- * @brief System of the SDK with one network interface for each camera, simulated in memory. While it exists, `CGigEManager` searches it instead of the real network.
+ * @brief System of the SDK with one network interface for each camera, simulated in memory. While it exists, the code under test searches it instead of the real network.
  */
 class CFakeSystem final
 {
@@ -32,8 +32,15 @@ public:
      */
     StApi::IStSystemReleasable* Open();
 
+    /**
+     * @brief Run code whenever the system is opened, which is when the SDK searches the network, such as code that requests a stop or throws.
+     * @param onOpen Runs on the thread that opens the system, before it gets the system
+     */
+    void SetOnOpen(std::function<void()> onOpen);
+
 private:
     const std::vector<std::reference_wrapper<CFakeCamera>> m_cameras;
     testing::NiceMock<CMockSystem> m_system;
+    std::function<void()> m_onOpen;
     bool m_bOpen{false};
 };

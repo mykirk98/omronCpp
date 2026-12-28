@@ -80,6 +80,7 @@ else()
     include("${CMAKE_CURRENT_SOURCE_DIR}/../cmake/Spdlog.cmake")
 
     add_library(deviceCamera STATIC
+        camera/CameraFinder.cpp
         camera/GigECamera.cpp
         camera/GigEManager.cpp
         camera/GigEUtil.cpp
@@ -115,6 +116,7 @@ target_include_directories(unit_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/app")
 target_link_libraries(unit_tests PRIVATE deviceLight GTest::gmock_main)
 if(TARGET deviceCamera)
     target_sources(unit_tests PRIVATE
+        tests/unit/camera/CameraFinder_test.cpp
         tests/unit/camera/CapturedLog.cpp
         tests/unit/camera/FakeCamera.cpp
         tests/unit/camera/FakeSystem.cpp
