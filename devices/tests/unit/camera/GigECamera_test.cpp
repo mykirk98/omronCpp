@@ -5,7 +5,9 @@
 #include <expected>
 #include <memory>
 #include <ostream>
+#include <stop_token>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <gmock/gmock.h>
@@ -284,6 +286,175 @@ static void ExpectFailedConnection(CFakeCamera& device, const std::string& sCaus
     EXPECT_EQ(connected.error().kind, CameraFailureKind::Failed);
     EXPECT_THAT(connected.error().sCause, HasSubstr(sCause));
     EXPECT_THAT(log.GetLines(), Each(AllOf(StartsWith("[info] "), Not(HasSubstr("initialized successfully")))));
+}
+
+/**
+ * @brief Fixture with a camera that is not connected yet.
+ */
+class CGigECameraConnectionTest : public testing::Test
+{
+protected:
+    const CCapturedLog m_log;
+    const KnownCamera m_known{GetKnownCamera()};
+    CFakeCamera m_device{m_known.sSerialNumber, m_known.sHostAddress};
+    CGigECamera m_camera{"", m_log.GetLogger()};
+};
+
+TEST_F(CGigECameraConnectionTest, shouldTryAgainUntilCameraReappears)
+{
+    int iSearches = 0;
+    m_device.SetPluggedIn(false);
+    m_device.SetOnSearch([this, &iSearches] { m_device.SetPluggedIn(++iSearches == 2); });
+
+    EXPECT_TRUE(m_camera.Initialize(m_device.GetInterface(), 0));
+
+    EXPECT_EQ(iSearches, 2);
+    EXPECT_TRUE(m_device.IsConnected());
+}
+
+TEST_F(CGigECameraConnectionTest, shouldGiveUpWhenTimeIsOver)
+{
+    int iSearches = 0;
+    m_device.SetPluggedIn(false);
+    m_device.SetOnSearch([&iSearches] { ++iSearches; });
+
+    const std::expected<void, CameraFailure> connected = m_camera.Initialize(m_device.GetInterface(), 0, std::chrono::milliseconds{10});
+
+    ASSERT_FALSE(connected);
+    EXPECT_EQ(connected.error().kind, CameraFailureKind::TimedOut);
+    EXPECT_THAT(connected.error().sCause, HasSubstr(m_known.sAddress));
+    EXPECT_EQ(iSearches, 1);
+    EXPECT_THAT(m_log.GetLines(), Each(StartsWith("[info] ")));
+}
+
+TEST_F(CGigECameraConnectionTest, shouldConnectInShortTime)
+{
+    EXPECT_TRUE(m_camera.Initialize(m_device.GetInterface(), 0, std::chrono::milliseconds{10}));
+}
+
+TEST_F(CGigECameraConnectionTest, shouldNotTouchCameraWhenAlreadyStopped)
+{
+    int iSearches = 0;
+    m_device.SetOnSearch([&iSearches] { ++iSearches; });
+    std::stop_source stopSource;
+    stopSource.request_stop();
+
+    const std::expected<void, CameraFailure> connected = m_camera.Initialize(m_device.GetInterface(), 0, CONNECT_TIMEOUT, stopSource.get_token());
+
+    ASSERT_FALSE(connected);
+    EXPECT_EQ(connected.error().kind, CameraFailureKind::Stopped);
+    EXPECT_FALSE(m_device.IsExecuted(GEV_DEVICE_FORCE_IP));
+    EXPECT_EQ(m_device.GetSetting(TRIGGER_MODE), TRIGGER_MODE_OFF);
+    EXPECT_EQ(iSearches, 0);
+}
+
+TEST_F(CGigECameraConnectionTest, shouldReportStopWhenAttemptFails)
+{
+    CGigECamera otherProgram{"", m_log.GetLogger()};
+    ASSERT_TRUE(otherProgram.Initialize(m_device.GetInterface(), 0, std::chrono::milliseconds{10}));
+    std::stop_source stopSource;
+    m_device.SetOnSearch([&stopSource] { stopSource.request_stop(); });
+
+    const std::expected<void, CameraFailure> connected = m_camera.Initialize(m_device.GetInterface(), 0, CONNECT_TIMEOUT, stopSource.get_token());
+
+    ASSERT_FALSE(connected);
+    EXPECT_EQ(connected.error().kind, CameraFailureKind::Stopped);
+}
+
+/**
+ * @brief Fixture whose parameter tells whether the attempt finds the camera.
+ */
+class CGigECameraStopTest : public CGigECameraConnectionTest, public testing::WithParamInterface<bool>
+{
+};
+
+TEST_P(CGigECameraStopTest, shouldEndWithAttemptUnderWay)
+{
+    int iSearches = 0;
+    std::stop_source stopSource;
+    m_device.SetPluggedIn(GetParam());
+    m_device.SetOnSearch([&iSearches, &stopSource] {
+        ++iSearches;
+        stopSource.request_stop();
+    });
+
+    const std::expected<void, CameraFailure> connected = m_camera.Initialize(m_device.GetInterface(), 0, CONNECT_TIMEOUT, stopSource.get_token());
+
+    ASSERT_FALSE(connected);
+    EXPECT_EQ(connected.error().kind, CameraFailureKind::Stopped);
+    EXPECT_EQ(iSearches, 1);
+    EXPECT_FALSE(m_device.IsConnected());
+    EXPECT_EQ(m_device.GetSetting(TRIGGER_MODE), TRIGGER_MODE_OFF);
+}
+
+INSTANTIATE_TEST_SUITE_P(FoundOrNot, CGigECameraStopTest, testing::Bool());
+
+// A connection waits a second before each attempt. Many of them in a row tell a full pause from a shortened one, even on a busy computer.
+static constexpr int CONNECTIONS = 10;
+static constexpr std::chrono::seconds HALF_OF_PAUSES{5};
+
+/**
+ * @brief Try to connect to a camera that was unplugged after it was found.
+ * @param timeout Time for the connection
+ * @param stopToken Ends the connecting early
+ * @param iSearches Goes up by one with each search for the camera
+ * @return What the connection returned
+ */
+static std::expected<void, CameraFailure> ConnectToUnpluggedCamera(std::chrono::milliseconds timeout, const std::stop_token& stopToken, int& iSearches)
+{
+    const CCapturedLog log;
+    const KnownCamera known = GetKnownCamera();
+    CFakeCamera device{known.sSerialNumber, known.sHostAddress};
+    device.SetPluggedIn(false);
+    device.SetOnSearch([&iSearches] { ++iSearches; });
+    CGigECamera camera{"", log.GetLogger()};
+    return camera.Initialize(device.GetInterface(), 0, timeout, stopToken);
+}
+
+TEST(GigECameraPauseTest, shouldNotLastLongerThanTimeLeft)
+{
+    int iSearches = 0;
+
+    const std::chrono::steady_clock::time_point startedAt = std::chrono::steady_clock::now();
+    for (int i = 0; i < CONNECTIONS; ++i)
+    {
+        const std::expected<void, CameraFailure> connected = ConnectToUnpluggedCamera(std::chrono::milliseconds{10}, {}, iSearches);
+        ASSERT_FALSE(connected);
+        EXPECT_EQ(connected.error().kind, CameraFailureKind::TimedOut);
+    }
+
+    EXPECT_LT(std::chrono::steady_clock::now() - startedAt, HALF_OF_PAUSES);
+    EXPECT_EQ(iSearches, CONNECTIONS);
+}
+
+TEST(GigECameraPauseTest, shouldEndWithoutAttemptWhenStopped)
+{
+    int iSearches = 0;
+
+    const std::chrono::steady_clock::time_point startedAt = std::chrono::steady_clock::now();
+    for (int i = 0; i < CONNECTIONS; ++i)
+    {
+        std::stop_source stopSource;
+        const std::jthread stopper{[&stopSource] {
+            std::this_thread::sleep_for(std::chrono::milliseconds{20});
+            stopSource.request_stop();
+        }};
+        const std::expected<void, CameraFailure> connected = ConnectToUnpluggedCamera(CONNECT_TIMEOUT, stopSource.get_token(), iSearches);
+        ASSERT_FALSE(connected);
+        EXPECT_EQ(connected.error().kind, CameraFailureKind::Stopped);
+    }
+
+    EXPECT_LT(std::chrono::steady_clock::now() - startedAt, HALF_OF_PAUSES);
+    // On a busy computer, a few of the stops may come after an attempt.
+    EXPECT_LT(iSearches, CONNECTIONS / 2);
+}
+
+TEST(GigECameraTriggerCommandTest, shouldNotConnectWhenCommandIsMissing)
+{
+    const KnownCamera known = GetKnownCamera();
+    CFakeCamera device{known.sSerialNumber, known.sHostAddress, TRIGGER_SOFTWARE};
+
+    ExpectFailedConnection(device, TRIGGER_SOFTWARE);
 }
 
 /**

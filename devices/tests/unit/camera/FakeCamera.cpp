@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <optional>
 #include <regex>
 #include <stdexcept>
@@ -124,6 +125,11 @@ void CFakeCamera::SetPluggedIn(bool bPluggedIn) noexcept
     m_bPluggedIn = bPluggedIn;
 }
 
+void CFakeCamera::SetOnSearch(std::function<void()> onSearch)
+{
+    m_onSearch = std::move(onSearch);
+}
+
 bool CFakeCamera::IsConnected() const noexcept
 {
     return m_bConnected;
@@ -226,11 +232,7 @@ void CFakeCamera::ConnectMocks()
         return &m_device;
     });
     ON_CALL(m_interface, UpdateDeviceList).WillByDefault([this] {
-        if (IsExecuted(GEV_DEVICE_FORCE_IP))
-        {
-            const int64_t forced = GenApi::CIntegerPtr{GetNode(GEV_DEVICE_FORCE_IP_ADDRESS)}->GetValue();
-            GenApi::CIntegerPtr{GetNode(GEV_DEVICE_IP_ADDRESS)}->SetValue(forced);
-        }
+        Search();
         return true;
     });
 
@@ -279,6 +281,25 @@ void CFakeCamera::ConnectStreamMocks()
     });
     ON_CALL(m_buffer, GetIStStreamBufferInfo).WillByDefault(Return(&m_bufferInfo));
     ON_CALL(m_buffer, GetIStImage).WillByDefault([this] { return m_pImage->GetIStImage(); });
+}
+
+void CFakeCamera::Search()
+{
+    if (m_onSearch)
+    {
+        m_onSearch();
+    }
+
+    // The network interface has no addresses of a camera that it does not find.
+    for (const char* pszAddress : {GEV_DEVICE_IP_ADDRESS, GEV_DEVICE_FORCE_IP_ADDRESS})
+    {
+        GetNode(pszAddress)->ImposeAccessMode(m_bPluggedIn ? GenApi::RW : GenApi::NA);
+    }
+    if (m_bPluggedIn && IsExecuted(GEV_DEVICE_FORCE_IP))
+    {
+        const int64_t forced = GenApi::CIntegerPtr{GetNode(GEV_DEVICE_FORCE_IP_ADDRESS)}->GetValue();
+        GenApi::CIntegerPtr{GetNode(GEV_DEVICE_IP_ADDRESS)}->SetValue(forced);
+    }
 }
 
 void CFakeCamera::DestroyCallback()
