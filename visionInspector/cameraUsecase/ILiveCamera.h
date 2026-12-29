@@ -77,7 +77,7 @@ public:
     /**
      * @brief Set when the camera captures, start to receive its images and drop those that came before.
      * @param mode When the camera captures from now on.
-     * @param onFrame Gets every image of `Continuous` on a thread of the camera, even while another function runs; not used for `OnRequest`.
+     * @param onFrame Gets every image of `Continuous`, where it must not be empty, on a thread of the camera, even while another function runs, so it must return quickly and not use this camera; not used for `OnRequest`.
      * @return Nothing, or why the camera does not capture that way.
      */
     [[nodiscard]] virtual std::expected<void, CameraError> Shoot(ShootingMode mode, FrameHandler onFrame) = 0;

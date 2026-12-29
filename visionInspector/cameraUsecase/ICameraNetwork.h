@@ -36,7 +36,7 @@ public:
      * @param camera Camera to connect to.
      * @param timeout Longest time to try, after which the error is `TimedOut`.
      * @param stopToken Checked between one try and the next; after a stop the error is `Stopped`.
-     * @return The connected camera, never null, or why it is not connected.
+     * @return The connected camera, never null, which must be destroyed before this object, or why it is not connected.
      */
     [[nodiscard]] virtual std::expected<std::unique_ptr<ILiveCamera>, CameraError> Open(const CameraDescriptor& camera, std::chrono::milliseconds timeout, std::stop_token stopToken) = 0;
 
