@@ -52,7 +52,7 @@ cmake --build build --target all_qmllint
 ## Workflow
 
 - Integration branch: `master`
-- The brief, specification, design and plan stages run on `master`, and their documents are committed there directly; code changes go on a branch and a pull request
+- Changes to the program's code, such as new or changed features, go on a branch and a pull request; everything else (planning documents, README, icon) is done and committed on `master` directly
 - Plan files (`plan/`) are not committed
 - The user pushes and opens pull requests; Claude does neither
 
