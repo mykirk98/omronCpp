@@ -1,14 +1,21 @@
 #include "CameraConnection.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
+#include <condition_variable>
+#include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <expected>
 #include <format>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <stop_token>
 #include <string>
+#include <string_view>
+#include <type_traits>
 #include <utility>
 
 #include <StApi_IP.h>
@@ -16,12 +23,35 @@
 #include <opencv2/core.hpp>
 
 #include "CameraFailure.h"
+#include "CameraValue.h"
 #include "GigECamera.h"
 #include "GigEUtil.h"
+#include "GrabbedFrame.h"
 #include "ImageProcess.h"
-#include "ThreadSafeQueue.h"
+#include "NodeMapUtil.h"
+#include "config.h"
 
 static constexpr std::chrono::milliseconds PAUSE_BEFORE_SEARCH{200};
+
+// Names that the camera gives its settings, beside those in `config.h`.
+static constexpr const char* WIDTH = "Width";
+static constexpr const char* HEIGHT = "Height";
+static constexpr const char* PIXEL_FORMAT = "PixelFormat";
+static constexpr const char* PAYLOAD_SIZE = "PayloadSize";
+static constexpr const char* EXPOSURE_TIME = "ExposureTime";
+static constexpr const char* GAIN = "Gain";
+static constexpr const char* FRAME_RATE = "AcquisitionFrameRate";
+static constexpr const char* BALANCE_RATIO = "BalanceRatio";
+static constexpr const char* BALANCE_RATIO_SELECTOR = "BalanceRatioSelector";
+static constexpr const char* BALANCE_WHITE_AUTO = "BalanceWhiteAuto";
+static constexpr const char* BALANCE_WHITE_AUTO_ONCE = "Once";
+static constexpr const char* BALANCE_WHITE_AUTO_OFF = "Off";
+
+// Name that the SDK gives a number of the stream. It describes it as the frames that it could not acquire because no buffer was free, counted from the opening of the stream until its end.
+static constexpr const char* LOST_FRAME_COUNT = "StreamLostFrameCount";
+
+static constexpr double MICROSECONDS_PER_MILLISECOND = 1000.0;
+static constexpr double GAIN_STEPS_PER_DB = 10.0;
 
 /**
  * @brief Place in the lists of the SDK where a camera is until the next search.
@@ -95,25 +125,284 @@ static std::expected<CameraPosition, CameraFailure> WaitForCamera(StApi::IStSyst
 }
 
 /**
- * @brief Convert an image to 8 bits with 1 channel, or with 3 channels in the order blue, green, red.
- * @param frame Image that the camera sent
- * @return Copy that does not need the SDK any more
- * @throws GenICam::GenericException when the SDK cannot convert the format of the camera
+ * @brief Tell whether the SDK gave up waiting for the camera.
+ * @param exception What the SDK reported
  */
-static cv::Mat ConvertFrame(const FrameData& frame)
+static bool IsTimeout(const GenICam::GenericException& exception)
 {
-    StApi::CIStImageBufferPtr pBuffer(StApi::CreateIStImageBuffer());
-    CImageProcess::ConvertPixelFormat(frame.pImage->GetIStImage(), frame.bMono, pBuffer);
-    const StApi::IStImage* pImage = pBuffer->GetIStImage();
-    // The SDK may fill the end of each row up with bytes that belong to no pixel.
-    const cv::Mat view(static_cast<int>(pImage->GetImageHeight()), static_cast<int>(pImage->GetImageWidth()), frame.bMono ? CV_8UC1 : CV_8UC3, pImage->GetImageBuffer(), pImage->GetImageLinePitch());
-    return view.clone();
+    const auto* pError = dynamic_cast<const StApi::CStGenTLErrorException*>(&exception);
+    if (dynamic_cast<const GenICam::TimeoutException*>(&exception) != nullptr || (pError != nullptr && pError->GetError() == STGENTL_NAMESPACE::GC_ERR_TIMEOUT))
+    {
+        return true;
+    }
+
+    try
+    {
+        // An exception that names the setting holds the one of the SDK.
+        std::rethrow_if_nested(exception);
+    }
+    catch (const GenICam::GenericException& cause)
+    {
+        return IsTimeout(cause);
+    }
+    return false;
 }
 
 static CameraFailure MakeFailure(const GenICam::GenericException& exception)
 {
-    return CameraFailure{.kind = CameraFailureKind::Failed, .sCause = exception.GetDescription()};
+    return CameraFailure{.kind = IsTimeout(exception) ? CameraFailureKind::TimedOut : CameraFailureKind::Failed, .sCause = exception.GetDescription()};
 }
+
+/**
+ * @brief Use the SDK, and turn its exception into a failure.
+ * @param action What to do with the SDK
+ * @return What `action` returned, or the failure
+ */
+template <typename Action>
+static std::expected<std::invoke_result_t<Action>, CameraFailure> Attempt(Action action)
+{
+    try
+    {
+        if constexpr (std::is_void_v<std::invoke_result_t<Action>>)
+        {
+            action();
+            return {};
+        }
+        else
+        {
+            return action();
+        }
+    }
+    catch (const GenICam::GenericException& e)
+    {
+        return std::unexpected(MakeFailure(e));
+    }
+}
+
+/**
+ * @brief Use one setting, and add its name to the exception when that fails, because the SDK does not tell which one it was.
+ * @param pszNode Name of the setting
+ * @param access What to do with the setting
+ * @return What `access` returned
+ * @throws GenICam::GenericException when `access` throws one
+ */
+template <typename Access>
+static std::invoke_result_t<Access> UseSetting(const char* pszNode, Access access)
+{
+    try
+    {
+        return access();
+    }
+    catch (const GenICam::GenericException& e)
+    {
+        std::throw_with_nested(RUNTIME_EXCEPTION("%s: %s", pszNode, e.GetDescription()));
+    }
+}
+
+static int64_t ReadInteger(GenApi::INodeMap& nodeMap, const char* pszNode)
+{
+    return UseSetting(pszNode, [&nodeMap, pszNode] { return GenApi::CIntegerPtr(nodeMap.GetNode(pszNode))->GetValue(); });
+}
+
+static std::string ReadText(GenApi::INodeMap& nodeMap, const char* pszNode)
+{
+    return UseSetting(pszNode, [&nodeMap, pszNode] { return std::string{GenApi::CValuePtr(nodeMap.GetNode(pszNode))->ToString().c_str()}; });
+}
+
+static PixelClass GetPixelClass(std::string_view sPixelFormat)
+{
+    static constexpr std::array<std::string_view, 4> BAYER_FORMATS{"BayerRG8", "BayerGR8", "BayerGB8", "BayerBG8"};
+    if (sPixelFormat == "Mono8")
+    {
+        return PixelClass::Mono8;
+    }
+    return std::ranges::contains(BAYER_FORMATS, sPixelFormat) ? PixelClass::Bayer8 : PixelClass::Other;
+}
+
+/**
+ * @brief Read which images a camera sends.
+ * @param nodeMap Settings of the camera
+ * @return Format of the images
+ * @throws GenICam::GenericException when a setting cannot be read
+ */
+static ImageFormat ReadFormat(GenApi::INodeMap& nodeMap)
+{
+    const std::string sPixelFormat = ReadText(nodeMap, PIXEL_FORMAT);
+    return ImageFormat{.iWidth = static_cast<int>(ReadInteger(nodeMap, WIDTH)),
+                       .iHeight = static_cast<int>(ReadInteger(nodeMap, HEIGHT)),
+                       .pixelClass = GetPixelClass(sPixelFormat),
+                       .sPixelFormat = sPixelFormat,
+                       .bytesPerFrame = static_cast<size_t>(ReadInteger(nodeMap, PAYLOAD_SIZE))};
+}
+
+/**
+ * @brief How a camera keeps a number.
+ */
+struct ValueSetting
+{
+    const char* pszNode = nullptr;  ///< Name of the setting
+    double stepsPerUnit = 1.0;      ///< Number of the camera that stands for 1 in the unit of `CameraValueId`
+    const char* pszColor = nullptr; ///< Color to select before the setting is used, or null if it has none
+};
+
+static ValueSetting GetValueSetting(CameraValueId id) noexcept
+{
+    switch (id)
+    {
+    case CameraValueId::ExposureMs:
+        return {.pszNode = EXPOSURE_TIME, .stepsPerUnit = MICROSECONDS_PER_MILLISECOND};
+    case CameraValueId::GainDb:
+        return {.pszNode = GAIN, .stepsPerUnit = GAIN_STEPS_PER_DB};
+    case CameraValueId::FrameRate:
+        return {.pszNode = FRAME_RATE};
+    case CameraValueId::BalanceRed:
+        return {.pszNode = BALANCE_RATIO, .pszColor = "Red"};
+    case CameraValueId::BalanceBlue:
+        return {.pszNode = BALANCE_RATIO, .pszColor = "Blue"};
+    }
+    return {};
+}
+
+/**
+ * @brief Convert an image to 8 bits with 1 channel, or with 3 channels in the order blue, green, red.
+ * @param pSource Image that the camera sent
+ * @return Copy that does not need the SDK any more
+ * @throws GenICam::GenericException when the SDK cannot convert the format of the camera
+ */
+static cv::Mat ConvertImage(StApi::IStImage* pSource)
+{
+    const bool bMono = StApi::GetIStPixelFormatInfo(pSource->GetImagePixelFormat())->IsMono();
+    StApi::CIStImageBufferPtr pBuffer(StApi::CreateIStImageBuffer());
+    CImageProcess::ConvertPixelFormat(pSource, bMono, pBuffer);
+    const StApi::IStImage* pImage = pBuffer->GetIStImage();
+    // The SDK may fill the end of each row up with bytes that belong to no pixel.
+    const cv::Mat view(static_cast<int>(pImage->GetImageHeight()), static_cast<int>(pImage->GetImageWidth()), bMono ? CV_8UC1 : CV_8UC3, pImage->GetImageBuffer(), pImage->GetImageLinePitch());
+    return view.clone();
+}
+
+namespace
+{
+using ReceivedFrame = std::expected<GrabbedFrame, CameraFailure>;
+
+/**
+ * @brief Way of an image from the thread of the SDK to its receiver, which is a function or a caller that waits. It keeps one image at most.
+ */
+class CFrameInbox final
+{
+public:
+    /**
+     * @brief Accept images from now on.
+     * @param onFrame Gets every image, or is empty when the images are for `WaitForFrame`
+     */
+    void Open(CCameraConnection::FrameHandler onFrame)
+    {
+        const std::scoped_lock lock{m_mutex};
+        m_onFrame = std::move(onFrame);
+        m_bOpen = true;
+        ++m_changes;
+    }
+
+    /**
+     * @brief Drop the image that waits and every image that comes before the next `Open`. A running `onFrame` ends first.
+     */
+    void Close()
+    {
+        const std::scoped_lock lock{m_mutex};
+        m_onFrame = {};
+        m_bOpen = false;
+        ++m_changes;
+        m_waiting.reset();
+    }
+
+    /**
+     * @brief Drop the image that waits and the one that is being converted, but go on accepting images.
+     */
+    void DropWaiting()
+    {
+        const std::scoped_lock lock{m_mutex};
+        ++m_changes;
+        m_waiting.reset();
+    }
+
+    /**
+     * @brief Pass an image on to its receiver.
+     * @param buffer Buffer of the SDK that holds the image
+     * @throws GenICam::GenericException when the image cannot be converted and no caller waits for images
+     */
+    void Accept(StApi::IStStreamBuffer& buffer)
+    {
+        const std::chrono::steady_clock::time_point receivedAt = std::chrono::steady_clock::now();
+        const uint64_t changes = GetChanges();
+        ReceivedFrame frame;
+        try
+        {
+            frame = GrabbedFrame{.image = ConvertImage(buffer.GetIStImage()), .timestampNs = static_cast<int64_t>(buffer.GetIStStreamBufferInfo()->GetTimestampNS()), .receivedAt = receivedAt};
+        }
+        catch (const GenICam::GenericException& e)
+        {
+            // Nobody asks for the images of a function one by one, so `CGigECamera` logs why this one is missing.
+            if (HasHandler())
+            {
+                throw;
+            }
+            frame = std::unexpected(MakeFailure(e));
+        }
+        Deliver(std::move(frame), changes);
+    }
+
+    /**
+     * @brief Wait for the next image and take it out.
+     * @param timeout Longest time to wait
+     * @return The image, or why it cannot be converted, or nothing when none came
+     */
+    std::optional<ReceivedFrame> WaitForFrame(std::chrono::milliseconds timeout)
+    {
+        std::unique_lock lock{m_mutex};
+        m_arrived.wait_for(lock, timeout, [this] { return m_waiting.has_value(); });
+        return std::exchange(m_waiting, std::nullopt);
+    }
+
+private:
+    uint64_t GetChanges() const
+    {
+        const std::scoped_lock lock{m_mutex};
+        return m_changes;
+    }
+
+    bool HasHandler() const
+    {
+        const std::scoped_lock lock{m_mutex};
+        return static_cast<bool>(m_onFrame);
+    }
+
+    void Deliver(ReceivedFrame frame, uint64_t changes)
+    {
+        {
+            const std::scoped_lock lock{m_mutex};
+            // Converting takes time, in which the capture may have changed or a new image was asked for.
+            if (!m_bOpen || changes != m_changes)
+            {
+                return;
+            }
+            if (m_onFrame)
+            {
+                // Called inside the lock, so that `Close` returns only after the last call.
+                m_onFrame(frame.value());
+                return;
+            }
+            m_waiting = std::move(frame);
+        }
+        m_arrived.notify_one();
+    }
+
+    mutable std::mutex m_mutex;
+    std::condition_variable m_arrived;
+    CCameraConnection::FrameHandler m_onFrame;
+    bool m_bOpen{false};
+    uint64_t m_changes{0}; // Goes up with each `Open`, `Close` and `DropWaiting`, to tell the images from before and after apart
+    std::optional<ReceivedFrame> m_waiting;
+};
+} // namespace
 
 /**
  * @brief Use of the SDK for one camera, which ends in the order that the SDK needs. Its functions throw the exceptions of the SDK.
@@ -127,16 +416,16 @@ public:
     explicit CSession(std::shared_ptr<spdlog::logger> pLogger)
         : m_camera("", std::move(pLogger))
     {
-        m_camera.SetFrameQueue(m_pFrameQueue);
+        m_camera.SetBufferHandler([this](StApi::IStStreamBuffer& buffer) { m_inbox.Accept(buffer); });
     }
 
     /**
-     * @brief Connect to a camera and start receiving its images.
+     * @brief Connect to a camera and read which images it sends.
      * @param sSerialNumber Serial number of the camera
      * @param deadline Moment after which no further attempt begins
      * @param stopToken Ends the connecting early, once the attempt that is under way has ended
      * @return Nothing, or the failure, after which the session is of no use
-     * @throws GenICam::GenericException when the networks cannot be searched
+     * @throws GenICam::GenericException when the networks cannot be searched or the camera cannot be read
      */
     std::expected<void, CameraFailure> Connect(const std::string& sSerialNumber, std::chrono::steady_clock::time_point deadline, const std::stop_token& stopToken)
     {
@@ -147,15 +436,135 @@ public:
         }
 
         const std::chrono::milliseconds timeLeft = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
-        if (const std::expected<void, CameraFailure> connected = m_camera.Initialize(position->pInterface, position->deviceIndex, timeLeft, stopToken); !connected)
+        if (const std::expected<void, CameraFailure> connected = m_camera.Connect(position->pInterface, position->deviceIndex, timeLeft, stopToken); !connected)
         {
             return connected;
         }
+        ShortenWaitForAnswers(m_camera.GetDevice());
+        m_format = ReadFormat(RefreshNodeMap());
+        return {};
+    }
+
+    /**
+     * @brief Get which images the camera sends.
+     * @return Format that `Connect` read
+     */
+    const ImageFormat& GetFormat() const noexcept
+    {
+        return m_format;
+    }
+
+    /**
+     * @brief Read a number of the camera and its range.
+     * @param id Number to read
+     * @return The number and its range
+     * @throws GenICam::GenericException when they cannot be read
+     */
+    CameraValueState ReadValue(CameraValueId id)
+    {
+        const ValueSetting setting = GetValueSetting(id);
+        GenApi::INodeMap& nodeMap = SelectColor(setting);
+        return UseSetting(setting.pszNode, [&nodeMap, &setting] {
+            const GenApi::CFloatPtr pValue(nodeMap.GetNode(setting.pszNode));
+            return CameraValueState{.value = pValue->GetValue() / setting.stepsPerUnit, .minimum = pValue->GetMin() / setting.stepsPerUnit, .maximum = pValue->GetMax() / setting.stepsPerUnit};
+        });
+    }
+
+    /**
+     * @brief Change a number of the camera.
+     * @param id Number to change
+     * @param value New number in the unit of `id`
+     * @throws GenICam::GenericException when the camera does not accept it
+     */
+    void WriteValue(CameraValueId id, double value)
+    {
+        const ValueSetting setting = GetValueSetting(id);
+        GenApi::INodeMap& nodeMap = SelectColor(setting);
+        UseSetting(setting.pszNode, [&nodeMap, &setting, value] { GenApi::CFloatPtr(nodeMap.GetNode(setting.pszNode))->SetValue(value * setting.stepsPerUnit); });
+    }
+
+    /**
+     * @brief Start or stop fitting the white balance to the scene.
+     * @param pszAuto What the camera does from now on
+     * @throws GenICam::GenericException when the camera cannot do it
+     */
+    void SetWhiteBalance(const char* pszAuto)
+    {
+        CNodeMapUtil::SetEnumeration(&RefreshNodeMap(), BALANCE_WHITE_AUTO, pszAuto);
+    }
+
+    /**
+     * @brief Tell whether the camera is fitting its white balance.
+     * @throws GenICam::GenericException when the camera cannot tell
+     */
+    bool IsWhiteBalanceRunning()
+    {
+        return ReadText(RefreshNodeMap(), BALANCE_WHITE_AUTO) == BALANCE_WHITE_AUTO_ONCE;
+    }
+
+    /**
+     * @brief Read what makes the camera capture.
+     * @return The trigger in the words of the camera
+     * @throws GenICam::GenericException when it cannot be read
+     */
+    TriggerState ReadTrigger()
+    {
+        GenApi::INodeMap& nodeMap = RefreshNodeMap();
+        CNodeMapUtil::SetEnumeration(&nodeMap, TRIGGER_SELECTOR, TRIGGER_SELECTOR_FRAME_START);
+        return TriggerState{.sMode = ReadText(nodeMap, TRIGGER_MODE), .sSource = ReadText(nodeMap, TRIGGER_SOURCE)};
+    }
+
+    /**
+     * @brief Change what makes the camera capture.
+     * @param trigger The trigger in the words of the camera
+     * @throws GenICam::GenericException when the camera does not accept it
+     */
+    void WriteTrigger(const TriggerState& trigger)
+    {
+        GenApi::CNodeMapPtr pNodeMap(&RefreshNodeMap());
+        // The camera lets the source change only while the mode is on.
+        CNodeMapUtil::SetTriggerMode(pNodeMap, TRIGGER_SELECTOR_FRAME_START, TRIGGER_MODE_ON, trigger.sSource.c_str());
+        CNodeMapUtil::SetEnumeration(pNodeMap, TRIGGER_MODE, trigger.sMode.c_str());
+    }
+
+    /**
+     * @brief Count the images that the SDK reports as lost since the stream was opened.
+     * @return Number of images
+     * @throws GenICam::GenericException when the SDK cannot tell
+     */
+    uint64_t ReadLostFrameCount()
+    {
+        return static_cast<uint64_t>(ReadInteger(*m_camera.GetDataStream().GetIStPort()->GetINodeMap(), LOST_FRAME_COUNT));
+    }
+
+    /**
+     * @brief Capture in another way from now on, and drop every image that came before.
+     * @param mode When the camera captures
+     * @param onFrame Gets every image of `Continuous`
+     * @throws GenICam::GenericException when the camera cannot capture in this way, after which no images come
+     */
+    void Start(CaptureMode mode, FrameHandler onFrame)
+    {
+        m_inbox.Close();
+        m_camera.StopAcquisition();
+        switch (mode)
+        {
+        case CaptureMode::Continuous:
+            SetUpContinuous();
+            m_inbox.Open(std::move(onFrame));
+            break;
+        case CaptureMode::OnRequest:
+            m_camera.SetUpSoftwareTrigger();
+            m_inbox.Open({});
+            break;
+        }
+
         if (const std::expected<void, std::string> started = m_camera.StartAcquisition(); !started)
         {
-            return std::unexpected(CameraFailure{.kind = CameraFailureKind::Failed, .sCause = started.error()});
+            // Images may still come when this computer could not stop receiving either.
+            m_inbox.Close();
+            throw RUNTIME_EXCEPTION(started.error());
         }
-        return {};
     }
 
     /**
@@ -165,31 +574,54 @@ public:
     void Trigger()
     {
         // The image may come before the command has ended.
-        m_pFrameQueue->Clear();
+        m_inbox.DropWaiting();
         m_camera.ExecuteTrigger();
     }
 
     /**
-     * @brief Wait for the next image.
+     * @brief Wait for the next image and take it out.
      * @param timeout Longest time to wait
-     * @return The image as `ConvertFrame` returns it, or nothing when none came
-     * @throws GenICam::GenericException when the SDK cannot convert the image
+     * @return The image, or why it cannot be converted, or nothing when none came
      */
-    std::optional<cv::Mat> WaitForImage(std::chrono::milliseconds timeout)
+    std::optional<ReceivedFrame> WaitForImage(std::chrono::milliseconds timeout)
     {
-        FrameData frame;
-        if (!m_pFrameQueue->PopWithTimeout(frame, timeout))
-        {
-            return std::nullopt;
-        }
-        return ConvertFrame(frame);
+        return m_inbox.WaitForFrame(timeout);
     }
 
 private:
-    // Destroyed from the last to the first: the camera before its system, and everything of the SDK before its end.
+    /**
+     * @brief Get the settings of the camera, and forget the values that were read before, because the camera changes some on its own.
+     * @return Settings that ask the camera again
+     */
+    GenApi::INodeMap& RefreshNodeMap()
+    {
+        GenApi::INodeMap& nodeMap = *m_camera.GetDevice().GetRemoteIStPort()->GetINodeMap();
+        nodeMap.InvalidateNodes();
+        return nodeMap;
+    }
+
+    GenApi::INodeMap& SelectColor(const ValueSetting& setting)
+    {
+        GenApi::INodeMap& nodeMap = RefreshNodeMap();
+        if (setting.pszColor != nullptr)
+        {
+            CNodeMapUtil::SetEnumeration(&nodeMap, BALANCE_RATIO_SELECTOR, setting.pszColor);
+        }
+        return nodeMap;
+    }
+
+    void SetUpContinuous()
+    {
+        GenApi::INodeMap& nodeMap = RefreshNodeMap();
+        CNodeMapUtil::SetEnumeration(&nodeMap, TRIGGER_SELECTOR, TRIGGER_SELECTOR_FRAME_START);
+        CNodeMapUtil::SetEnumeration(&nodeMap, TRIGGER_MODE, TRIGGER_MODE_OFF);
+    }
+
+    // Destroyed from the last to the first: the camera before the inbox that gets its images and before its system, and everything of the SDK before its end.
     StApi::CStApiAutoInit m_stApi;
     StApi::CIStSystemPtr m_pSystem{StApi::CreateIStSystem(StApi::StSystemVendor_Default, StApi::StInterfaceType_GigEVision)};
-    std::shared_ptr<CThreadSafeQueue<FrameData>> m_pFrameQueue{std::make_shared<CThreadSafeQueue<FrameData>>()};
+    CFrameInbox m_inbox;
+    ImageFormat m_format;
     CGigECamera m_camera;
 };
 
@@ -232,32 +664,67 @@ std::expected<std::unique_ptr<CCameraConnection>, CameraFailure> CCameraConnecti
     return std::unique_ptr<CCameraConnection>{new CCameraConnection{std::move(pSession)}};
 }
 
-std::expected<void, CameraFailure> CCameraConnection::Trigger()
+const ImageFormat& CCameraConnection::GetFormat() const noexcept
 {
-    try
-    {
-        m_pSession->Trigger();
-        return {};
-    }
-    catch (const GenICam::GenericException& e)
-    {
-        return std::unexpected(MakeFailure(e));
-    }
+    return m_pSession->GetFormat();
 }
 
-std::expected<cv::Mat, CameraFailure> CCameraConnection::WaitForImage(std::chrono::milliseconds timeout)
+std::expected<CameraValueState, CameraFailure> CCameraConnection::ReadValue(CameraValueId id)
 {
-    try
+    return Attempt([this, id] { return m_pSession->ReadValue(id); });
+}
+
+std::expected<void, CameraFailure> CCameraConnection::WriteValue(CameraValueId id, double value)
+{
+    return Attempt([this, id, value] { m_pSession->WriteValue(id, value); });
+}
+
+std::expected<void, CameraFailure> CCameraConnection::StartWhiteBalance()
+{
+    return Attempt([this] { m_pSession->SetWhiteBalance(BALANCE_WHITE_AUTO_ONCE); });
+}
+
+std::expected<bool, CameraFailure> CCameraConnection::IsWhiteBalanceRunning()
+{
+    return Attempt([this] { return m_pSession->IsWhiteBalanceRunning(); });
+}
+
+std::expected<void, CameraFailure> CCameraConnection::StopWhiteBalance()
+{
+    return Attempt([this] { m_pSession->SetWhiteBalance(BALANCE_WHITE_AUTO_OFF); });
+}
+
+std::expected<TriggerState, CameraFailure> CCameraConnection::ReadTrigger()
+{
+    return Attempt([this] { return m_pSession->ReadTrigger(); });
+}
+
+std::expected<void, CameraFailure> CCameraConnection::WriteTrigger(const TriggerState& trigger)
+{
+    return Attempt([this, &trigger] { m_pSession->WriteTrigger(trigger); });
+}
+
+std::expected<void, CameraFailure> CCameraConnection::Start(CaptureMode mode, FrameHandler onFrame)
+{
+    return Attempt([this, mode, &onFrame] { m_pSession->Start(mode, std::move(onFrame)); });
+}
+
+std::expected<void, CameraFailure> CCameraConnection::Trigger()
+{
+    return Attempt([this] { m_pSession->Trigger(); });
+}
+
+std::expected<GrabbedFrame, CameraFailure> CCameraConnection::WaitForImage(std::chrono::milliseconds timeout)
+{
+    std::optional<ReceivedFrame> frame = m_pSession->WaitForImage(timeout);
+    if (!frame)
     {
-        std::optional<cv::Mat> image = m_pSession->WaitForImage(timeout);
-        if (!image)
-        {
-            return std::unexpected(CameraFailure{.kind = CameraFailureKind::TimedOut, .sCause = std::format("No image came within {}.", timeout)});
-        }
-        return *std::move(image);
+        return std::unexpected(CameraFailure{.kind = CameraFailureKind::TimedOut, .sCause = std::format("No image came within {}.", timeout)});
     }
-    catch (const GenICam::GenericException& e)
-    {
-        return std::unexpected(MakeFailure(e));
-    }
+    return *std::move(frame);
+}
+
+std::expected<uint64_t, CameraFailure> CCameraConnection::ReadLostFrameCount()
+{
+    return Attempt([this] { return m_pSession->ReadLostFrameCount(); });
 }

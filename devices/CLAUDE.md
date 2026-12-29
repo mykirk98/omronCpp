@@ -33,9 +33,9 @@ A file is named after its class without the `C` prefix: `CLightManager` is in `L
 | Class | Responsibility |
 |---|---|
 | `CGigEManager` | Top-level coordinator: initializes StApi, discovers cameras, manages `CGigECamera` instances and their threads |
-| `CGigECamera` | Wraps a single camera: configures trigger mode, grabs frames |
+| `CGigECamera` | Wraps a single camera: `Initialize` connects and makes it wait for software triggers, `Connect` leaves the trigger alone; hands frames to the queue or to a function |
 | `gige::FindCameras` (`CameraFinder.h`) | Lists the cameras of every network as `CameraInfo`, without connecting to them or changing them. For code outside `devices/`, so its headers include none of the SDK |
-| `CCameraConnection` | Connects to one camera by its serial number, asks it for an image and hands the image out as a `cv::Mat`. Also for code outside `devices/`, without the SDK in its header |
+| `CCameraConnection` | Connects to one camera by its serial number and changes none of its settings but the IP address. `Start` then makes it capture continuously, handing every image to a function, or on request, one image for each `Trigger`. Also reads and writes exposure time, gain, frame rate and white balance (`CameraValue.h`), reads the trigger and puts it back, and tells how many images the SDK reports as lost. Images come as `GrabbedFrame` with a `cv::Mat`. When the camera does not answer, the functions that read or write a value, the white balance or the trigger fail with `TimedOut` within a second. Also for code outside `devices/`, without the SDK in its headers |
 | `CThreadSafeQueue<T>` | Mutex + condition-variable queue used between capture threads and the saver pool |
 | `CImageSaverThreadPool` | Fixed thread pool that dequeues `FrameData` and saves to disk |
 | `CImageProcess` | 프레임 정보 출력, 포맷 변환, 다중 포맷 저장 등 이미지 처리 유틸리티 |
@@ -52,7 +52,7 @@ A file is named after its class without the `C` prefix: `CLightManager` is in `L
 ## Architecture Notes
 
 **Threading / producer-consumer pattern:**
-Each `CGigECamera` runs a capture thread that pushes `FrameData` into `CThreadSafeQueue`.
+The thread of the SDK calls each `CGigECamera`, which pushes `FrameData` into `CThreadSafeQueue`, or hands the buffer to the function of `SetBufferHandler` instead. `CCameraConnection` uses the latter, so its images never pile up.
 An image that lost packets on its way never reaches this code, because the SDK discards it by default (`StreamIncompleteBufferHandlingMode` is `Discard`).
 `CImageSaverThreadPool` workers pop from the queue and write files asynchronously.
 

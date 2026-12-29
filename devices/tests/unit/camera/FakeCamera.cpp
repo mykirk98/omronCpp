@@ -1,14 +1,18 @@
 #include "FakeCamera.h"
 
 #include <algorithm>
+#include <bit>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <format>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <ostream>
+#include <ratio>
 #include <regex>
 #include <stdexcept>
 #include <string>
@@ -48,30 +52,97 @@ static constexpr const char* INTERFACE_NODES = R"(
   <Command Name="GevDeviceForceIP"><pValue>GevDeviceForceIPDone</pValue><CommandValue>1</CommandValue></Command>
   <Integer Name="GevDeviceForceIPDone"><Value>0</Value></Integer>)";
 
-// Only settings below `Root` that are streamable can be saved in a file.
+// Only settings below `Root` that are streamable can be saved in a file. A node with `pValue` keeps its value in the register of that name.
 static constexpr const char* CAMERA_NODES = R"(
   <Category Name="Root"><pFeature>TriggerMode</pFeature></Category>
+  <Port Name="Device"/>
   <Enumeration Name="TriggerSelector">
     <EnumEntry Name="ExposureStart"><Value>0</Value></EnumEntry>
     <EnumEntry Name="FrameStart"><Value>1</Value></EnumEntry>
-    <Value>0</Value>
+    <pValue>TriggerSelectorRegister</pValue>
   </Enumeration>
   <Enumeration Name="TriggerMode">
     <Streamable>Yes</Streamable>
     <EnumEntry Name="Off"><Value>0</Value></EnumEntry>
     <EnumEntry Name="On"><Value>1</Value></EnumEntry>
-    <Value>0</Value>
+    <pValue>TriggerModeRegister</pValue>
   </Enumeration>
   <Enumeration Name="TriggerSource">
+    <pIsLocked>TriggerModeIsOff</pIsLocked>
     <EnumEntry Name="Line0"><Value>0</Value></EnumEntry>
     <EnumEntry Name="Software"><Value>1</Value></EnumEntry>
-    <Value>0</Value>
+    <EnumEntry Name="Action0"><Value>2</Value></EnumEntry>
+    <pValue>TriggerSourceRegister</pValue>
   </Enumeration>
+  <IntSwissKnife Name="TriggerModeIsOff"><pVariable Name="MODE">TriggerModeRegister</pVariable><Formula>MODE = 0</Formula></IntSwissKnife>
   <Integer Name="GevCurrentIPAddress"><Value>0xA9FE0101</Value><Representation>IPV4Address</Representation></Integer>
   <Integer Name="GevHeartbeatTimeout"><Value>3000</Value></Integer>
   <Command Name="TriggerSoftware"><pValue>TriggerSoftwareDone</pValue><CommandValue>1</CommandValue></Command>
-  <Integer Name="TriggerSoftwareDone"><Value>0</Value></Integer>)";
+  <Integer Name="Width"><pValue>WidthRegister</pValue></Integer>
+  <Integer Name="Height"><pValue>HeightRegister</pValue></Integer>
+  <Integer Name="PayloadSize"><pValue>PayloadSizeRegister</pValue></Integer>
+  <Enumeration Name="PixelFormat">
+    <EnumEntry Name="Mono8"><Value>0</Value></EnumEntry>
+    <EnumEntry Name="Mono12"><Value>1</Value></EnumEntry>
+    <EnumEntry Name="BayerRG8"><Value>2</Value></EnumEntry>
+    <EnumEntry Name="BayerGR8"><Value>3</Value></EnumEntry>
+    <EnumEntry Name="BayerGB8"><Value>4</Value></EnumEntry>
+    <EnumEntry Name="BayerBG8"><Value>5</Value></EnumEntry>
+    <EnumEntry Name="BayerRG12"><Value>6</Value></EnumEntry>
+    <EnumEntry Name="RGB8"><Value>7</Value></EnumEntry>
+    <pValue>PixelFormatRegister</pValue>
+  </Enumeration>
+  <Float Name="ExposureTime"><pValue>ExposureTimeRegister</pValue><Min>1</Min><Max>16777215</Max><Unit>us</Unit></Float>
+  <Float Name="Gain"><pValue>GainRegister</pValue><Min>0</Min><Max>208</Max></Float>
+  <Float Name="AcquisitionFrameRate"><pValue>FrameRateRegister</pValue><Min>0.0596047</Min><pMax>HighestFrameRate</pMax><Unit>Hz</Unit></Float>
+  <Float Name="HighestFrameRate"><pValue>HighestFrameRateRegister</pValue></Float>
+  <Enumeration Name="BalanceRatioSelector">
+    <EnumEntry Name="Red"><Value>0</Value></EnumEntry>
+    <EnumEntry Name="Green"><Value>1</Value></EnumEntry>
+    <EnumEntry Name="Blue"><Value>2</Value></EnumEntry>
+    <pValue>BalanceRatioSelectorRegister</pValue>
+  </Enumeration>
+  <Float Name="BalanceRatio"><pValue>BalanceRatioRegister</pValue><Min>0</Min><Max>959</Max></Float>
+  <Enumeration Name="BalanceWhiteAuto">
+    <EnumEntry Name="Off"><Value>0</Value></EnumEntry>
+    <EnumEntry Name="Once"><Value>1</Value></EnumEntry>
+    <EnumEntry Name="Continuous"><Value>2</Value></EnumEntry>
+    <pValue>BalanceWhiteAutoRegister</pValue>
+  </Enumeration>)";
 
+/**
+ * @brief Place in the memory of the camera that holds the value of a setting.
+ */
+struct Register
+{
+    const char* pszName;                  ///< Name of its node
+    const char* pszSelector = nullptr;    ///< Register that selects one of several values, if there are several
+    bool bFloat = false;                  ///< Whether it holds a floating-point number instead of a whole one
+    std::vector<double> valuesAtStart{0}; ///< Values when the camera is switched on, one for each position of the selector
+};
+
+static constexpr size_t REGISTER_SIZE = 8;
+static constexpr size_t REGISTERS_PER_SETTING = 4;
+
+// The numbers of a real camera, STC-MCS500POE, except for the size of the image.
+static const std::vector<Register> REGISTERS{
+    {.pszName = "TriggerSelectorRegister"},
+    {.pszName = "TriggerModeRegister", .pszSelector = "TriggerSelectorRegister"},
+    {.pszName = "TriggerSourceRegister", .pszSelector = "TriggerSelectorRegister"},
+    {.pszName = "TriggerSoftwareDone"},
+    {.pszName = "WidthRegister", .valuesAtStart = {IMAGE_WIDTH}},
+    {.pszName = "HeightRegister", .valuesAtStart = {IMAGE_HEIGHT}},
+    {.pszName = "PayloadSizeRegister", .valuesAtStart = {IMAGE_WIDTH * IMAGE_HEIGHT}},
+    {.pszName = "PixelFormatRegister"},
+    {.pszName = "ExposureTimeRegister", .valuesAtStart = {45345}},
+    {.pszName = "GainRegister", .valuesAtStart = {57}},
+    {.pszName = "FrameRateRegister", .bFloat = true, .valuesAtStart = {21.954}},
+    {.pszName = "HighestFrameRateRegister", .bFloat = true, .valuesAtStart = {21.954}},
+    {.pszName = "BalanceRatioSelectorRegister"},
+    {.pszName = "BalanceRatioRegister", .pszSelector = "BalanceRatioSelectorRegister", .bFloat = true, .valuesAtStart = {24, 5, 99}},
+    {.pszName = "BalanceWhiteAutoRegister"}};
+
+static constexpr const char* STREAM_LOST_FRAME_COUNT = "StreamLostFrameCount";
 static constexpr const char* LINK_COMMAND_TIMEOUT = "LinkCommandTimeout";
 static constexpr const char* LINK_COMMAND_RETRY_COUNT = "LinkCommandRetryCount";
 
@@ -81,11 +152,54 @@ static constexpr const char* CONNECTION_NODES = R"(
   <Float Name="LinkCommandTimeout"><Value>1010000</Value><Unit>us</Unit></Float>
   <Integer Name="LinkCommandRetryCount"><Value>3</Value><Min>0</Min></Integer>)";
 
+// The SDK keeps these for each stream.
+static constexpr const char* STREAM_NODES = R"(
+  <Category Name="Root"/>
+  <Integer Name="StreamLostFrameCount"><Value>0</Value></Integer>)";
+
+/**
+ * @brief Describe a register the way the camera describes it to the computer.
+ * @param description Register to describe
+ * @param address Place of its first value in the memory
+ * @return Node of the register
+ */
+static std::string DescribeRegister(const Register& description, size_t address)
+{
+    const std::string sIndex = description.pszSelector == nullptr ? "" : std::format("<pIndex Offset=\"{}\">{}</pIndex>", REGISTER_SIZE, description.pszSelector);
+    const std::string sPlace = std::format("<Address>{}</Address>{}<Length>{}</Length><AccessMode>RW</AccessMode><pPort>Device</pPort>", address, sIndex, REGISTER_SIZE);
+    return description.bFloat ? std::format("<FloatReg Name=\"{}\">{}<Endianess>LittleEndian</Endianess></FloatReg>", description.pszName, sPlace)
+                              : std::format("<IntReg Name=\"{}\">{}<Sign>Unsigned</Sign><Endianess>LittleEndian</Endianess></IntReg>", description.pszName, sPlace);
+}
+
 static std::string GetCameraDocument(const std::optional<std::string>& missingNode)
 {
-    // Renamed instead of cut out, because the category of the saved settings refers to nodes by name.
-    const std::string sNodes = missingNode.has_value() ? std::regex_replace(CAMERA_NODES, std::regex{*missingNode}, "Other$&") : CAMERA_NODES;
-    return DOCUMENT_START + sNodes + DOCUMENT_END;
+    std::string sNodes = CAMERA_NODES;
+    for (size_t i = 0; i < REGISTERS.size(); ++i)
+    {
+        sNodes += DescribeRegister(REGISTERS.at(i), i * REGISTERS_PER_SETTING * REGISTER_SIZE);
+    }
+    // Renamed instead of cut out, because other nodes refer to it by name.
+    return DOCUMENT_START + (missingNode ? std::regex_replace(sNodes, std::regex{*missingNode}, "Other$&") : sNodes) + DOCUMENT_END;
+}
+
+/**
+ * @brief Get the memory of a camera that has just been switched on.
+ * @return Bytes of all registers
+ */
+static std::vector<uint8_t> MakeMemory()
+{
+    std::vector<uint8_t> memory(REGISTERS.size() * REGISTERS_PER_SETTING * REGISTER_SIZE);
+    for (size_t i = 0; i < REGISTERS.size(); ++i)
+    {
+        const Register& description = REGISTERS.at(i);
+        for (size_t position = 0; position < description.valuesAtStart.size(); ++position)
+        {
+            const double value = description.valuesAtStart.at(position);
+            const uint64_t bits = description.bFloat ? std::bit_cast<uint64_t>(value) : static_cast<uint64_t>(value);
+            std::memcpy(&memory.at((i * REGISTERS_PER_SETTING + position) * REGISTER_SIZE), &bits, REGISTER_SIZE);
+        }
+    }
+    return memory;
 }
 
 static uint32_t ToNumber(const std::string& sAddress)
@@ -131,12 +245,51 @@ std::vector<uint8_t> GetPixels(const StApi::IStImage& image)
     return {pFirst, pFirst + image.GetImageLinePitch() * image.GetImageHeight()};
 }
 
+/**
+ * @brief Way to the registers of the camera, which GenApi uses to read and write its settings.
+ */
+class CFakeCamera::CRegisterPort final : public GenApi::IPort
+{
+public:
+    /**
+     * @param memory Registers, which must outlive the port
+     * @param onAccess Runs before each access, such as code that throws
+     */
+    CRegisterPort(std::vector<uint8_t>& memory, std::function<void()> onAccess)
+        : m_memory(memory),
+          m_onAccess(std::move(onAccess))
+    {
+    }
+
+    GenApi::EAccessMode GetAccessMode() const override
+    {
+        return GenApi::RW;
+    }
+
+    void Read(void* pBuffer, int64_t address, int64_t length) override
+    {
+        m_onAccess();
+        std::memcpy(pBuffer, &m_memory.at(static_cast<size_t>(address)), static_cast<size_t>(length));
+    }
+
+    void Write(const void* pBuffer, int64_t address, int64_t length) override
+    {
+        m_onAccess();
+        std::memcpy(&m_memory.at(static_cast<size_t>(address)), pBuffer, static_cast<size_t>(length));
+    }
+
+private:
+    std::vector<uint8_t>& m_memory;
+    std::function<void()> m_onAccess;
+};
+
 CFakeCamera::CFakeCamera(const std::string& sSerialNumber, const std::string& sHostAddress, const std::optional<std::string>& missingNode)
     : m_pImage(StApi::CreateIStImageBuffer())
 {
     m_interfaceNodes._LoadXMLFromString((std::string{DOCUMENT_START} + INTERFACE_NODES + DOCUMENT_END).c_str());
-    m_cameraNodes._LoadXMLFromString(GetCameraDocument(missingNode).c_str());
+    SwitchOn(missingNode);
     m_connectionNodes._LoadXMLFromString((std::string{DOCUMENT_START} + CONNECTION_NODES + DOCUMENT_END).c_str());
+    m_streamNodes._LoadXMLFromString((std::string{DOCUMENT_START} + STREAM_NODES + DOCUMENT_END).c_str());
     GenApi::CIntegerPtr{GetNode(GEV_INTERFACE_SUBNET_IP_ADDRESS)}->SetValue(ToNumber(sHostAddress));
 
     ON_CALL(m_deviceInfo, GetSerialNumber).WillByDefault(Return(sSerialNumber.c_str()));
@@ -183,6 +336,11 @@ void CFakeCamera::SetOnSearch(std::function<void()> onSearch)
 void CFakeCamera::SetOnRead(std::function<void()> onRead)
 {
     m_onRead = std::move(onRead);
+}
+
+void CFakeCamera::SetOnImageRead(std::function<void()> onImageRead)
+{
+    m_onImageRead = std::move(onImageRead);
 }
 
 void CFakeCamera::SetOnWrite(const std::string& sName, std::function<void()> onWrite)
@@ -239,6 +397,29 @@ void CFakeCamera::FailToStopReceivingOnce(const std::string& sCause)
 void CFakeCamera::LockSetting(const std::string& sName)
 {
     GetNode(sName)->ImposeAccessMode(GenApi::RO);
+}
+
+void CFakeCamera::ChangeSetting(const std::string& sName, const std::string& sValue)
+{
+    // The computer may have written settings since the last call.
+    m_ownNodes._InvalidateNodes();
+    const GenApi::CValuePtr pSetting{m_ownNodes._GetNode(sName.c_str())};
+    pSetting->FromString(sValue.c_str());
+}
+
+void CFakeCamera::StopAnswering() noexcept
+{
+    m_bAnswering = false;
+}
+
+std::chrono::duration<double> CFakeCamera::GetTimeWaited() const noexcept
+{
+    return m_timeWaited;
+}
+
+void CFakeCamera::SetLostFrameCount(int64_t count)
+{
+    GenApi::CIntegerPtr{GetNode(STREAM_LOST_FRAME_COUNT)}->SetValue(count);
 }
 
 std::string CFakeCamera::GetSetting(const std::string& sName) const
@@ -301,7 +482,7 @@ int CFakeCamera::GetBuffersInUse() const noexcept
 
 GenApi::CNodePtr CFakeCamera::GetNode(const std::string& sName) const
 {
-    for (const GenApi::CNodeMapRef* pNodes : {&m_interfaceNodes, &m_cameraNodes, &m_connectionNodes})
+    for (const GenApi::CNodeMapRef* pNodes : {&m_interfaceNodes, &m_cameraNodes, &m_connectionNodes, &m_streamNodes})
     {
         if (GenApi::INode* pNode = pNodes->_GetNode(sName.c_str()))
         {
@@ -311,11 +492,36 @@ GenApi::CNodePtr CFakeCamera::GetNode(const std::string& sName) const
     throw std::invalid_argument("the fake camera has no node named " + sName);
 }
 
+void CFakeCamera::SwitchOn(const std::optional<std::string>& missingNode)
+{
+    m_registers = MakeMemory();
+    m_pComputerAccess = std::make_unique<CRegisterPort>(m_registers, [this] { Answer(); });
+    m_pOwnAccess = std::make_unique<CRegisterPort>(m_registers, [] {});
+
+    const std::string sDocument = GetCameraDocument(missingNode);
+    m_cameraNodes._LoadXMLFromString(sDocument.c_str());
+    m_cameraNodes._Connect(m_pComputerAccess.get());
+    m_ownNodes._LoadXMLFromString(sDocument.c_str());
+    m_ownNodes._Connect(m_pOwnAccess.get());
+}
+
+void CFakeCamera::Answer()
+{
+    if (m_bAnswering)
+    {
+        return;
+    }
+    const std::chrono::duration<double, std::micro> timeout{GenApi::CFloatPtr{GetNode(LINK_COMMAND_TIMEOUT)}->GetValue()};
+    m_timeWaited += timeout * (1 + GenApi::CIntegerPtr{GetNode(LINK_COMMAND_RETRY_COUNT)}->GetValue());
+    throw StApi::CStGenTLErrorException(STGENTL_NAMESPACE::GC_ERR_TIMEOUT, "GCReadPort", "The camera does not answer.", __FILE__, __LINE__, "GenTLErrorException");
+}
+
 void CFakeCamera::ConnectMocks()
 {
     ON_CALL(m_interfacePort, GetINodeMap).WillByDefault(Return(m_interfaceNodes._Ptr));
     ON_CALL(m_cameraPort, GetINodeMap).WillByDefault(Return(m_cameraNodes._Ptr));
     ON_CALL(m_connectionPort, GetINodeMap).WillByDefault(Return(m_connectionNodes._Ptr));
+    ON_CALL(m_streamPort, GetINodeMap).WillByDefault(Return(m_streamNodes._Ptr));
 
     ON_CALL(m_interface, GetIStPort).WillByDefault(Return(&m_interfacePort));
     ON_CALL(m_interface, GetIStInterfaceInfo).WillByDefault(Return(&m_interfaceInfo));
@@ -332,20 +538,26 @@ void CFakeCamera::ConnectMocks()
     ON_CALL(m_device, GetLocalIStPort).WillByDefault(Return(&m_connectionPort));
     ON_CALL(m_device, CreateIStDataStream).WillByDefault(Return(&m_dataStream));
     ON_CALL(m_device, AcquisitionStart).WillByDefault([this] {
+        Answer();
         ++m_iStartCount;
         RecordCommand("AcquisitionStart");
     });
-    ON_CALL(m_device, AcquisitionStop).WillByDefault([this] { RecordCommand("AcquisitionStop"); });
+    ON_CALL(m_device, AcquisitionStop).WillByDefault([this] {
+        Answer();
+        RecordCommand("AcquisitionStop");
+    });
     ON_CALL(m_device, Release).WillByDefault([this] {
         RecordCommand("Release");
         m_bConnected = false;
     });
 
     ConnectStreamMocks();
+    ConnectBufferMocks();
 }
 
 void CFakeCamera::ConnectStreamMocks()
 {
+    ON_CALL(m_dataStream, GetIStPort).WillByDefault(Return(&m_streamPort));
     ON_CALL(m_dataStream, RegisterCallback).WillByDefault([this](StApi::IStCallback* pCallback) {
         m_pCallback = pCallback;
         return pCallback;
@@ -369,6 +581,10 @@ void CFakeCamera::ConnectStreamMocks()
         }
         m_bReceiving = false;
     });
+}
+
+void CFakeCamera::ConnectBufferMocks()
+{
     ON_CALL(m_dataStream, RetrieveBuffer).WillByDefault([this] {
         ++m_iBuffersInUse;
         return &m_buffer;
@@ -379,7 +595,13 @@ void CFakeCamera::ConnectStreamMocks()
         FillImage(UINT8_MAX);
     });
     ON_CALL(m_buffer, GetIStStreamBufferInfo).WillByDefault(Return(&m_bufferInfo));
-    ON_CALL(m_buffer, GetIStImage).WillByDefault([this] { return m_pImage->GetIStImage(); });
+    ON_CALL(m_buffer, GetIStImage).WillByDefault([this] {
+        if (m_onImageRead)
+        {
+            m_onImageRead();
+        }
+        return m_pImage->GetIStImage();
+    });
 }
 
 void CFakeCamera::Search()
@@ -486,6 +708,7 @@ void CFakeCamera::AnnounceImage(uint64_t frameID)
 {
     ON_CALL(m_bufferInfo, IsImagePresent).WillByDefault(Return(true));
     ON_CALL(m_bufferInfo, GetFrameID).WillByDefault(Return(frameID));
+    ON_CALL(m_bufferInfo, GetTimestampNS).WillByDefault(Return(frameID * FRAME_INTERVAL_NS));
     AnnounceBuffer();
 }
 
