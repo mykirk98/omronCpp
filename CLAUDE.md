@@ -72,6 +72,7 @@ devices/             # C++23 camera and light control (see devices/CLAUDE.md)
 visionInspector/     # C++23 inspection program; each folder is one CMake target
 ├── inspection/      # Judgement and references, calculated with OpenCV
 ├── usecase/         # What the program does, and the interfaces (`I*.h`) to everything outside it
+├── cameraUsecase/   # What the camera workspace does, and the interfaces to everything outside it
 ├── storage/         # Image, reference, settings and result files
 ├── system/          # Clock, folders, log file
 ├── light/           # Virtual light, which sends nothing to any device

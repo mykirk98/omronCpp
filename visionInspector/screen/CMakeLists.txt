@@ -21,4 +21,4 @@ qt_add_qml_module(visionScreen
 # Run moc again after every configure. Make only watches the files of the last run, so a class with Q_OBJECT that is added later would get no generated code.
 file(REMOVE "${CMAKE_CURRENT_BINARY_DIR}/visionScreen_autogen/timestamp")
 target_include_directories(visionScreen PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
-target_link_libraries(visionScreen PUBLIC visionUsecase Qt6::Quick)
+target_link_libraries(visionScreen PUBLIC visionUsecase visionCameraUsecase Qt6::Quick)
