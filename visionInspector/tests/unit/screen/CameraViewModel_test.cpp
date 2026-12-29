@@ -184,6 +184,29 @@ TEST_F(CCameraViewModelTest, shouldForgetTheCamerasWhenItSearchesAgain)
     EXPECT_EQ(m_iSearches, 2);
 }
 
+TEST_F(CCameraViewModelTest, shouldSearchOnceWhenNobodySearchedBefore)
+{
+    m_viewModel.FindOnce();
+    EXPECT_EQ(GetShown(m_viewModel), "searching nothing");
+    FinishSearches();
+    EXPECT_EQ(GetShown(m_viewModel), "2MP_1*, 12MP_2, MODEL-5 (SERIAL3)");
+
+    m_viewModel.FindOnce();
+    EXPECT_FALSE(m_viewModel.IsSearching());
+    EXPECT_EQ(m_iSearches, 1);
+}
+
+TEST_F(CCameraViewModelTest, shouldNotSearchOnceMoreWhenAnotherSearchFoundNoCamera)
+{
+    m_gateway.SetFindResult({});
+    EnterLiveMode();
+
+    m_viewModel.FindOnce();
+
+    EXPECT_FALSE(m_viewModel.IsSearching());
+    EXPECT_EQ(m_iSearches, 1);
+}
+
 TEST_F(CCameraViewModelTest, shouldSearchWhileTheJobThreadIsBusy)
 {
     std::atomic<bool> bBusy = true;
@@ -278,6 +301,39 @@ TEST_F(CCameraViewModelTest, shouldWaitForTheRunningSearchWhenTheModeIsTheLiveOn
     FinishSearches();
 
     EXPECT_EQ(m_iSearches, 1);
+    EXPECT_THAT(GetNotice(), StartsWith(NOT_FOUND));
+}
+
+TEST_F(CCameraViewModelTest, shouldNotTellAboutASearchThatEndsDuringAnInspection)
+{
+    EnterLiveMode();
+    m_gateway.SetFindResult({});
+    HoldSearches();
+    m_viewModel.Find();
+
+    m_viewModel.SetInspecting(true);
+    FinishSearches();
+    EXPECT_EQ(GetShown(m_viewModel), "nothing");
+    EXPECT_FALSE(m_notice.IsVisible());
+
+    m_gateway.SetOnFind([](const std::stop_token&) { throw std::runtime_error{"broken"}; });
+    m_viewModel.Find();
+    FinishSearches();
+    EXPECT_FALSE(m_viewModel.IsSearching());
+    EXPECT_FALSE(m_notice.IsVisible());
+}
+
+TEST_F(CCameraViewModelTest, shouldTellAboutASearchThatEndsAfterTheInspection)
+{
+    EnterLiveMode();
+    m_viewModel.SetInspecting(true);
+    m_gateway.SetFindResult({});
+    HoldSearches();
+    m_viewModel.Find();
+
+    m_viewModel.SetInspecting(false);
+    FinishSearches();
+
     EXPECT_THAT(GetNotice(), StartsWith(NOT_FOUND));
 }
 

@@ -56,6 +56,11 @@ void CCameraViewModel::SetLiveMode(bool bLive)
     }
 }
 
+void CCameraViewModel::SetInspecting(bool bInspecting)
+{
+    m_bInspecting = bInspecting;
+}
+
 // The jobs below touch no member that changes and only queue copies, which Qt hands over in their order and drops when
 // this object is destroyed first.
 
@@ -67,6 +72,7 @@ void CCameraViewModel::Find()
     }
 
     m_bSearching = true;
+    m_bSearched = true;
     m_cameras.clear();
     m_selectedIndex.reset();
     const CJobThread::Job job = [this, lastSerialNumber = m_lastSerialNumber](const std::stop_token& stopToken) {
@@ -75,6 +81,14 @@ void CCameraViewModel::Find()
     };
     m_searchThread.Post(job, [this] { QueueOnScreen([this] { FailSearch(); }); });
     emit Changed();
+}
+
+void CCameraViewModel::FindOnce()
+{
+    if (!m_bSearched)
+    {
+        Find();
+    }
 }
 
 void CCameraViewModel::Select(int iIndex)
@@ -135,7 +149,7 @@ void CCameraViewModel::FinishSearch(const CameraSearchOutcome& outcome)
     {
         m_notice.ClearCameraNotFound();
     }
-    else if (m_bLive)
+    else if (IsResultAwaited())
     {
         m_notice.Show(*outcome.notice);
     }
@@ -146,11 +160,16 @@ void CCameraViewModel::FailSearch()
     m_bSearching = false;
     emit Changed();
 
-    // In the dataset mode it would sound as if the work of that mode had stopped.
-    if (m_bLive)
+    if (IsResultAwaited())
     {
         ShowUnexpectedError();
     }
+}
+
+bool CCameraViewModel::IsResultAwaited() const noexcept
+{
+    // In the dataset mode and during an inspection, an error would sound as if the work there had stopped.
+    return m_bLive && !m_bInspecting;
 }
 
 void CCameraViewModel::SelectLast()

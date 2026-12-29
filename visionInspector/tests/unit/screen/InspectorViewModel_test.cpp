@@ -70,6 +70,8 @@
 #include "SettingsKeeper.h"
 #include "Startup.h"
 #include "StorageFailure.h"
+#include "Workspace.h"
+#include "WorkspaceViewModel.h"
 
 using testing::Each;
 using testing::ElementsAre;
@@ -351,7 +353,8 @@ protected:
     CNoticeViewModel m_notice;
     CCameraViewModel m_cameras{m_jobThread, m_searchThread, {.pSearch = m_bCameraSdk ? &m_cameraSearch : nullptr, .settings = m_settings}, m_notice, LOG_FILE};
     CReferenceViewModel m_reference{m_jobThread, m_creation, LOG_FILE};
-    const InspectorParts m_parts{.datasetList = m_list, .liveList = m_liveList, .selection = m_selection, .notice = m_notice, .cameras = m_cameras, .reference = m_reference};
+    CWorkspaceViewModel m_workspace{m_jobThread, m_settings, m_cameras, m_bCameraSdk};
+    const InspectorParts m_parts{.datasetList = m_list, .liveList = m_liveList, .selection = m_selection, .notice = m_notice, .cameras = m_cameras, .reference = m_reference, .workspace = m_workspace};
     CInspectorViewModel m_viewModel{m_jobThread, m_useCases, m_parts, m_bCameraSdk, LOG_FILE};
 };
 
@@ -1446,6 +1449,23 @@ TEST_F(CInspectorViewModelLiveTest, shouldStartInTheModeOfTheLastTime)
     EXPECT_EQ(GetStatus(), "");
 }
 
+TEST_F(CInspectorViewModelLiveTest, shouldStartInTheWorkspaceOfTheLastTime)
+{
+    m_settingsRepository.SetLoadResult(Settings{.mode = Mode::Live, .datasetFolder = std::nullopt, .cameraSerial = std::nullopt, .sensitivity = {}, .workspace = Workspace::Camera});
+    std::atomic<int> iSearches = 0;
+    m_cameraGateway.SetOnFind([&iSearches](const std::stop_token&) { ++iSearches; });
+
+    m_viewModel.StartUp();
+    EXPECT_FALSE(m_workspace.IsCamera());
+    FinishJobs();
+
+    EXPECT_TRUE(m_workspace.IsCamera());
+    // The live mode, which is behind it, asks for the cameras too.
+    EXPECT_TRUE(m_viewModel.IsLiveMode());
+    EXPECT_EQ(iSearches, 1);
+    EXPECT_THAT(m_settingsRepository.GetSaves(), IsEmpty());
+}
+
 TEST_F(CInspectorViewModelLiveTest, shouldKeepTheModeThatWasChosenBeforeTheStartEnded)
 {
     LeaveIn(Mode::Dataset);
@@ -1712,6 +1732,33 @@ TEST_F(CInspectorViewModelLiveTest, shouldInspectTheFolderDuringTheSearch)
     EXPECT_FALSE(m_notice.IsVisible());
 }
 
+TEST_F(CInspectorViewModelLiveTest, shouldKeepTellingAboutTheFolderWhenTheCameraWorkspaceSearches)
+{
+    StartUpWithImages({"1.png"});
+    CGate inspectionGate;
+    HoldAt("1.png", inspectionGate);
+    CGate searchGate;
+    HoldSearchAt(searchGate);
+    m_viewModel.Start();
+    inspectionGate.WaitForJob();
+
+    m_workspace.Show(true);
+    searchGate.WaitForJob();
+    EXPECT_EQ(GetStatus(), "검사 중");
+    EXPECT_EQ(GetButtons(m_viewModel), "stop");
+
+    inspectionGate.Open();
+    FinishJobsDuringSearch();
+    EXPECT_TRUE(m_cameras.IsSearching());
+    EXPECT_EQ(GetStatus(), "검사를 마쳤습니다.");
+    EXPECT_EQ(GetButtons(m_viewModel), "mode live folder start settings save");
+
+    searchGate.Open();
+    FinishJobs();
+    EXPECT_FALSE(m_cameras.IsSearching());
+    EXPECT_EQ(GetStatus(), "검사를 마쳤습니다.");
+}
+
 TEST_F(CInspectorViewModelLiveTest, shouldNotCountTheCamerasInTheDatasetMode)
 {
     StartUp();
@@ -1968,6 +2015,50 @@ TEST_F(CInspectorViewModelCaptureTest, shouldShowEachImageUntilAPersonSelectsOne
     // The image that was being captured at the stop is there too.
     EXPECT_EQ(GetSummary(), "찍은 이미지 4장 · 판정 안 함 4");
     EXPECT_EQ(m_selection.GetIndex(), 0);
+}
+
+TEST_F(CInspectorViewModelCaptureTest, shouldKeepTellingAboutTheCaptureDuringASearch)
+{
+    std::vector<CGate> gates(1);
+    HoldImages(gates);
+    m_viewModel.Start();
+    WaitForImage(gates[0]);
+
+    m_cameras.Find();
+    EXPECT_EQ(GetStatus(), "촬영 중 · 이미지 저장: " + CAPTURE_FOLDER);
+    WaitForJobs(m_searchThread);
+    QCoreApplication::processEvents();
+
+    EXPECT_FALSE(m_cameras.IsSearching());
+    EXPECT_EQ(GetStatus(), "촬영 중 · 이미지 저장: " + CAPTURE_FOLDER);
+    EXPECT_EQ(m_cameras.GetSelected(), CAMERA_1);
+    m_viewModel.Stop();
+    gates[0].Open();
+    FinishJobs();
+    EXPECT_EQ(GetStatus(), CAPTURE_STOPPED);
+}
+
+TEST_F(CInspectorViewModelCaptureTest, shouldTellThatThereIsNoCameraOnlyWhenItDoesNotCapture)
+{
+    std::vector<CGate> gates(1);
+    HoldImages(gates);
+    m_viewModel.Start();
+    WaitForImage(gates[0]);
+    m_cameraGateway.SetFindResult({});
+
+    m_cameras.Find();
+    WaitForJobs(m_searchThread);
+    QCoreApplication::processEvents();
+    EXPECT_FALSE(m_cameras.IsSearching());
+    EXPECT_FALSE(m_notice.IsVisible());
+
+    m_viewModel.Stop();
+    gates[0].Open();
+    FinishJobs();
+    EXPECT_FALSE(m_notice.IsVisible());
+    m_cameras.Find();
+    FinishJobs();
+    EXPECT_EQ(GetNotice(), CAMERA_NOT_FOUND);
 }
 
 TEST_F(CInspectorViewModelCaptureTest, shouldHearAStopRightAfterTheStart)

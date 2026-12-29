@@ -2,9 +2,10 @@ pragma Singleton
 
 import QtQuick
 
-// The colors of the verdicts, and the colors and fonts that several files use. They come from docs/inspection/mockup.html.
+// The colors of the verdicts, and the colors and fonts that several files use. They come from docs/inspection/mockup.html and docs/camera/mockup.html.
 QtObject {
     readonly property color accent: "#2563eb"
+    readonly property color chrome: "#f4f5f7"
     readonly property color controlLine: "#bfc4cd"
     readonly property color errorBackground: "#fdeceb"
     readonly property color errorInk: "#8c1d15"
@@ -24,6 +25,9 @@ QtObject {
     readonly property color shade: "#7314171c"
     readonly property color view: "#14171c"
     readonly property color viewText: "#aab2bd"
+    readonly property color warningBackground: "#fff5d9"
+    readonly property color warningInk: "#684700"
+    readonly property color warningLine: "#e3b541"
 
     readonly property string fixedWidthFont: Qt.platform.os === "osx" ? "Menlo" : "monospace"
     readonly property int smallText: 12

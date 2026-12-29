@@ -9,6 +9,7 @@ Window {
     required property NoticeViewModel notice
     required property ReferenceViewModel reference
     required property SelectionViewModel selection
+    required property WorkspaceViewModel workspace
 
     // This signal begins with a capital letter, for which QML has no handlers.
     Component.onCompleted: inspector.ReadyToQuit.connect(close)
@@ -22,16 +23,34 @@ Window {
     // Together with a title bar this is still less than 800.
     minimumHeight: 760
     minimumWidth: 1280
-    title: "검사 프로그램"
+    title: "VisionInspector"
     visible: true
     width: 1320
 
     InspectWorkspace {
+        id: inspectWorkspace
+
         anchors.fill: parent
         cameras: root.cameras
+        // An item that is not visible would keep the focus and get the keys.
+        enabled: !root.workspace.camera
         inspector: root.inspector
         notice: root.notice
         reference: root.reference
         selection: root.selection
+        switchWidth: workspaceSwitch.width
+        visible: !root.workspace.camera
+    }
+
+    // In front of the tool bar of the workspace.
+    WorkspaceSwitch {
+        id: workspaceSwitch
+
+        // There is nothing in the camera workspace yet.
+        cameraNotice: false
+        enabled: !inspectWorkspace.windowOpen
+        inspectNotice: root.notice.visible
+        objectName: "workspaceSwitch"
+        workspace: root.workspace
     }
 }

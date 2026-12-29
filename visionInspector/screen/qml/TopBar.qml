@@ -10,44 +10,17 @@ Rectangle {
 
     required property CameraViewModel cameras
     required property InspectorViewModel inspector
+    // Room at the beginning for the buttons that change the workspace.
+    required property real switchWidth
 
     signal folderRequested
 
-    color: "#f4f5f7"
+    color: Theme.chrome
     implicitHeight: 50
 
     component Label: Text {
         color: Theme.muted
         font.pixelSize: Theme.text
-    }
-
-    component ModeButton: Button {
-        id: modeButton
-
-        property int leftRadius: 0
-        property int rightRadius: 0
-        required property bool selected
-
-        font.pixelSize: Theme.text
-        horizontalPadding: 13
-        implicitHeight: 30
-        opacity: enabled ? 1 : 0.45
-
-        background: Rectangle {
-            border.color: Theme.accent
-            border.width: modeButton.visualFocus ? 2 : 0
-            bottomLeftRadius: modeButton.leftRadius
-            bottomRightRadius: modeButton.rightRadius
-            color: modeButton.selected ? Theme.ink : Theme.panel
-            topLeftRadius: modeButton.leftRadius
-            topRightRadius: modeButton.rightRadius
-        }
-        contentItem: Text {
-            color: modeButton.selected ? "white" : Theme.ink
-            font: modeButton.font
-            text: modeButton.text
-            verticalAlignment: Text.AlignVCenter
-        }
     }
 
     component CameraBox: ComboBox {
@@ -123,7 +96,7 @@ Rectangle {
     RowLayout {
         anchors {
             fill: parent
-            leftMargin: 12
+            leftMargin: root.switchWidth
             rightMargin: 12
         }
         spacing: 8
@@ -145,7 +118,7 @@ Rectangle {
                 x: 1
                 y: 1
 
-                ModeButton {
+                ChoiceButton {
                     enabled: root.inspector.canChangeMode
                     leftRadius: 6
                     objectName: "datasetButton"
@@ -161,7 +134,7 @@ Rectangle {
                     width: 1
                 }
 
-                ModeButton {
+                ChoiceButton {
                     enabled: root.inspector.canEnterLive
                     objectName: "liveButton"
                     rightRadius: 6

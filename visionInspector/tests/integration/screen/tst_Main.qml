@@ -21,6 +21,12 @@ Item {
         Main {}
     }
 
+    Component {
+        id: workspaceSwitch
+
+        WorkspaceSwitch {}
+    }
+
     TestCase {
         id: testCase
 
@@ -89,6 +95,11 @@ Item {
             return setup.GetTexts(root.window.contentItem).includes(text);
         }
 
+        // Count the places in the window that show a text.
+        function countTexts(text) {
+            return setup.GetTexts(root.window.contentItem).filter(shown => shown === text).length;
+        }
+
         // Change to the live mode and wait until the search for cameras has ended.
         function enterLiveMode() {
             click("liveButton");
@@ -125,8 +136,176 @@ Item {
         function test_shouldTellWhyThereIsNoLiveMode() {
             start("", "");
 
-            verify(shows("카메라 SDK가 없습니다"));
+            verify(setup.GetTexts(find("topBar")).includes("카메라 SDK가 없습니다"));
             verify(!find("liveButton").enabled);
+        }
+
+        function test_shouldChangeTheWorkspaceAtTheTopOfTheWindow() {
+            start(root.folder, "금속 너트", true);
+            inspectAll();
+            compare(root.window.title, "VisionInspector");
+            compare(setup.GetTexts(find("workspaceSwitch")), ["카메라", "검사"]);
+            verify(!root.window.workspace.camera);
+            verify(find("inspectWorkspaceButton").selected);
+            verify(!find("cameraWorkspaceButton").selected);
+            save("inspect-workspace");
+
+            click("cameraWorkspaceButton");
+            verify(root.window.workspace.camera);
+            verify(find("cameraWorkspaceButton").selected);
+            verify(!find("inspectWorkspaceButton").selected);
+            compare(setup.GetTexts(root.window.contentItem), ["카메라", "검사"]);
+            waitFor(() => root.window.cameras.names.length === 2);
+            save("camera-workspace");
+
+            click("inspectWorkspaceButton");
+            verify(!root.window.workspace.camera);
+            verify(shows(root.folder));
+            verify(shows("검사를 마쳤습니다."));
+        }
+
+        // Let the program get the keys, which go to the window that has the test in it.
+        function typeInWindow() {
+            testCase.parent = root.window.contentItem;
+            root.window.requestActivate();
+            tryVerify(() => root.window.active);
+        }
+
+        function test_shouldNotTypeIntoTheWorkspaceThatIsHidden() {
+            start(root.folder, "금속 너트", true);
+            typeInWindow();
+            find("startButton").forceActiveFocus(Qt.TabFocusReason);
+
+            click("cameraWorkspaceButton");
+            keyClick(Qt.Key_Space);
+            verify(!root.window.inspector.inspecting);
+
+            // The keys are for the same button again when it is there again.
+            click("inspectWorkspaceButton");
+            keyClick(Qt.Key_Space);
+            verify(root.window.inspector.inspecting);
+        }
+
+        function test_shouldAskBeforeItStopsAnInspectionThatIsHidden() {
+            start(root.folder, "금속 너트", true);
+            const dialog = findChild(root.window, "quitDialog");
+            inspectSome(3);
+            click("cameraWorkspaceButton");
+            typeInWindow();
+
+            root.window.close();
+            tryVerify(() => dialog.opened);
+            save("quit-question-elsewhere");
+            click("keepButton");
+            tryVerify(() => !dialog.visible);
+            verify(root.window.inspector.inspecting);
+
+            root.window.close();
+            tryVerify(() => dialog.opened);
+            keyClick(Qt.Key_Escape);
+            tryVerify(() => !dialog.visible);
+
+            root.window.close();
+            tryVerify(() => dialog.opened);
+            keyClick(Qt.Key_Tab);
+            verify(find("quitButton").activeFocus);
+            keyClick(Qt.Key_Space);
+            tryVerify(() => !dialog.visible);
+            setup.Continue();
+            waitFor(() => !root.window.visible);
+        }
+
+        function test_shouldTellWhyThereIsNoCameraWorkspace() {
+            start("", "");
+
+            compare(setup.GetTexts(find("workspaceSwitch")), ["카메라", "검사", "카메라 SDK가 없습니다"]);
+            verify(!find("cameraWorkspaceButton").enabled);
+            click("cameraWorkspaceButton");
+            verify(!root.window.workspace.camera);
+        }
+
+        function test_shouldNotChangeTheWorkspaceBehindAnotherWindow_data() {
+            return [
+                {
+                    "tag": "image folder",
+                    "name": "imageFolderDialog",
+                    "open": () => click("folderButton")
+                },
+                {
+                    "tag": "reference",
+                    "name": "referenceDialog",
+                    "open": () => click("createButton")
+                },
+                {
+                    "tag": "question whether to quit",
+                    "name": "quitDialog",
+                    "open": () => {
+                        inspectSome(3);
+                        root.window.close();
+                    }
+                }
+            ];
+        }
+
+        function test_shouldNotChangeTheWorkspaceBehindAnotherWindow(data) {
+            const buttons = ["cameraWorkspaceButton", "inspectWorkspaceButton"];
+            start(root.folder, "금속 너트", true);
+            const dialog = findChild(root.window, data.name);
+            verify(buttons.every(name => find(name).enabled));
+
+            data.open();
+            tryVerify(() => dialog.visible);
+            verify(!buttons.some(name => find(name).enabled));
+
+            dialog.close();
+            tryVerify(() => !dialog.visible);
+            verify(buttons.every(name => find(name).enabled));
+        }
+
+        function test_shouldTellAboutANoticeOfTheInspectionInTheOtherWorkspace() {
+            start(root.folder, "금속 너트", true);
+            inspectAll();
+            verify(shows("알림"));
+            compare(setup.FindItems(root.window.contentItem, "noticeDot").length, 0);
+
+            click("cameraWorkspaceButton");
+            compare(setup.FindItems(root.window.contentItem, "noticeDot").length, 1);
+            save("notice-elsewhere");
+        }
+
+        function test_shouldShowADotOnlyForANoticeThatIsNotOnTheScreen_data() {
+            return [
+                {
+                    "tag": "camera workspace",
+                    "camera": true,
+                    "with": "inspectWorkspaceButton",
+                    "without": "cameraWorkspaceButton"
+                },
+                {
+                    "tag": "inspection",
+                    "camera": false,
+                    "with": "cameraWorkspaceButton",
+                    "without": "inspectWorkspaceButton"
+                }
+            ];
+        }
+
+        function test_shouldShowADotOnlyForANoticeThatIsNotOnTheScreen(data) {
+            start("", "", true);
+            root.window.workspace.Show(data.camera);
+            const bar = createTemporaryObject(workspaceSwitch, root, {
+                "workspace": root.window.workspace,
+                "cameraNotice": true,
+                "inspectNotice": true
+            });
+            const countDots = name => setup.FindItems(findChild(bar, name), "noticeDot").length;
+
+            compare(countDots(data.with), 1);
+            compare(countDots(data.without), 0);
+
+            bar.cameraNotice = false;
+            bar.inspectNotice = false;
+            compare(countDots(data.with), 0);
         }
 
         function test_shouldShowOnlyWhatIsAboutTheMode() {
@@ -149,7 +328,7 @@ Item {
             verify(!shows("금속 너트"));
             verify(!shows("검사를 마쳤습니다."));
             // Below the images and in the status line.
-            compare(setup.GetTexts(root.window.contentItem).filter(text => text === "찍은 이미지 0장").length, 2);
+            compare(countTexts("찍은 이미지 0장"), 2);
             verify(shows("정답을 알 수 없어 비율은 계산하지 않습니다"));
             verify(!shows("불량을 잡은 비율"));
             save("live-first");
@@ -159,7 +338,8 @@ Item {
             verify(!root.window.inspector.liveMode);
             for (const name of ["cameraBox", "findButton"])
                 compare(setup.FindItems(root.window.contentItem, name).length, 0, name);
-            verify(!shows("카메라"));
+            // Only the button of the camera workspace is still called so.
+            compare(countTexts("카메라"), 1);
             verify(!shows("카메라 2대를 찾았습니다."));
             verify(shows(root.folder));
             verify(shows("검사 기준 · 데이터셋 모드용"));
@@ -178,7 +358,8 @@ Item {
             setup.HoldSearch();
             click("liveButton");
             waitFor(() => setup.IsWaiting());
-            verify(shows("카메라"));
+            // The button of the camera workspace, and what is before the box for a camera.
+            compare(countTexts("카메라"), 2);
             verify(shows("카메라를 찾는 중"));
             verify(shows("찍은 이미지가 없습니다"));
             verify(shows("카메라를 찾으면 여기에 찍은 이미지가 나옵니다."));
@@ -487,16 +668,19 @@ Item {
             tryVerify(() => dialog.opened);
         }
 
-        // Tell whether nothing in front of a button and no edge of the window hides the button.
+        // Tell whether nothing in front of a button, in whatever part of the window, and no edge of the window hides the button.
         function isInSight(button) {
-            const all = root.window.contentItem;
-            let part = button;
-            while (part.parent !== all)
-                part = part.parent;
+            return isInFront(button, 1, 1) && isInFront(button, button.width - 1, button.height - 1);
+        }
 
-            const first = button.mapToItem(all, 1, 1);
-            const last = button.mapToItem(all, button.width - 1, button.height - 1);
-            return all.childAt(first.x, first.y) === part && all.childAt(last.x, last.y) === part;
+        // Tell whether an item is what a person sees at one of its points. At each step the front item there is either around the item or hides it.
+        function isInFront(item, x, y) {
+            let front = root.window.contentItem;
+            while (front && front !== item) {
+                const point = item.mapToItem(front, x, y);
+                front = front.childAt(point.x, point.y);
+            }
+            return front === item;
         }
 
         // Every button is in sight, at least as wide as its text, and gets what the mouse presses.
@@ -551,7 +735,7 @@ Item {
             compare(find("message").lineCount, 2);
             save(`full-${data.tag}`);
 
-            checkButtons(["datasetButton", "liveButton", "folderButton", "startButton", "stopButton", "saveButton", "noticeButton", "sensitivitySlider", "reinspectButton", "createButton"]);
+            checkButtons(["cameraWorkspaceButton", "inspectWorkspaceButton", "datasetButton", "liveButton", "folderButton", "startButton", "stopButton", "saveButton", "noticeButton", "sensitivitySlider", "reinspectButton", "createButton"]);
             const verdict = find("verdictArea");
             verify(verdict.height >= 200, `${verdict.height} of ${verdict.contentHeight} are left for the verdict`);
         }
@@ -578,7 +762,7 @@ Item {
             const widthBefore = box.width;
             chooseCamera(1);
 
-            checkButtons(["datasetButton", "liveButton", "findButton", "startButton", "stopButton", "saveButton", "sensitivitySlider", "createButton"]);
+            checkButtons(["cameraWorkspaceButton", "inspectWorkspaceButton", "datasetButton", "liveButton", "findButton", "startButton", "stopButton", "saveButton", "sensitivitySlider", "createButton"]);
             verify(isInSight(box));
             compare(box.displayText, data.name);
             verify(shows(data.name));
@@ -632,7 +816,8 @@ Item {
         function test_shouldShortenLongPaths() {
             const long = "/images/<b>" + "a very long name ".repeat(30);
             setup.AddTestImages(getAddress(long));
-            start(long, "");
+            // Without the camera SDK, the texts that tell so take some of the room for the path.
+            start(long, "", true);
             inspectAll();
             setup.SetResultFolder(long, true);
             click("saveButton");
@@ -692,10 +877,7 @@ Item {
             start(root.folder, "금속 너트");
             const dialog = findChild(root.window, "quitDialog");
             inspectSome(3);
-            // The keys go to the window that has the test in it.
-            testCase.parent = root.window.contentItem;
-            root.window.requestActivate();
-            tryVerify(() => root.window.active);
+            typeInWindow();
 
             root.window.close();
             tryVerify(() => dialog.opened);

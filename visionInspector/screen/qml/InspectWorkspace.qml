@@ -11,6 +11,10 @@ Item {
     required property NoticeViewModel notice
     required property ReferenceViewModel reference
     required property SelectionViewModel selection
+    // Room at the beginning of the tool bar for the buttons that change the workspace.
+    required property real switchWidth
+    // Whether one of the windows is open that belong to this workspace.
+    readonly property bool windowOpen: folderDialog.visible || quitDialog.visible || referenceDialog.visible
 
     // Write a path as an address, in which some characters have a meaning of their own.
     function getAddress(path: string): url {
@@ -28,6 +32,8 @@ Item {
 
         cameras: root.cameras
         inspector: root.inspector
+        objectName: "topBar"
+        switchWidth: root.switchWidth
         width: parent.width
 
         onFolderRequested: folderDialog.open()
@@ -183,6 +189,8 @@ Item {
     }
 
     QuitDialog {
+        id: quitDialog
+
         inspector: root.inspector
         objectName: "quitDialog"
     }

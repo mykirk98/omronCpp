@@ -33,6 +33,7 @@ class CResultExport;
 class CSelectionViewModel;
 class CSettingsKeeper;
 class CStartup;
+class CWorkspaceViewModel;
 struct CaptureOutcome;
 struct FolderSelectionOutcome;
 struct InspectionOutcome;
@@ -65,6 +66,7 @@ struct InspectorParts
     CNoticeViewModel& notice;          ///< Notice at the top
     CCameraViewModel& cameras;         ///< Cameras of the live mode, and the search for them
     CReferenceViewModel& reference;    ///< Reference, and the window that makes a new one
+    CWorkspaceViewModel& workspace;    ///< Workspace that the window shows
 };
 
 /**
