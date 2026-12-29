@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstddef>
+#include <string>
 
 #include <opencv2/core.hpp>
 
@@ -14,6 +15,15 @@ struct Brightness
 
     std::array<double, BIN_COUNT> shares{}; ///< Share of the pixels in each bin from dark to bright, which add up to 1
     double clippedShare = 0.0;              ///< Share of the pixels that are as bright as a pixel can be, from 0 to 1
+};
+
+/**
+ * @brief The brightness of an image together with the camera that it came from.
+ */
+struct CameraBrightness
+{
+    std::string sSerialNumber; ///< Serial number of the camera
+    Brightness brightness;     ///< Brightness of the image
 };
 
 /**
