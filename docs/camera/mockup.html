@@ -1,0 +1,607 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>카메라 작업 공간 화면 시안</title>
+<style>
+:root {
+  --page: #e8eaee; --ink: #1b2230; --muted: #5d6878; --faint: #8a94a3; --line: #d3d7de;
+  --panel: #ffffff; --chrome: #f4f5f7; --accent: #2563eb; --view: #14171c;
+  --ok: #1c8a4a; --ok-bg: #e3f4ea; --ng: #cf362b; --ng-bg: #fde9e7; --none: #667085; --none-bg: #eceef2;
+  --warn-bg: #fff5d9; --warn-line: #e3b541; --warn-ink: #684700;
+  --err-bg: #fdeceb; --err-line: #e59c96; --err-ink: #8c1d15;
+  --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--page); color: var(--ink); padding: 22px 28px 48px;
+  font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif;
+}
+h1 { font-size: 20px; margin: 0 0 4px; }
+.lead { margin: 0; color: var(--muted); max-width: 1100px; }
+code { font: 12px var(--mono); background: #dfe2e8; padding: 1px 5px; border-radius: 4px; }
+
+/* 시안 상태를 바꾸는 단추 (프로그램의 일부가 아니다) */
+.states { display: flex; flex-wrap: wrap; gap: 8px 22px; margin: 16px 0 14px; align-items: center; }
+.states .group { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.states .glabel { font-size: 12px; color: var(--muted); margin-right: 2px; }
+.chip {
+  font: inherit; font-size: 13px; padding: 5px 11px; border-radius: 999px; cursor: pointer;
+  border: 1px solid var(--line); background: #fff; color: var(--ink);
+}
+.chip[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; }
+
+/* 프로그램 창 */
+.window {
+  position: relative; min-width: 1080px; max-width: 1320px; height: clamp(716px, calc(100vh - 170px), 800px);
+  background: var(--chrome); border: 1px solid #b9bec7; border-radius: 10px; overflow: hidden;
+  box-shadow: 0 18px 40px rgba(20, 25, 35, .18); font-size: 13px;
+  display: grid; grid-template-rows: 34px 50px auto minmax(0, 1fr) 106px 28px;
+}
+.titlebar { grid-row: 1; } .toolbar { grid-row: 2; } .banner { grid-row: 3; }
+.main { grid-row: 4; } .strip { grid-row: 5; } .status { grid-row: 6; }
+.titlebar {
+  display: flex; align-items: center; justify-content: center; position: relative;
+  background: linear-gradient(#ebedf0, #dfe2e7); border-bottom: 1px solid #c5c9d1; font-weight: 600; color: #3a4250;
+}
+.titlebar .dots { position: absolute; left: 12px; display: flex; gap: 7px; }
+.titlebar .dots i { width: 12px; height: 12px; border-radius: 50%; background: #c9cdd4; display: block; }
+
+.toolbar { display: flex; align-items: center; gap: 14px; padding: 0 12px; border-bottom: 1px solid var(--line); min-width: 0; }
+.toolbar .sep { width: 1px; height: 24px; background: var(--line); }
+.field { display: flex; align-items: center; gap: 8px; min-width: 0; white-space: nowrap; }
+.field .lbl { color: var(--muted); }
+.seg { display: inline-flex; border: 1px solid #bfc4cd; border-radius: 7px; overflow: hidden; background: #fff; }
+.seg button { font: inherit; border: 0; background: transparent; padding: 5px 12px; cursor: pointer; color: var(--ink); white-space: nowrap; }
+.seg button + button { border-left: 1px solid #bfc4cd; }
+.seg button[aria-pressed="true"] { background: var(--ink); color: #fff; }
+.seg.space button { font-weight: 600; padding: 5px 16px; }
+.btn {
+  font: inherit; border: 1px solid #bfc4cd; background: #fff; color: var(--ink); border-radius: 7px;
+  padding: 5px 12px; cursor: pointer; white-space: nowrap;
+}
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.wide { width: 100%; }
+.btn.small { padding: 3px 9px; font-size: 12px; }
+.btn:disabled, .seg button:disabled, select:disabled, input:disabled { opacity: .45; cursor: not-allowed; }
+select { font: inherit; border: 1px solid #bfc4cd; border-radius: 7px; padding: 5px 8px; background: #fff; color: var(--ink); min-width: 0; }
+.spacer { flex: 1; }
+.net { display: flex; align-items: center; gap: 8px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.net .bar { width: 120px; }
+.bar { height: 8px; background: #e6e9ee; border-radius: 999px; overflow: hidden; }
+.bar i { display: block; height: 100%; background: var(--accent); }
+.bar.high i { background: #d98a00; }
+.path {
+  font: 12px var(--mono); background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.light {
+  display: flex; align-items: center; gap: 7px; padding: 4px 11px; white-space: nowrap;
+  border: 1px solid var(--line); border-radius: 999px; background: #fff;
+}
+.light .dot { width: 10px; height: 10px; border-radius: 50%; background: #f5b301; box-shadow: 0 0 0 3px rgba(245, 179, 1, .28); }
+.light .kind { color: var(--muted); }
+
+.banner { display: flex; align-items: center; gap: 12px; padding: 8px 12px; border-bottom: 1px solid; }
+.banner:empty { display: none; }
+.banner.error { background: var(--err-bg); border-color: var(--err-line); color: var(--err-ink); }
+.banner.warn { background: var(--warn-bg); border-color: var(--warn-line); color: var(--warn-ink); }
+.banner .kind { font-weight: 700; white-space: nowrap; }
+.banner .msg { flex: 1; }
+
+.main { display: grid; grid-template-columns: 236px minmax(0, 1fr) 300px; min-height: 0; }
+.main.inspect { grid-template-columns: minmax(0, 1fr) 316px; }
+
+/* 카메라 목록 */
+.cams { background: var(--panel); border-right: 1px solid var(--line); overflow: auto; display: flex; flex-direction: column; }
+.cams h3 { margin: 0; padding: 9px 12px 6px; font-size: 12px; color: var(--muted); font-weight: 600; }
+.cam { display: grid; grid-template-columns: 22px 1fr auto; align-items: center; gap: 2px 6px; padding: 7px 12px; border-top: 1px solid #eef0f3; cursor: pointer; }
+.cam[aria-current="true"] { background: #eaf1ff; box-shadow: inset 3px 0 0 var(--accent); }
+.cam input { margin: 0; width: 15px; height: 15px; accent-color: var(--accent); cursor: pointer; }
+.cam .name { font: 600 13px var(--mono); }
+.cam .what { grid-column: 2 / 4; font-size: 12px; color: var(--muted); }
+.st { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); white-space: nowrap; }
+.st i { width: 8px; height: 8px; border-radius: 50%; background: #c3c8d0; }
+.st.on { color: var(--ok); } .st.on i { background: var(--ok); }
+.st.lost { color: var(--ng); font-weight: 600; } .st.lost i { background: var(--ng); }
+.st.used { color: var(--accent); } .st.used i { background: var(--accent); }
+.cams .none { color: var(--muted); padding: 14px 12px; line-height: 1.7; }
+
+/* 영상 */
+.view { position: relative; background: #05070a; min-width: 0; min-height: 0; overflow: hidden; }
+.view .empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; color: #aab2bd; text-align: center; line-height: 1.8; padding: 0 24px; background: var(--view); }
+.view .empty b { color: #e6eaef; font-size: 15px; }
+.grid { position: absolute; inset: 0; display: grid; gap: 2px; }
+.cell { position: relative; background: var(--view); overflow: hidden; cursor: pointer; min-width: 0; min-height: 0; }
+.cell svg.img { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.cell[aria-current="true"]::after { content: ""; position: absolute; inset: 0; border: 2px solid #4c8dff; pointer-events: none; }
+.tag { position: absolute; top: 8px; font-size: 12px; color: #dfe4ea; background: rgba(0, 0, 0, .58); padding: 2px 7px; border-radius: 5px; white-space: nowrap; }
+.tag.l { left: 8px; font-family: var(--mono); }
+.tag.r { right: 8px; font-variant-numeric: tabular-nums; }
+.tag.b { top: auto; bottom: 8px; left: 8px; background: #ffcf3f; color: #3d2c00; font-weight: 700; }
+.tag .live { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #35c46a; margin-right: 6px; animation: blink 1.4s infinite; }
+@keyframes blink { 50% { opacity: .25; } }
+.cell .cover { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; background: rgba(12, 14, 18, .78); color: #c9d0d9; text-align: center; padding: 0 12px; }
+.cell .cover b { color: #fff; font-size: 14px; }
+.cell .cover.lost b { color: #ff8b82; }
+.viewbar { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); display: flex; gap: 8px; align-items: center; background: rgba(20, 23, 28, .86); border: 1px solid #586172; border-radius: 999px; padding: 5px 6px 5px 14px; color: #fff; white-space: nowrap; }
+.flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
+.flash.go { animation: flash .35s ease-out; }
+@keyframes flash { 0% { opacity: .75; } 100% { opacity: 0; } }
+
+/* 설정 */
+.side { background: var(--panel); border-left: 1px solid var(--line); padding: 8px; overflow: auto; display: flex; flex-direction: column; gap: 8px; }
+.card { border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px 9px; }
+.card h3 { margin: 0 0 3px; font-size: 12px; color: var(--muted); font-weight: 600; }
+.card .big { font: 700 15px var(--mono); }
+.card.chosen { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 8px 12px; }
+.sub { color: var(--muted); }
+.small { font-size: 12px; color: var(--muted); }
+.set { margin-top: 6px; }
+.set .top { display: flex; justify-content: space-between; align-items: baseline; }
+.set .val { font-weight: 700; font-variant-numeric: tabular-nums; }
+.set input[type=range] { width: 100%; margin: 2px 0 0; accent-color: var(--accent); }
+.row { display: flex; align-items: center; gap: 8px; }
+.hist { display: block; width: 100%; height: 54px; background: #f6f7f9; border-radius: 6px; margin-top: 4px; }
+.sat { font-weight: 700; }
+.sat.bad { color: var(--ng); }
+.verdict { font-size: 34px; font-weight: 800; line-height: 1.1; letter-spacing: .5px; color: var(--ng); }
+
+/* 묶음 목록 */
+.strip { background: var(--panel); border-top: 1px solid var(--line); display: grid; grid-template-rows: 30px minmax(0, 1fr); min-height: 0; }
+.strip-head { display: flex; align-items: center; gap: 6px; padding: 0 12px; border-bottom: 1px solid #eef0f3; white-space: nowrap; }
+.strip-head .right { margin-left: auto; }
+.tiles { display: flex; gap: 6px; overflow-x: auto; padding: 7px 12px 0; align-items: flex-start; }
+.tiles .none-yet { color: var(--muted); padding: 16px 0; }
+.shot { position: relative; flex: 0 0 auto; width: 84px; padding: 3px; cursor: pointer; text-align: center; border: 1px solid transparent; border-radius: 7px; background: transparent; font: inherit; color: inherit; }
+.shot[aria-current="true"] { border-color: var(--accent); background: #eaf1ff; }
+.shot .mini { display: grid; gap: 1px; width: 76px; height: 44px; background: #000; border-radius: 5px; overflow: hidden; }
+.shot .mini i { background: #20242b; position: relative; }
+.shot .mini i::after { content: ""; position: absolute; left: 50%; top: 50%; width: 46%; padding-top: 46%; transform: translate(-50%, -50%); border-radius: 50%; background: #9aa1ab; }
+.shot .mini i.miss { background: #3a1c1a; } .shot .mini i.miss::after { display: none; }
+.shot .meta { display: flex; justify-content: space-between; align-items: center; margin-top: 2px; font-size: 11px; height: 16px; }
+.badge { font-size: 10px; font-weight: 700; border-radius: 4px; padding: 0 4px; line-height: 16px; }
+.badge.ok { background: var(--ok-bg); color: var(--ok); }
+.badge.ng { background: var(--ng-bg); color: var(--ng); }
+.thumbs { display: flex; gap: 4px; padding: 6px 12px 0; }
+.thumbs .t { width: 58px; text-align: center; font-size: 11px; }
+.thumbs .t span { display: block; width: 58px; height: 46px; border-radius: 5px; background: var(--view); position: relative; }
+.thumbs .t span::after { content: ""; position: absolute; inset: 9px 15px; border-radius: 50%; background: #9aa1ab; }
+
+.status { display: flex; align-items: center; gap: 12px; padding: 0 12px; background: #e9ebef; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); white-space: nowrap; }
+.status .left { overflow: hidden; text-overflow: ellipsis; }
+.status .right { margin-left: auto; font-variant-numeric: tabular-nums; }
+
+.overlay { position: absolute; inset: 34px 0 0 0; background: rgba(20, 23, 28, .45); display: flex; align-items: center; justify-content: center; }
+.overlay[hidden] { display: none; }
+.dialog { width: 420px; background: #fff; border-radius: 10px; box-shadow: 0 20px 50px rgba(0, 0, 0, .3); padding: 18px 20px; }
+.dialog h2 { margin: 0 0 12px; font-size: 16px; }
+.dialog label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+.dialog input[type=text] { font: inherit; width: 100%; border: 1px solid #bfc4cd; border-radius: 7px; padding: 6px 8px; }
+.dialog .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+
+/* 시안 설명 (프로그램의 일부가 아니다) */
+.notes { max-width: 1320px; margin: 18px 0 0; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.notes section { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 14px 18px; }
+.notes h2 { font-size: 14px; margin: 0 0 8px; }
+.notes ul { margin: 0; padding-left: 18px; }
+.notes li { margin: 3px 0; }
+</style>
+</head>
+<body>
+
+<h1>카메라 작업 공간 화면 시안</h1>
+<p class="lead">
+  기획서 <code>brief.md</code>의 화면 시안이다.
+  아래 단추로 상태를 바꾸고, 창 안의 단추와 목록과 슬라이더도 눌러 볼 수 있다.
+  영상은 그림이고, 카메라의 이름과 숫자는 꾸민 값이다.
+</p>
+
+<nav class="states" id="chips" aria-label="시안 상태 바꾸기"></nav>
+
+<div class="window">
+  <div class="titlebar"><span class="dots"><i></i><i></i><i></i></span>검사 프로그램</div>
+  <div class="toolbar" id="tools"></div>
+  <div class="banner" id="banner"></div>
+  <div class="main" id="main"></div>
+  <div class="strip" id="strip"></div>
+  <div class="status" id="status"></div>
+  <div class="overlay" id="overlay" hidden></div>
+</div>
+
+<div class="notes">
+  <section>
+    <h2>눌러 볼 수 있는 것</h2>
+    <ul>
+      <li>맨 위 왼쪽의 「카메라」와 「검사」로 작업 공간을 바꾼다.</li>
+      <li>카메라 목록의 체크로 연결하고 끊는다. 줄이나 영상의 칸을 누르면 그 카메라를 고른다.</li>
+      <li>영상의 칸을 두 번 누르면 그 카메라만 크게 본다.</li>
+      <li>노출 시간과 게인을 바꾸면 영상의 밝기와 밝기 분포가 따라 바뀐다. 초당 장수를 바꾸면 네트워크 사용량이 바뀐다.</li>
+      <li>「동시 촬영」을 누르면 묶음이 하나 더해진다. 묶음을 누르면 그 묶음의 이미지를 본다.</li>
+    </ul>
+  </section>
+  <section>
+    <h2>지금의 프로그램과 달라지는 것</h2>
+    <ul>
+      <li>창의 맨 위 왼쪽에 작업 공간 전환이 생긴다.</li>
+      <li>검사 작업 공간은 지금의 화면 그대로다. 그 시안은 <code>../inspection/mockup.html</code>에 있다.</li>
+      <li>검사가 카메라를 쓰는 동안, 카메라 작업 공간에서는 그 카메라의 영상이 멈추고 설정을 바꿀 수 없다.</li>
+    </ul>
+  </section>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  const $ = (sel) => document.querySelector(sel);
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const pad = (n, w) => String(n).padStart(w, '0');
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+  const SAVE_FOLDER = '~/Pictures/SentechExperiments/2026-12-29_14-03-11';
+
+  /* ---------- 꾸민 카메라 ---------- */
+
+  /* fps: 연결할 때 프로그램이 정하는 초당 장수. max: 카메라가 보낼 수 있는 가장 빠른 값. */
+  const MODELS = {
+    m2: { w: 1440, h: 1080, color: false, link: 'GigE', max: 71, fps: 8 },
+    c5: { w: 2448, h: 2048, color: true, link: 'GigE', max: 23, fps: 3 },
+    c12: { w: 4096, h: 3000, color: true, link: 'GigE', max: 9, fps: 1 },
+    u2: { w: 1920, h: 1200, color: true, link: 'USB', max: 41, fps: 8 },
+  };
+  const LIST = [
+    ['2MP_1', 'm2', 18, 0, 0, 1], ['2MP_2', 'm2', 74, -30, 12, 0.9], ['2MP_3', 'm2', 131, 26, -8, 1.08],
+    ['5MP_1', 'c5', -22, 10, 14, 0.95], ['12MP_1', 'c12', 48, -18, -6, 1.12], ['12MP_2', 'c12', -65, 22, 6, 0.86],
+    ['USB_1', 'u2', 96, 0, 0, 1], ['USB_2', 'u2', -40, 14, -10, 0.92], ['USB_3', 'u2', 12, -20, 8, 1.04],
+  ];
+  const GIGE = ['2MP_1', '2MP_2', '2MP_3', '5MP_1', '12MP_1', '12MP_2'];
+
+  function makeCameras() {
+    return LIST.map(([id, model, rot, dx, dy, zoom]) => Object.assign({}, MODELS[model], {
+      id, rot, dx, dy, zoom, state: 'found', exposure: 8, gain: 0, balanced: !MODELS[model].color, dropped: 0,
+    }));
+  }
+
+  /* ---------- 영상 그림 ---------- */
+
+  const BODY = (function () {
+    let d = '';
+    for (let k = 0; k < 96; k++) {
+      const t = (k / 96) * 2 * Math.PI, r = 190 + 28 * Math.cos(4 * t);
+      d += (k ? 'L' : 'M') + (r * Math.cos(t)).toFixed(1) + ',' + (r * Math.sin(t)).toFixed(1);
+    }
+    return d + 'Z';
+  })();
+
+  document.body.insertAdjacentHTML('afterbegin',
+    '<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>' +
+    '<radialGradient id="gBody" cx="38%" cy="32%" r="80%"><stop offset="0" stop-color="#e6e9ee"/>' +
+    '<stop offset=".55" stop-color="#adb4be"/><stop offset="1" stop-color="#7d8591"/></radialGradient>' +
+    '<clipPath id="cBody"><path d="' + BODY + '"/></clipPath></defs></svg>');
+
+  /* 노출과 게인이 영상을 얼마나 밝게 하는가. 노출 8ms, 게인 0dB일 때 1이다. */
+  const brightness = (cam) => (cam.exposure / 8) * Math.pow(10, cam.gain / 20);
+
+  function picture(cam, marked) {
+    const W = 800, H = Math.round((800 * cam.h) / cam.w), s = (H * 0.37 * cam.zoom) / 218;
+    const cx = W / 2 + cam.dx * 2, cy = H / 2 + cam.dy * 2, bg = '#1a1d22';
+    let g = '<path d="' + BODY + '" fill="url(#gBody)" stroke="#565d68" stroke-width="3"/>' +
+      '<circle r="120" fill="none" stroke="#f2f4f7" stroke-opacity=".5" stroke-width="10"/>';
+    if (cam.color) {
+      g += '<g clip-path="url(#cBody)"><ellipse cx="55" cy="128" rx="58" ry="36" fill="#c7772e" fill-opacity=".85"/>' +
+        '<ellipse cx="-120" cy="60" rx="30" ry="22" fill="#3f6fb5" fill-opacity=".8"/></g>';
+    }
+    g += '<circle r="72" fill="' + bg + '" stroke="#565d68" stroke-width="3"/>';
+    if (marked) g += '<ellipse cx="140" cy="-60" rx="34" ry="24" fill="rgba(229,53,43,.16)" stroke="#ff453a" stroke-width="4"/>';
+    const tint = cam.color && !cam.balanced ? '<rect width="' + W + '" height="' + H + '" fill="#cdf3d8" style="mix-blend-mode:multiply"/>' : '';
+    return '<svg class="img" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="xMidYMid meet" role="img" aria-label="' +
+      esc(cam.id) + '" style="filter:brightness(' + clamp(brightness(cam), 0.12, 3).toFixed(2) + ')">' +
+      '<rect width="' + W + '" height="' + H + '" fill="' + bg + '"/>' +
+      '<g transform="translate(' + cx + ' ' + cy + ') rotate(' + cam.rot + ') scale(' + s.toFixed(3) + ')">' + g + '</g>' + tint + '</svg>';
+  }
+
+  /* 밝기 분포: 어두운 배경과 밝은 부품, 두 봉우리. 255를 넘은 양이 하얗게 날아간 곳이다. */
+  function histogram(cam) {
+    const b = brightness(cam), bins = new Array(32).fill(0);
+    let over = 0, all = 0;
+    const bell = (v, mean, dev) => Math.exp(-0.5 * ((v - mean) / dev) ** 2) / dev;
+    for (let v = 0; v < 900; v += 2) {
+      const p = 0.62 * bell(v, 24 * b, 7 + 5 * b) + 0.38 * bell(v, 150 * b, 12 + 22 * b);
+      all += p;
+      if (v > 255) over += p; else bins[Math.min(31, Math.floor(v / 8))] += p;
+    }
+    bins[31] += over;
+    const top = Math.max.apply(null, bins);
+    let bars = '';
+    bins.forEach((p, k) => {
+      const h = Math.max(1, (p / top) * 64);
+      bars += '<rect x="' + (4 + k * 8.5).toFixed(1) + '" y="' + (70 - h).toFixed(1) + '" width="7" height="' + h.toFixed(1) +
+        '" fill="' + (k === 31 && over / all > 0.01 ? '#cf362b' : '#5b6b85') + '"/>';
+    });
+    return { svg: '<svg class="hist" viewBox="0 0 280 74" preserveAspectRatio="none" role="img" aria-label="밝기 분포">' + bars + '</svg>', over: (over / all) * 100 };
+  }
+
+  /* ---------- 상태 ---------- */
+
+  const STATES = [
+    ['camera-none', '카메라를 찾지 못함'], ['camera-found', '찾음, 연결 전'], ['camera-grid', '여섯 대 보기'],
+    ['camera-single', '한 대 크게 보기'], ['camera-sync', '동시 촬영 뒤'], ['camera-lost', '연결 끊김'],
+    ['camera-dropped', '받지 못한 장'], ['camera-inspecting', '검사가 카메라를 쓰는 중'], ['inspect', '검사 작업 공간'],
+  ];
+  let S = null;
+
+  const cam = (id) => S.cams.find((c) => c.id === id);
+  const shown = () => S.cams.filter((c) => c.state !== 'found' && c.state !== 'busy');
+  const working = () => S.cams.filter((c) => c.state === 'on');
+  const megabits = () => working().filter((c) => c.link === 'GigE').reduce((sum, c) => sum + (c.w * c.h * c.fps * 8) / 1e6, 0);
+
+  function makeSet(n, missing) {
+    const count = working().length, spread = 0.12 + ((n * 37) % 31) / 100;
+    return { n, count, missing: missing || null, spread, time: '14:0' + (3 + Math.floor(n / 4)) + ':' + pad((11 + n * 7) % 60, 2) + '.' + pad((412 + n * 173) % 1000, 3) };
+  }
+
+  function load(id) {
+    S = { id, space: id === 'inspect' ? 'inspect' : 'camera', cams: makeCameras(), found: id !== 'camera-none', selected: null, single: false, sets: [], viewSet: null, banner: null, dialog: false, presets: ['금속 부품 · 기본', '금속 부품 · 밝게'] };
+    cam('USB_3').state = 'busy';
+    if (id === 'camera-none' || id === 'camera-found' || id === 'inspect') return;
+    GIGE.forEach((name) => { cam(name).state = 'on'; cam(name).balanced = true; });
+    S.selected = '2MP_1';
+    if (id === 'camera-single') { S.selected = '12MP_1'; S.single = true; cam('12MP_1').exposure = 9.5; cam('12MP_1').balanced = false; }
+    if (id === 'camera-sync') { S.sets = [1, 2, 3].map((n) => makeSet(n)); S.viewSet = 3; }
+    if (id === 'camera-lost') {
+      S.sets = [1, 2].map((n) => makeSet(n)); cam('2MP_3').state = 'lost'; S.sets.push(Object.assign(makeSet(3), { count: 5, missing: '2MP_3' }));
+      S.banner = { kind: 'error', msg: '카메라 2MP_3과의 연결이 끊겼습니다. 케이블을 확인해 주세요. 다시 연결되면 영상이 이어집니다.', act: 'replug', label: '다시 꽂기 (시안)' };
+    }
+    if (id === 'camera-dropped') {
+      S.selected = '12MP_2'; cam('12MP_2').fps = 4; cam('12MP_2').dropped = 37;
+      S.banner = { kind: 'warn', msg: '카메라 12MP_2의 이미지 37장을 받지 못했습니다. 초당 장수를 낮춰 주세요.', act: 'slower', label: '초당 1장으로 낮추기' };
+    }
+    if (id === 'camera-inspecting') cam('2MP_1').state = 'inspecting';
+  }
+
+  /* ---------- 그리기 ---------- */
+
+  function renderChips() {
+    $('#chips').innerHTML = '<div class="group"><span class="glabel">상태</span>' + STATES.map(([id, label], k) =>
+      '<button class="chip" data-state="' + id + '" aria-pressed="' + (S.id === id) + '">' + (k + 1) + '. ' + label + '</button>').join('') + '</div>';
+  }
+
+  function spaceSwitch() {
+    return '<div class="seg space"><button data-act="space" data-v="camera" aria-pressed="' + (S.space === 'camera') + '">카메라</button>' +
+      '<button data-act="space" data-v="inspect" aria-pressed="' + (S.space === 'inspect') + '">검사</button></div><span class="sep"></span>';
+  }
+
+  function renderTools() {
+    if (S.space === 'inspect') {
+      $('#tools').innerHTML = spaceSwitch() +
+        '<div class="field"><span class="lbl">모드</span><div class="seg"><button>데이터셋</button><button aria-pressed="true">실시간 캡처</button></div></div>' +
+        '<div class="field"><span class="lbl">카메라</span><select><option>2MP_1</option></select></div>' +
+        '<button class="btn">다시 찾기</button><button class="btn primary">시작</button><button class="btn" disabled>정지</button>' +
+        '<span class="spacer"></span><button class="btn">결과 저장</button><div class="light"><span class="dot"></span><span class="kind">가상 조명</span><b>켜짐</b></div>';
+      return;
+    }
+    const n = working().length, used = megabits(), share = Math.round(used / 10);
+    $('#tools').innerHTML = spaceSwitch() +
+      '<button class="btn" data-act="find">다시 찾기</button>' +
+      '<div class="field"><span class="lbl">연결</span><b>' + n + '대</b></div>' +
+      '<div class="net"><span class="lbl sub">네트워크</span><div class="bar' + (share > 85 ? ' high' : '') + '"><i style="width:' + clamp(share, 0, 100) + '%"></i></div>' +
+      '<span>' + Math.round(used) + ' / 1000 Mbps</span></div>' +
+      '<span class="spacer"></span>' +
+      '<button class="btn primary" data-act="shoot"' + (n ? '' : ' disabled') + '>동시 촬영' + (n ? ' (' + n + '대)' : '') + '</button>';
+  }
+
+  function renderBanner() {
+    const b = S.space === 'camera' ? S.banner : null, el = $('#banner');
+    el.className = 'banner' + (b ? ' ' + b.kind : '');
+    el.innerHTML = b ? '<span class="kind">' + (b.kind === 'error' ? '오류' : '주의') + '</span><span class="msg">' + esc(b.msg) + '</span>' +
+      '<button class="btn" data-act="' + b.act + '">' + esc(b.label) + '</button>' : '';
+  }
+
+  const STATE_LABEL = { found: ['', '찾음'], on: ['on', '연결됨'], lost: ['lost', '연결 끊김'], busy: ['', '사용 중'], inspecting: ['used', '검사 중'] };
+
+  function renderList() {
+    if (!S.found) return '<div class="cams"><h3>카메라</h3><div class="none">찾은 카메라가 없습니다.</div></div>';
+    return '<div class="cams"><h3>카메라 ' + S.cams.length + '대</h3>' + S.cams.map((c) => {
+      const [cls, label] = STATE_LABEL[c.state], checked = c.state === 'on' || c.state === 'lost' || c.state === 'inspecting';
+      return '<div class="cam" data-act="pick" data-v="' + c.id + '" aria-current="' + (S.selected === c.id) + '">' +
+        '<input type="checkbox" data-act="link" data-v="' + c.id + '"' + (checked ? ' checked' : '') + (c.state === 'busy' || c.state === 'inspecting' ? ' disabled' : '') + ' aria-label="' + c.id + ' 연결">' +
+        '<span class="name">' + c.id + '</span><span class="st ' + cls + '"><i></i>' + label + '</span>' +
+        '<span class="what">' + c.w + '×' + c.h + ' · ' + (c.color ? '컬러' : '흑백') + ' · ' + c.link + '</span></div>';
+    }).join('') + '</div>';
+  }
+
+  function cell(c, frozen) {
+    let inner = picture(c) + '<span class="tag l">' + (c.state === 'on' && !frozen ? '<i class="live"></i>' : '') + c.id + '</span>';
+    if (frozen) inner += '<span class="tag r">' + esc(frozen) + '</span>';
+    else if (c.state === 'on') inner += '<span class="tag r">' + c.fps.toFixed(1) + '장/초</span>' + (c.dropped ? '<span class="tag b">받지 못함 ' + c.dropped + '장</span>' : '');
+    else if (c.state === 'lost') inner += '<div class="cover lost"><b>연결 끊김</b><span>다시 연결하는 중</span></div>';
+    else if (c.state === 'inspecting') inner += '<div class="cover"><b>검사 작업 공간이 쓰는 중</b><span>검사가 멈추면 영상이 다시 나옵니다</span></div>';
+    return '<div class="cell" data-act="pick" data-v="' + c.id + '" aria-current="' + (S.selected === c.id) + '">' + inner + '</div>';
+  }
+
+  function renderView() {
+    if (!S.found) {
+      return '<div class="view"><div class="empty"><b>카메라를 찾지 못했습니다</b><span>케이블과 전원을 확인한 뒤 다시 찾아 주세요.<br>검사 작업 공간의 데이터셋 모드는 그대로 쓸 수 있습니다.</span>' +
+        '<button class="btn" data-act="find">다시 찾기</button></div></div>';
+    }
+    let list = shown(), frozen = null, bar = '';
+    const set = S.sets.find((x) => x.n === S.viewSet);
+    if (set) {
+      list = list.filter((c) => c.id !== set.missing); frozen = '묶음 ' + pad(set.n, 3) + ' · ' + set.time;
+      bar = '<div class="viewbar">묶음 ' + pad(set.n, 3) + '의 이미지 ' + list.length + '장<button class="btn small" data-act="live">실시간으로</button></div>';
+    } else if (S.single && cam(S.selected) && list.includes(cam(S.selected))) {
+      list = [cam(S.selected)];
+      bar = '<div class="viewbar">' + S.selected + '만 크게 보는 중<button class="btn small" data-act="grid">격자로</button></div>';
+    }
+    if (!list.length) {
+      return '<div class="view"><div class="empty"><b>연결한 카메라가 없습니다</b><span>왼쪽 목록에서 카메라를 체크하면 연결하고 영상을 보여줍니다.</span></div></div>';
+    }
+    const cols = list.length === 1 ? 1 : list.length <= 4 ? 2 : 3, rows = Math.ceil(list.length / cols);
+    return '<div class="view"><div class="grid" style="grid-template-columns:repeat(' + cols + ',minmax(0,1fr));grid-template-rows:repeat(' + rows + ',minmax(0,1fr))">' +
+      list.map((c) => cell(c, frozen)).join('') + '</div>' + bar + '<div class="flash" id="flash"></div></div>';
+  }
+
+  function slider(key, label, min, max, step, value, text, off) {
+    return '<div class="set"><div class="top"><span>' + label + '</span><span class="val" id="val-' + key + '">' + text + '</span></div>' +
+      '<input type="range" data-set="' + key + '" min="' + min + '" max="' + max + '" step="' + step + '" value="' + value + '"' + (off ? ' disabled' : '') + ' aria-label="' + label + '"></div>';
+  }
+
+  function renderSide() {
+    const c = cam(S.selected);
+    if (!c || c.state === 'found' || c.state === 'busy') {
+      return '<div class="side"><div class="card"><h3>설정</h3><p class="sub" style="margin:4px 0">' +
+        (c && c.state === 'busy' ? '다른 프로그램이 쓰고 있는 카메라입니다.' : '카메라를 연결하고 고르면 설정이 여기에 나옵니다.') + '</p></div></div>';
+    }
+    const off = c.state !== 'on', h = histogram(c);
+    const why = c.state === 'inspecting' ? '<p class="small" style="margin:6px 0 0">검사가 쓰는 동안에는 바꿀 수 없습니다.</p>' : c.state === 'lost' ? '<p class="small" style="margin:6px 0 0">다시 연결되면 이 값을 다시 보냅니다.</p>' : '';
+    const balance = c.color
+      ? '<div class="set"><div class="top"><span>화이트 밸런스</span><span class="val" id="val-balance">' + (c.balanced ? '맞춤' : '맞추지 않음') + '</span></div>' +
+        '<button class="btn wide small" data-act="balance" style="margin-top:4px"' + (off ? ' disabled' : '') + '>한 번 맞추기</button></div>'
+      : '<div class="set"><div class="top"><span>화이트 밸런스</span><span class="sub">흑백 카메라에는 없음</span></div></div>';
+    return '<div class="side">' +
+      '<div class="card chosen"><span class="big">' + c.id + '</span><span class="sub">' + c.w + '×' + c.h + ' · ' + (c.color ? '컬러' : '흑백') + ' · ' + c.link + '</span></div>' +
+      '<div class="card"><h3>설정</h3>' +
+        slider('exposure', '노출 시간', 0.5, 40, 0.5, c.exposure, c.exposure.toFixed(1) + ' ms', off) +
+        slider('gain', '게인', 0, 24, 1, c.gain, c.gain.toFixed(0) + ' dB', off) +
+        balance +
+        slider('fps', '초당 장수', 1, c.max, 1, c.fps, c.fps + '장 (최대 ' + c.max + ')', off) + why + '</div>' +
+      '<div class="card"><h3>밝기 분포</h3><div id="hist">' + h.svg + '</div>' +
+        '<div class="row" style="justify-content:space-between;margin-top:4px"><span class="sub">하얗게 날아간 곳</span><span class="sat' + (h.over > 1 ? ' bad' : '') + '" id="sat">' + h.over.toFixed(1) + '%</span></div></div>' +
+      '<div class="card"><h3>저장한 설정</h3><select style="width:100%" aria-label="저장한 설정"' + (off ? ' disabled' : '') + '>' + S.presets.map((p) => '<option>' + esc(p) + '</option>').join('') + '</select>' +
+        '<div class="row" style="margin-top:6px"><button class="btn small" data-act="recall"' + (off ? ' disabled' : '') + '>불러오기</button>' +
+        '<button class="btn small" data-act="name"' + (off ? ' disabled' : '') + '>이름 붙여 저장</button></div></div></div>';
+  }
+
+  function renderStrip() {
+    if (S.space === 'inspect') {
+      $('#strip').innerHTML = '<div class="strip-head"><b>찍은 이미지 4장</b><span class="sub">· OK 3 · NG 1</span></div><div class="thumbs">' +
+        [1, 2, 3, 4].map((n) => '<div class="t"><span></span>' + pad(n, 3) + '</div>').join('') + '</div>';
+      return;
+    }
+    const worst = S.sets.length ? Math.max.apply(null, S.sets.map((x) => x.spread)) : 0;
+    $('#strip').innerHTML = '<div class="strip-head"><b>동시 촬영 묶음 ' + S.sets.length + '개</b>' +
+      (S.sets.length ? '<span class="right sub">촬영 시각의 차이 가장 큰 값 <b>' + worst.toFixed(2) + 'ms</b> · 목표 1ms 이하</span>' : '') + '</div>' +
+      '<div class="tiles">' + (S.sets.length ? S.sets.map((x) => {
+        const total = x.count + (x.missing ? 1 : 0), cols = total <= 4 ? 2 : 3;
+        let mini = '';
+        for (let k = 0; k < total; k++) mini += '<i' + (x.missing && k === total - 1 ? ' class="miss"' : '') + '></i>';
+        return '<button class="shot" data-act="set" data-v="' + x.n + '" aria-current="' + (S.viewSet === x.n) + '">' +
+          '<span class="mini" style="grid-template-columns:repeat(' + cols + ',1fr)">' + mini + '</span>' +
+          '<span class="meta"><span>' + pad(x.n, 3) + '</span>' + (x.missing ? '<span class="badge ng">' + x.count + '대만</span>' : '<span class="badge ok">' + x.spread.toFixed(2) + 'ms</span>') + '</span></button>';
+      }).join('') : '<span class="none-yet">「동시 촬영」을 누르면 연결한 카메라 모두로 같은 순간을 찍어 여기에 묶음으로 보여줍니다.</span>') + '</div>';
+  }
+
+  function renderStatus() {
+    let left = '카메라를 찾지 못함';
+    if (S.space === 'inspect') left = '촬영 중 · 이미지 저장: ' + SAVE_FOLDER + '/2MP_1';
+    else if (S.found) {
+      const n = working().length;
+      left = n ? '카메라 ' + n + '대의 영상을 보는 중' : '카메라 ' + S.cams.length + '대를 찾음 · 연결한 카메라 없음';
+      if (S.sets.length) left += ' · 이미지 저장: ' + SAVE_FOLDER;
+    }
+    $('#status').innerHTML = '<span class="left">' + left + '</span><span class="right">' + (S.space === 'inspect' ? '찍은 이미지 4장' : '묶음 ' + S.sets.length + '개') + '</span>';
+  }
+
+  function renderMain() {
+    const el = $('#main');
+    if (S.space === 'inspect') {
+      el.className = 'main inspect';
+      el.innerHTML = '<div class="view"><div class="grid" style="grid-template-columns:1fr">' +
+        '<div class="cell">' + picture(S.cams[0], true) + '<span class="tag l">2MP_1 · 004.bmp · 14:03:26</span></div></div></div>' +
+        '<div class="side"><div class="card"><h3>판정</h3><div class="verdict">NG</div><div class="sub">불량 1곳</div></div>' +
+        '<div class="card"><h3>민감도</h3><div class="row"><span class="sub">낮음</span><input type="range" min="1" max="10" value="5" style="flex:1" aria-label="민감도"><span class="sub">높음</span><b>5</b></div>' +
+        '<button class="btn wide" style="margin-top:6px">다시 검사</button></div>' +
+        '<div class="card"><h3>검사 기준 · 실시간 캡처 모드용</h3><b>금속 부품 (카메라)</b><div class="sub">정상 이미지 40장 · 2026-12-27 12:55</div>' +
+        '<button class="btn wide" style="margin-top:6px">검사 기준 만들기</button></div>' +
+        '<p class="small" style="margin:2px 4px">검사 작업 공간은 지금의 화면 그대로다. 이 시안에서는 눌러 볼 수 없다.</p></div>';
+      return;
+    }
+    el.className = 'main';
+    el.innerHTML = renderList() + renderView() + renderSide();
+  }
+
+  function renderDialog() {
+    const el = $('#overlay');
+    el.hidden = !S.dialog;
+    el.innerHTML = S.dialog ? '<div class="dialog"><h2>설정에 이름 붙여 저장</h2><label for="preset">이름</label>' +
+      '<input type="text" id="preset" value="금속 부품 · ' + esc(S.selected) + '"><div class="actions">' +
+      '<button class="btn" data-act="cancel">취소</button><button class="btn primary" data-act="save">저장</button></div></div>' : '';
+  }
+
+  function render() {
+    renderChips(); renderTools(); renderBanner(); renderMain(); renderStrip(); renderStatus(); renderDialog();
+  }
+
+  /* ---------- 누르기 ---------- */
+
+  const ACTIONS = {
+    space(v) { S.space = v; },
+    find() { if (!S.found) { load('camera-found'); history.replaceState(null, '', '#camera-found'); } },
+    pick(v) { S.selected = v; },
+    link(v) {
+      const c = cam(v);
+      if (c.state === 'found') { c.state = 'on'; S.selected = v; } else { c.state = 'found'; c.dropped = 0; if (S.single) S.single = false; }
+      S.viewSet = null;
+    },
+    grid() { S.single = false; },
+    live() { S.viewSet = null; },
+    set(v) { S.viewSet = Number(v); S.single = false; },
+    balance() { cam(S.selected).balanced = true; },
+    shoot() {
+      S.viewSet = null; S.single = false;
+      S.sets.push(makeSet(S.sets.length + 1));
+      setTimeout(() => { const f = $('#flash'); if (f) f.classList.add('go'); }, 0);
+    },
+    replug() { cam('2MP_3').state = 'on'; S.banner = null; },
+    slower() { const c = cam('12MP_2'); c.fps = 1; c.dropped = 0; S.banner = null; },
+    recall() { const c = cam(S.selected); c.exposure = 8; c.gain = 0; c.balanced = true; },
+    name() { S.dialog = true; },
+    cancel() { S.dialog = false; },
+    save() { const name = $('#preset').value.trim(); if (name) S.presets.unshift(name); S.dialog = false; },
+  };
+
+  /* 같은 칸을 잇달아 두 번 누르면 크게 본다. */
+  let lastPick = { v: null, at: 0 };
+
+  document.addEventListener('click', (e) => {
+    const chip = e.target.closest('[data-state]');
+    if (chip) { location.hash = chip.dataset.state; return; }
+    const el = e.target.closest('[data-act]');
+    if (!el || el.disabled || !ACTIONS[el.dataset.act]) return;
+    const twice = el.dataset.act === 'pick' && el.classList.contains('cell') && lastPick.v === el.dataset.v && e.timeStamp - lastPick.at < 450;
+    lastPick = { v: el.dataset.v, at: el.dataset.act === 'pick' && !twice ? e.timeStamp : 0 };
+    ACTIONS[el.dataset.act](el.dataset.v);
+    if (twice && S.viewSet === null) S.single = !S.single;
+    render();
+  });
+
+  /* 슬라이더는 끄는 동안 영상과 숫자만 고친다. 다시 그리면 손에서 슬라이더가 빠진다. */
+  document.addEventListener('input', (e) => {
+    const key = e.target.dataset.set, c = cam(S.selected);
+    if (!key || !c) return;
+    c[key] = Number(e.target.value);
+    if (key === 'fps') { $('#val-fps').textContent = c.fps + '장 (최대 ' + c.max + ')'; renderTools(); }
+    if (key === 'exposure') $('#val-exposure').textContent = c.exposure.toFixed(1) + ' ms';
+    if (key === 'gain') $('#val-gain').textContent = c.gain.toFixed(0) + ' dB';
+    document.querySelectorAll('.cell[data-v="' + c.id + '"]').forEach((el) => {
+      el.querySelector('svg.img').style.filter = 'brightness(' + clamp(brightness(c), 0.12, 3).toFixed(2) + ')';
+      const rate = el.querySelector('.tag.r');
+      if (rate && S.viewSet === null) rate.textContent = c.fps.toFixed(1) + '장/초';
+    });
+    const h = histogram(c);
+    $('#hist').innerHTML = h.svg; $('#sat').textContent = h.over.toFixed(1) + '%'; $('#sat').className = 'sat' + (h.over > 1 ? ' bad' : '');
+  });
+
+  function open() {
+    const id = location.hash.slice(1);
+    load(STATES.some(([name]) => name === id) ? id : 'camera-grid');
+    render();
+  }
+  window.addEventListener('hashchange', open);
+  open();
+})();
+</script>
+</body>
+</html>
