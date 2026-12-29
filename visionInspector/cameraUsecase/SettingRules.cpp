@@ -56,9 +56,34 @@ SettingValue tuning::GetAdjustable(CameraSetting setting, const SettingValue& ca
     return cameraValue;
 }
 
+double tuning::GetShownValue(CameraSetting setting, const SettingValue& cameraValue) noexcept
+{
+    // An exposure time above the range on the screen is still the one that the camera uses.
+    return setting == CameraSetting::FrameRate ? GetAdjustable(setting, cameraValue).value : cameraValue.value;
+}
+
 bool tuning::IsAccepted(const SettingValue& cameraValue, double value) noexcept
 {
     return cameraValue.minimum <= value && value <= cameraValue.maximum;
+}
+
+const SettingValue* tuning::FindValue(const CameraSettings& settings, CameraSetting setting) noexcept
+{
+    switch (setting)
+    {
+    case CameraSetting::Exposure:
+        return &settings.exposure;
+    case CameraSetting::Gain:
+        return &settings.gain;
+    case CameraSetting::FrameRate:
+        return &settings.frameRate;
+    case CameraSetting::BalanceRed:
+        return settings.balance ? &settings.balance->red : nullptr;
+    case CameraSetting::BalanceBlue:
+        return settings.balance ? &settings.balance->blue : nullptr;
+    }
+
+    return nullptr;
 }
 
 // The names are those of docs/camera/data-model.md, section 5.
