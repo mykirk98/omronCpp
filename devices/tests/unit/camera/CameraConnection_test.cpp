@@ -405,6 +405,17 @@ protected:
         m_pConnection = std::move(*connection);
     }
 
+    /**
+     * @brief Expect that a certain number of images got lost since the connection.
+     * @param count Number of images
+     */
+    void ExpectLost(uint64_t count) const
+    {
+        const std::expected<uint64_t, CameraFailure> lostCount = m_pConnection->ReadLostFrameCount();
+        ASSERT_TRUE(lostCount);
+        EXPECT_EQ(*lostCount, count);
+    }
+
     std::unique_ptr<CCameraConnection> m_pConnection;
 };
 
@@ -640,20 +651,26 @@ TEST_F(CConnectedCameraTest, shouldReportTriggerThatCameraRejects)
     ExpectFailed(m_pConnection->WriteTrigger({.sMode = TRIGGER_MODE_ON, .sSource = "Nowhere"}), CameraFailureKind::Failed, "Cannot set TriggerSource to Nowhere");
 }
 
-TEST_F(CConnectedCameraTest, shouldCountLostImages)
+TEST_F(CConnectedCameraTest, shouldHaveLostNoImageBeforeFirstStart)
 {
-    EXPECT_EQ(m_pConnection->ReadLostFrameCount(), 0U);
-
-    m_camera.SetLostFrameCount(7);
-
-    EXPECT_EQ(m_pConnection->ReadLostFrameCount(), 7U);
+    ExpectLost(0);
 }
 
-TEST_F(CConnectedCameraTest, shouldRecognizeOtherTimeoutOfSdk)
+TEST_F(CConnectedCameraTest, shouldRecognizeTimeoutsOfSdk)
 {
-    m_camera.SetOnWrite("Gain", [] { throw TIMEOUT_EXCEPTION("the time is over"); });
-
+    std::function<void()> giveUp = [] { throw TIMEOUT_EXCEPTION("the time is over"); };
+    m_camera.SetOnWrite("Gain", [&giveUp] { giveUp(); });
     ExpectFailed(m_pConnection->WriteValue(CameraValueId::GainDb, 5), CameraFailureKind::TimedOut, "the time is over");
+
+    giveUp = [] { throw StApi::CStGenTLErrorException(STGENTL_NAMESPACE::GC_ERR_TIMEOUT, "GCWritePort", "nothing came back", __FILE__, __LINE__, "GenTLErrorException"); };
+    ExpectFailed(m_pConnection->WriteValue(CameraValueId::GainDb, 5), CameraFailureKind::TimedOut, "nothing came back");
+}
+
+TEST_F(CConnectedCameraTest, shouldNotTakeOtherErrorOfSdkForTimeout)
+{
+    m_camera.SetOnWrite("Gain", [] { throw StApi::CStGenTLErrorException(STGENTL_NAMESPACE::GC_ERR_ACCESS_DENIED, "GCWritePort", "another program controls the camera", __FILE__, __LINE__, "GenTLErrorException"); });
+
+    ExpectFailed(m_pConnection->WriteValue(CameraValueId::GainDb, 5), CameraFailureKind::Failed, "another program controls the camera");
 }
 
 /**
@@ -806,6 +823,19 @@ TEST_F(CCaptureOnRequestTest, shouldDropImageThatIsStillConvertedWhenAskedAgain)
     ExpectFrame(2);
 }
 
+TEST_F(CCaptureOnRequestTest, shouldNotCountImagesDroppedByRequestAsLost)
+{
+    m_camera.SetOnWrite(TRIGGER_SOFTWARE, [this] { m_camera.DeliverImage(4, StApi::StPFNC_Mono8); });
+    m_camera.DeliverImage(1, StApi::StPFNC_Mono8);
+    m_camera.DeliverImage(2, StApi::StPFNC_Mono8);
+    m_camera.DeliverImage(3, StApi::StPFNC_Mono8);
+
+    ASSERT_TRUE(m_pConnection->Trigger());
+
+    ExpectFrame(4);
+    ExpectLost(0);
+}
+
 TEST_F(CCaptureOnRequestTest, shouldReceiveOneImageAfterAnother)
 {
     uint8_t frameID = 0;
@@ -858,6 +888,8 @@ TEST_F(CCaptureOnRequestTest, shouldReportRequestWithoutAnswer)
     m_camera.StopAnswering();
 
     ExpectFailed(m_pConnection->Trigger(), CameraFailureKind::TimedOut, "The camera does not answer.");
+
+    EXPECT_LT(m_camera.GetTimeWaited(), std::chrono::seconds{1});
 }
 
 TEST_F(CCaptureOnRequestTest, shouldKeepPositionOfEachPixel)
@@ -1002,6 +1034,18 @@ protected:
         return m_pConnection->Start(CaptureMode::Continuous, [this](const GrabbedFrame& frame) { m_frames.push_back(frame); });
     }
 
+    /**
+     * @brief Let images of the camera arrive one after another.
+     * @param frameIDs Their numbers, each below 255
+     */
+    void DeliverImages(const std::vector<uint64_t>& frameIDs)
+    {
+        for (const uint64_t frameID : frameIDs)
+        {
+            m_camera.DeliverImage(frameID, StApi::StPFNC_Mono8);
+        }
+    }
+
     std::vector<GrabbedFrame> m_frames;
 };
 
@@ -1118,6 +1162,90 @@ TEST_F(CContinuousCaptureTest, shouldWaitForRunningHandlerBeforeModeChanges)
     ASSERT_TRUE(m_pConnection->Start(CaptureMode::OnRequest, {}));
 
     EXPECT_TRUE(bHandlerEnded);
+}
+
+TEST_F(CContinuousCaptureTest, shouldCountGapsBetweenImageNumbersAsLostImages)
+{
+    DeliverImages({1, 2});
+    ExpectLost(0);
+
+    DeliverImages({5});
+    ExpectLost(2);
+
+    DeliverImages({6, 8});
+    ExpectLost(3);
+}
+
+TEST_F(CContinuousCaptureTest, shouldNotCountImagesBeforeFirstOneAsLost)
+{
+    DeliverImages({5});
+
+    ExpectLost(0);
+}
+
+TEST_F(CContinuousCaptureTest, shouldKeepLostImagesWhenNumbersBeginAgain)
+{
+    DeliverImages({250, 253, 1, 2});
+    ExpectLost(2);
+
+    DeliverImages({4});
+    ExpectLost(3);
+}
+
+TEST_F(CContinuousCaptureTest, shouldKeepLostImagesWhenStartedAgain)
+{
+    DeliverImages({1, 4});
+
+    ASSERT_TRUE(m_pConnection->Start(CaptureMode::OnRequest, {}));
+    DeliverImages({7});
+    ExpectLost(2);
+
+    ASSERT_TRUE(StartContinuous());
+    DeliverImages({10, 12});
+    ExpectLost(3);
+}
+
+TEST_F(CContinuousCaptureTest, shouldNotCompareImageThatComesDuringModeChangeWithLaterOnes)
+{
+    m_camera.SetOnWrite(TRIGGER_MODE, [this] { DeliverImages({2}); });
+    DeliverImages({1});
+
+    ASSERT_TRUE(m_pConnection->Start(CaptureMode::OnRequest, {}));
+    DeliverImages({5});
+
+    ExpectLost(0);
+}
+
+TEST_F(CContinuousCaptureTest, shouldNotCountImageThatCannotBeConvertedAsLost)
+{
+    DeliverImages({1});
+    m_camera.DeliverImage(2, StApi::StPFNC_Mono32);
+    DeliverImages({3});
+
+    EXPECT_THAT(m_frames, SizeIs(2));
+    ExpectLost(0);
+}
+
+TEST_F(CContinuousCaptureTest, shouldTellLostImagesWhileOthersCome)
+{
+    constexpr uint64_t LOST_COUNT = 100;
+    const std::future<void> delivery = std::async(std::launch::async, [this] {
+        for (uint64_t i = 0; i <= LOST_COUNT; ++i)
+        {
+            DeliverImages({1 + 2 * i});
+        }
+    });
+
+    uint64_t lastCount = 0;
+    while (delivery.wait_for(std::chrono::seconds{0}) != std::future_status::ready)
+    {
+        const std::expected<uint64_t, CameraFailure> count = m_pConnection->ReadLostFrameCount();
+        ASSERT_TRUE(count);
+        ASSERT_GE(*count, lastCount);
+        lastCount = *count;
+    }
+
+    ExpectLost(LOST_COUNT);
 }
 
 /**

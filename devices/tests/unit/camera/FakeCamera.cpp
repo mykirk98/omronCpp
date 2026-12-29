@@ -142,7 +142,6 @@ static const std::vector<Register> REGISTERS{
     {.pszName = "BalanceRatioRegister", .pszSelector = "BalanceRatioSelectorRegister", .bFloat = true, .valuesAtStart = {24, 5, 99}},
     {.pszName = "BalanceWhiteAutoRegister"}};
 
-static constexpr const char* STREAM_LOST_FRAME_COUNT = "StreamLostFrameCount";
 static constexpr const char* LINK_COMMAND_TIMEOUT = "LinkCommandTimeout";
 static constexpr const char* LINK_COMMAND_RETRY_COUNT = "LinkCommandRetryCount";
 
@@ -151,11 +150,6 @@ static constexpr const char* CONNECTION_NODES = R"(
   <Category Name="Root"/>
   <Float Name="LinkCommandTimeout"><Value>1010000</Value><Unit>us</Unit></Float>
   <Integer Name="LinkCommandRetryCount"><Value>3</Value><Min>0</Min></Integer>)";
-
-// The SDK keeps these for each stream.
-static constexpr const char* STREAM_NODES = R"(
-  <Category Name="Root"/>
-  <Integer Name="StreamLostFrameCount"><Value>0</Value></Integer>)";
 
 /**
  * @brief Describe a register the way the camera describes it to the computer.
@@ -289,7 +283,6 @@ CFakeCamera::CFakeCamera(const std::string& sSerialNumber, const std::string& sH
     m_interfaceNodes._LoadXMLFromString((std::string{DOCUMENT_START} + INTERFACE_NODES + DOCUMENT_END).c_str());
     SwitchOn(missingNode);
     m_connectionNodes._LoadXMLFromString((std::string{DOCUMENT_START} + CONNECTION_NODES + DOCUMENT_END).c_str());
-    m_streamNodes._LoadXMLFromString((std::string{DOCUMENT_START} + STREAM_NODES + DOCUMENT_END).c_str());
     GenApi::CIntegerPtr{GetNode(GEV_INTERFACE_SUBNET_IP_ADDRESS)}->SetValue(ToNumber(sHostAddress));
 
     ON_CALL(m_deviceInfo, GetSerialNumber).WillByDefault(Return(sSerialNumber.c_str()));
@@ -417,11 +410,6 @@ std::chrono::duration<double> CFakeCamera::GetTimeWaited() const noexcept
     return m_timeWaited;
 }
 
-void CFakeCamera::SetLostFrameCount(int64_t count)
-{
-    GenApi::CIntegerPtr{GetNode(STREAM_LOST_FRAME_COUNT)}->SetValue(count);
-}
-
 std::string CFakeCamera::GetSetting(const std::string& sName) const
 {
     return GenApi::CValuePtr{GetNode(sName)}->ToString().c_str();
@@ -482,7 +470,7 @@ int CFakeCamera::GetBuffersInUse() const noexcept
 
 GenApi::CNodePtr CFakeCamera::GetNode(const std::string& sName) const
 {
-    for (const GenApi::CNodeMapRef* pNodes : {&m_interfaceNodes, &m_cameraNodes, &m_connectionNodes, &m_streamNodes})
+    for (const GenApi::CNodeMapRef* pNodes : {&m_interfaceNodes, &m_cameraNodes, &m_connectionNodes})
     {
         if (GenApi::INode* pNode = pNodes->_GetNode(sName.c_str()))
         {
@@ -513,7 +501,7 @@ void CFakeCamera::Answer()
     }
     const std::chrono::duration<double, std::micro> timeout{GenApi::CFloatPtr{GetNode(LINK_COMMAND_TIMEOUT)}->GetValue()};
     m_timeWaited += timeout * (1 + GenApi::CIntegerPtr{GetNode(LINK_COMMAND_RETRY_COUNT)}->GetValue());
-    throw StApi::CStGenTLErrorException(STGENTL_NAMESPACE::GC_ERR_TIMEOUT, "GCReadPort", "The camera does not answer.", __FILE__, __LINE__, "GenTLErrorException");
+    throw StApi::CStGenTLErrorException(STGENTL_NAMESPACE::GC_ERR_IO, "GCReadPort", "The camera does not answer.", __FILE__, __LINE__, "GenTLErrorException");
 }
 
 void CFakeCamera::ConnectMocks()
@@ -521,7 +509,6 @@ void CFakeCamera::ConnectMocks()
     ON_CALL(m_interfacePort, GetINodeMap).WillByDefault(Return(m_interfaceNodes._Ptr));
     ON_CALL(m_cameraPort, GetINodeMap).WillByDefault(Return(m_cameraNodes._Ptr));
     ON_CALL(m_connectionPort, GetINodeMap).WillByDefault(Return(m_connectionNodes._Ptr));
-    ON_CALL(m_streamPort, GetINodeMap).WillByDefault(Return(m_streamNodes._Ptr));
 
     ON_CALL(m_interface, GetIStPort).WillByDefault(Return(&m_interfacePort));
     ON_CALL(m_interface, GetIStInterfaceInfo).WillByDefault(Return(&m_interfaceInfo));
@@ -557,7 +544,6 @@ void CFakeCamera::ConnectMocks()
 
 void CFakeCamera::ConnectStreamMocks()
 {
-    ON_CALL(m_dataStream, GetIStPort).WillByDefault(Return(&m_streamPort));
     ON_CALL(m_dataStream, RegisterCallback).WillByDefault([this](StApi::IStCallback* pCallback) {
         m_pCallback = pCallback;
         return pCallback;
