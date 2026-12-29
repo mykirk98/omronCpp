@@ -6,7 +6,7 @@ Rectangle {
 
     required property CameraDeskViewModel cameraDesk
 
-    color: "#e9ebef"
+    color: Theme.statusBackground
     implicitHeight: 28
 
     Text {

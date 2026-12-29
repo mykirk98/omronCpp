@@ -5,6 +5,7 @@ import QtQuick
 // The colors of the verdicts, and the colors and fonts that several files use. They come from docs/inspection/mockup.html and docs/camera/mockup.html.
 QtObject {
     readonly property color accent: "#2563eb"
+    readonly property color barBackground: "#e6e9ee"
     readonly property color chrome: "#f4f5f7"
     readonly property color controlLine: "#bfc4cd"
     readonly property color errorBackground: "#fdeceb"
@@ -27,6 +28,7 @@ QtObject {
     readonly property color panel: "#ffffff"
     readonly property color selectedBackground: "#eaf1ff"
     readonly property color shade: "#7314171c"
+    readonly property color statusBackground: "#e9ebef"
     readonly property color view: "#14171c"
     readonly property color viewLabel: "#dfe4ea"
     readonly property color viewText: "#aab2bd"

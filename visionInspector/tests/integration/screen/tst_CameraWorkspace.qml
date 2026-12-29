@@ -29,11 +29,12 @@ Item {
         signalName: "clicked"
     }
 
-    TestCase {
+    WindowTestCase {
         id: testCase
 
         name: "CameraWorkspace"
         when: windowShown
+        window: root.window
 
         function init() {
             // What QML complains about, and not what Qt says about the fonts of this computer.
@@ -54,33 +55,8 @@ Item {
             root.window.height = 800;
         }
 
-        // Wait for something that a job of the program does. A busy computer may take long for it.
-        function waitFor(condition) {
-            tryVerify(condition, 30000);
-        }
-
-        function findAll(name) {
-            // The items only move to their places when the next picture is drawn.
-            waitForPolish(root.window);
-            return setup.FindItems(root.window.contentItem, name);
-        }
-
-        function find(name) {
-            const items = findAll(name);
-            compare(items.length, 1, name);
-            return items[0];
-        }
-
-        function click(name) {
-            mouseClick(find(name));
-        }
-
         function getTexts(name) {
             return setup.GetTexts(find(name));
-        }
-
-        function shows(text) {
-            return setup.GetTexts(root.window.contentItem).includes(text);
         }
 
         function findCell(serial) {
@@ -99,22 +75,11 @@ Item {
             compare(findAll("videoCell"), [cell]);
         }
 
-        // Let the program get the keys, which go to the window that has the test in it.
-        function typeInWindow() {
-            testCase.parent = root.window.contentItem;
-            root.window.requestActivate();
-            tryVerify(() => root.window.active);
-        }
-
         // The pictures are for a person to look at, next to docs/camera/mockup.html.
         function save(name) {
             waitForPolish(root.window);
             waitFor(() => !isLoading(root.window.contentItem));
             grabImage(root.window.contentItem).save(`${setup.screenshotFolder}/window-${name}.png`);
-        }
-
-        function isLoading(item) {
-            return item.status === Image.Loading || Array.from(item.children).some(isLoading);
         }
 
         function test_shouldLookLikeTheMockup_data() {
@@ -397,38 +362,6 @@ Item {
             click("quitButton");
             setup.Continue();
             waitFor(() => !root.window.visible);
-        }
-
-        // Tell whether nothing in front of a button, in whatever part of the window, and no edge of the window hides the button.
-        function isInSight(button) {
-            return isInFront(button, 1, 1) && isInFront(button, button.width - 1, button.height - 1);
-        }
-
-        // Tell whether an item is what a person sees at one of its points. At each step the front item there is either around the item or hides it.
-        function isInFront(item, x, y) {
-            let front = root.window.contentItem;
-            while (front && front !== item) {
-                const point = item.mapToItem(front, x, y);
-                front = front.childAt(point.x, point.y);
-            }
-            return front === item;
-        }
-
-        // Every button is in sight, at least as wide as its text, and gets what the mouse presses.
-        function checkButtons(names) {
-            for (const name of names) {
-                const button = find(name);
-                verify(isInSight(button), `${name} is in sight`);
-                verify(button.width >= button.implicitWidth, `${name} shows its text`);
-                if (!button.enabled)
-                    continue;
-
-                // The mouse leaves the button before it is released, so that the button does nothing.
-                mousePress(button);
-                verify(button.pressed, `${name} can be pressed`);
-                mouseMove(button, button.width / 2, -20);
-                mouseRelease(button, button.width / 2, -20);
-            }
         }
 
         function test_shouldKeepEveryButtonInASmallWindow_data() {

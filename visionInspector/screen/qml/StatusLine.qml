@@ -6,7 +6,7 @@ Rectangle {
 
     required property InspectorViewModel inspector
 
-    color: "#e9ebef"
+    color: Theme.statusBackground
     implicitHeight: 28
 
     // A path in the text can have any length. Its two ends tell the most.
