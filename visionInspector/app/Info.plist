@@ -4,6 +4,8 @@
 <dict>
 	<key>CFBundleExecutable</key>
 	<string>VisionInspector</string>
+	<key>CFBundleIconFile</key>
+	<string>VisionInspector.icns</string>
 	<key>CFBundleIdentifier</key>
 	<string>local.VisionInspector</string>
 	<key>CFBundleInfoDictionaryVersion</key>
