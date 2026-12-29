@@ -12,6 +12,7 @@
 #include "Mode.h"
 #include "SampleSettings.h"
 #include "Settings.h"
+#include "Workspace.h"
 
 using testing::ElementsAre;
 using testing::IsEmpty;
@@ -19,7 +20,7 @@ using testing::IsEmpty;
 /** @brief Make what the program starts with when it was never used before. */
 static Settings MakeInitialSettings()
 {
-    return Settings{.mode = Mode::Dataset, .datasetFolder = std::nullopt, .cameraSerial = std::nullopt, .sensitivity = MakeSensitivity(5)};
+    return Settings{.mode = Mode::Dataset, .datasetFolder = std::nullopt, .cameraSerial = std::nullopt, .sensitivity = MakeSensitivity(5), .workspace = Workspace::Inspect};
 }
 
 class CSettingsKeeperTest : public testing::Test
@@ -60,14 +61,17 @@ TEST_F(CSettingsKeeperTest, shouldSaveAllSettingsAtEveryChange)
     afterCamera.cameraSerial = "SERIAL_A";
     Settings afterSensitivity = afterCamera;
     afterSensitivity.sensitivity = MakeSensitivity(8);
+    Settings afterWorkspace = afterSensitivity;
+    afterWorkspace.workspace = Workspace::Camera;
 
     m_keeper.SetMode(Mode::Live);
     m_keeper.SetDatasetFolder("/images/metal_nut");
     m_keeper.SetCameraSerial("SERIAL_A");
     m_keeper.SetSensitivity(MakeSensitivity(8));
+    m_keeper.SetWorkspace(Workspace::Camera);
 
-    EXPECT_THAT(m_repository.GetSaves(), ElementsAre(Equals(afterMode), Equals(afterFolder), Equals(afterCamera), Equals(afterSensitivity)));
-    EXPECT_THAT(m_keeper.Get(), Equals(afterSensitivity));
+    EXPECT_THAT(m_repository.GetSaves(), ElementsAre(Equals(afterMode), Equals(afterFolder), Equals(afterCamera), Equals(afterSensitivity), Equals(afterWorkspace)));
+    EXPECT_THAT(m_keeper.Get(), Equals(afterWorkspace));
     EXPECT_THAT(m_logger.GetLines(), IsEmpty());
 }
 
@@ -93,6 +97,7 @@ TEST_F(CSettingsKeeperTest, shouldNotSaveWhenTheValueIsTheSame)
     m_keeper.SetDatasetFolder("/images/metal_nut");
     m_keeper.SetCameraSerial("SERIAL_A");
     m_keeper.SetSensitivity(MakeSensitivity(8));
+    m_keeper.SetWorkspace(Workspace::Camera);
 
     EXPECT_THAT(m_repository.GetSaves(), IsEmpty());
     EXPECT_THAT(m_keeper.Get(), Equals(MakeUsedSettings()));
@@ -106,11 +111,12 @@ TEST_F(CSettingsKeeperTest, shouldUseTheChangedValuesWhenTheyCannotBeSaved)
     m_keeper.SetDatasetFolder("/images/metal_nut");
     m_keeper.SetCameraSerial("SERIAL_A");
     m_keeper.SetSensitivity(MakeSensitivity(8));
+    m_keeper.SetWorkspace(Workspace::Camera);
 
     EXPECT_THAT(m_keeper.Get(), Equals(MakeUsedSettings()));
-    // One line for each of the four changes.
+    // One line for each of the five changes.
     const std::string sLine = R"([warning] settings_not_saved cause="disk full")";
-    EXPECT_THAT(m_logger.GetLines(), ElementsAre(sLine, sLine, sLine, sLine));
+    EXPECT_THAT(m_logger.GetLines(), ElementsAre(sLine, sLine, sLine, sLine, sLine));
 }
 
 TEST_F(CSettingsKeeperTest, shouldSaveAnUnsavedValueAlongWithTheNextChange)

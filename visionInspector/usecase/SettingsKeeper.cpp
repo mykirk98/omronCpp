@@ -13,6 +13,7 @@
 #include "Notice.h"
 #include "Sensitivity.h"
 #include "Settings.h"
+#include "Workspace.h"
 
 CSettingsKeeper::CSettingsKeeper(ISettingsRepository& repository, ILogger& logger)
     : m_repository{repository},
@@ -57,6 +58,11 @@ void CSettingsKeeper::SetCameraSerial(const std::string& sSerialNumber)
 void CSettingsKeeper::SetSensitivity(CSensitivity sensitivity)
 {
     Change(m_settings.sensitivity, sensitivity);
+}
+
+void CSettingsKeeper::SetWorkspace(Workspace workspace)
+{
+    Change(m_settings.workspace, workspace);
 }
 
 template <typename Value>

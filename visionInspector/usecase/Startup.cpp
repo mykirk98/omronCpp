@@ -17,6 +17,7 @@
 #include "ReferenceShelf.h"
 #include "Settings.h"
 #include "SettingsKeeper.h"
+#include "Workspace.h"
 
 /** @brief List the images of the selected folder, which are none when no folder is selected. */
 static std::expected<images::DatasetItems, ListFailure> ListImages(const IImageFolder& lister, const std::optional<std::filesystem::path>& folder, const std::stop_token& stopToken)
@@ -75,6 +76,7 @@ std::optional<StartupOutcome> CStartup::Run(std::stop_token stopToken)
     images::LogSkippedFolders(m_ports.logger, found->skippedFolders);
     m_datasetSession.Replace(std::move(found->items));
     outcome.settings = m_settings.Get();
+    outcome.workspace = m_bCameraSdk ? outcome.settings.workspace : Workspace::Inspect;
     LoadReferences(outcome);
     return outcome;
 }

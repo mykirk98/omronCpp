@@ -14,6 +14,7 @@
 #include "SampleSettings.h"
 #include "Settings.h"
 #include "TempFolder.h"
+#include "Workspace.h"
 
 using testing::ElementsAre;
 using testing::Eq;
@@ -95,10 +96,11 @@ TEST_F(CSettingsFileTest, shouldReplaceTheSettingsBefore)
 
 TEST_F(CSettingsFileTest, shouldSaveTheValuesOfTheDataModel)
 {
-    ASSERT_TRUE(Save(Settings{.mode = Mode::Live, .datasetFolder = "/images/너트", .cameraSerial = std::nullopt, .sensitivity = MakeSensitivity(8)}));
+    ASSERT_TRUE(Save(Settings{.mode = Mode::Live, .datasetFolder = "/images/너트", .cameraSerial = std::nullopt, .sensitivity = MakeSensitivity(8), .workspace = Workspace::Camera}));
 
     const std::string sText = ReadText(m_file);
     EXPECT_THAT(sText, HasSubstr(R"("format": 1)"));
+    EXPECT_THAT(sText, HasSubstr(R"("workspace": "camera")"));
     EXPECT_THAT(sText, HasSubstr(R"("mode": "live")"));
     EXPECT_THAT(sText, HasSubstr(R"("dataset_folder": "/images/너트")"));
     EXPECT_THAT(sText, HasSubstr(R"("camera_serial": null)"));
@@ -109,6 +111,7 @@ TEST_F(CSettingsFileTest, shouldLoadTheExampleOfTheDataModel)
 {
     WriteFile(R"({
   "format": 1,
+  "workspace": "inspect",
   "mode": "dataset",
   "dataset_folder": "/Users/name/Datasets/mvtec_ad/metal_nut/test",
   "camera_serial": null,
@@ -116,12 +119,21 @@ TEST_F(CSettingsFileTest, shouldLoadTheExampleOfTheDataModel)
 }
 )");
 
-    EXPECT_THAT(Load().value(), Optional(Equals(Settings{.mode = Mode::Dataset, .datasetFolder = "/Users/name/Datasets/mvtec_ad/metal_nut/test", .cameraSerial = std::nullopt, .sensitivity = MakeSensitivity(5)})));
+    EXPECT_THAT(Load().value(), Optional(Equals(Settings{.mode = Mode::Dataset, .datasetFolder = "/Users/name/Datasets/mvtec_ad/metal_nut/test", .cameraSerial = std::nullopt, .sensitivity = MakeSensitivity(5), .workspace = Workspace::Inspect})));
+}
+
+TEST_F(CSettingsFileTest, shouldLoadAFileFromBeforeThereWereWorkspaces)
+{
+    WriteFile(R"({"format": 1, "mode": "live", "dataset_folder": "/images/metal_nut", "camera_serial": "SERIAL_A", "sensitivity": 8})");
+
+    Settings expected = MakeUsedSettings();
+    expected.workspace = Workspace::Inspect;
+    EXPECT_THAT(Load().value(), Optional(Equals(expected)));
 }
 
 TEST_F(CSettingsFileTest, shouldIgnoreValuesThatItDoesNotKnow)
 {
-    WriteFile(R"({"format": 1, "mode": "live", "dataset_folder": "/images/metal_nut", "camera_serial": "SERIAL_A", "sensitivity": 8, "theme": {"dark": true}})");
+    WriteFile(R"({"format": 1, "workspace": "camera", "mode": "live", "dataset_folder": "/images/metal_nut", "camera_serial": "SERIAL_A", "sensitivity": 8, "theme": {"dark": true}})");
 
     EXPECT_THAT(Load().value(), Optional(Equals(MakeUsedSettings())));
 }
@@ -249,6 +261,16 @@ static UnreadableFile WithFormat(const std::string& sName, const std::string& sV
 
 INSTANTIATE_TEST_SUITE_P(Format, CUnreadableSettingsFileTest,
                          testing::Values(WithFormat("Older", "0"), WithFormat("Newer", "2"), WithFormat("Fraction", "1.5"), WithFormat("Text", R"("1")"), WithFormat("Null", "null")),
+                         GetName);
+
+/** @brief Make a file in which only the workspace is wrong. */
+static UnreadableFile WithWorkspace(const std::string& sName, const std::string& sValue)
+{
+    return {sName, R"({"format": 1, "workspace": )" + sValue + R"(, "mode": "dataset", "dataset_folder": null, "camera_serial": null, "sensitivity": 5})", "workspace is not inspect or camera"};
+}
+
+INSTANTIATE_TEST_SUITE_P(Workspace, CUnreadableSettingsFileTest,
+                         testing::Values(WithWorkspace("Unknown", R"("monitor")"), WithWorkspace("OtherCase", R"("Camera")"), WithWorkspace("Empty", R"("")"), WithWorkspace("Number", "0"), WithWorkspace("Null", "null")),
                          GetName);
 
 /** @brief Make a file in which only the mode is wrong. */

@@ -9,7 +9,7 @@
 #include "Settings.h"
 
 /**
- * @brief The settings in `settings.json`. A file with a value that is missing or not valid counts as unreadable as a whole, and stays as it is until the next save.
+ * @brief The settings in `settings.json`. A file with a value that is not valid, or missing other than the workspace, counts as unreadable as a whole, and stays as it is until the next save.
  */
 class CSettingsFile final : public ISettingsRepository
 {
