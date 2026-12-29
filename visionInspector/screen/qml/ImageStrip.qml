@@ -73,7 +73,7 @@ Rectangle {
             readonly property bool selected: index === root.selectedIndex
 
             border.color: selected ? Theme.accent : "transparent"
-            color: selected ? "#eaf1ff" : Theme.panel
+            color: selected ? Theme.selectedBackground : Theme.panel
             height: 84
             objectName: "tile"
             radius: 7
@@ -155,7 +155,7 @@ Rectangle {
             }
 
             Rectangle {
-                color: "#ffcf3f"
+                color: Theme.markBackground
                 height: 15
                 radius: 3
                 visible: tile.mismatchText !== ""
@@ -167,7 +167,7 @@ Rectangle {
                     id: mismatch
 
                     anchors.centerIn: parent
-                    color: "#3d2c00"
+                    color: Theme.markInk
                     font.bold: true
                     font.pixelSize: 10
                     text: tile.mismatchText

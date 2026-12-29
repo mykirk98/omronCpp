@@ -123,7 +123,7 @@ Rectangle {
             id: caption
 
             anchors.centerIn: parent
-            color: "#dfe4ea"
+            color: Theme.viewLabel
             elide: Text.ElideMiddle
             font.family: Theme.fixedWidthFont
             font.pixelSize: Theme.smallText
@@ -196,7 +196,7 @@ Rectangle {
         width: parent.width - 48
 
         Text {
-            color: "#e6eaef"
+            color: Theme.viewTitle
             font.bold: true
             font.pixelSize: 15
             horizontalAlignment: Text.AlignHCenter
@@ -216,7 +216,7 @@ Rectangle {
                 id: file
 
                 anchors.centerIn: parent
-                color: "#dfe4ea"
+                color: Theme.viewLabel
                 elide: Text.ElideMiddle
                 font.family: Theme.fixedWidthFont
                 font.pixelSize: Theme.smallText

@@ -22,9 +22,7 @@ Card {
             text: "낮음"
         }
 
-        Slider {
-            id: slider
-
+        ValueSlider {
             anchors {
                 left: low.right
                 leftMargin: 8
@@ -34,39 +32,11 @@ Card {
             }
             enabled: root.inspector.canChangeSettings
             from: root.inspector.lowestSensitivity
-            implicitHeight: 22
             objectName: "sensitivitySlider"
-            opacity: enabled ? 1 : 0.45
-            padding: 0
             snapMode: Slider.SnapAlways
             stepSize: 1
             to: root.inspector.highestSensitivity
             value: root.inspector.sensitivity
-
-            background: Rectangle {
-                anchors.verticalCenter: parent.verticalCenter
-                border.color: Theme.controlLine
-                color: Theme.faintLine
-                height: 8
-                radius: 4
-                width: slider.width
-
-                Rectangle {
-                    color: Theme.accent
-                    height: parent.height
-                    radius: 4
-                    width: slider.handle.x + slider.handle.width / 2
-                }
-            }
-            handle: Rectangle {
-                anchors.verticalCenter: parent.verticalCenter
-                border.color: slider.visualFocus ? Theme.ink : Theme.accent
-                color: Theme.accent
-                height: 16
-                radius: 8
-                width: 16
-                x: slider.visualPosition * (slider.width - width)
-            }
 
             onMoved: root.inspector.SetSensitivity(value)
         }

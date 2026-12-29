@@ -1,5 +1,3 @@
-pragma ComponentBehavior: Bound
-
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
@@ -23,7 +21,7 @@ Rectangle {
         font.pixelSize: Theme.text
     }
 
-    component CameraBox: ComboBox {
+    component CameraBox: SelectBox {
         id: cameraBox
 
         required property CameraViewModel cameras
@@ -31,56 +29,9 @@ Rectangle {
         readonly property real widestName: Math.max(0, ...cameras.names.map(name => metrics.advanceWidth(name)))
 
         currentIndex: cameras.selectedIndex
-        font.pixelSize: Theme.text
-        implicitHeight: 32
         implicitWidth: Math.ceil(widestName) + leftPadding + rightPadding
-        leftPadding: 9
+        lineName: "camera"
         model: cameras.names
-        opacity: enabled ? 1 : 0.45
-        rightPadding: 32
-
-        background: Rectangle {
-            border.color: cameraBox.visualFocus ? Theme.accent : Theme.controlLine
-            border.width: cameraBox.visualFocus ? 2 : 1
-            color: Theme.panel
-            radius: 7
-        }
-        contentItem: Text {
-            color: Theme.ink
-            elide: Text.ElideMiddle
-            font: cameraBox.font
-            text: cameraBox.displayText
-            textFormat: Text.PlainText
-            verticalAlignment: Text.AlignVCenter
-        }
-        delegate: ItemDelegate {
-            id: camera
-
-            required property int index
-            required property string modelData
-
-            highlighted: cameraBox.highlightedIndex === index
-            horizontalPadding: cameraBox.leftPadding
-            objectName: "camera"
-            width: ListView.view.width
-
-            contentItem: Text {
-                color: Theme.ink
-                font: cameraBox.font
-                text: camera.modelData
-                textFormat: Text.PlainText
-                wrapMode: Text.Wrap
-            }
-        }
-
-        // A dark theme of the computer must not change the list either.
-        palette {
-            dark: Theme.muted
-            light: Theme.faintLine
-            mid: Theme.controlLine
-            midlight: Theme.faintLine
-            window: Theme.panel
-        }
 
         onActivated: index => cameras.Select(index)
         // The box selects the first of new names by itself.
@@ -302,7 +253,7 @@ Rectangle {
 
                 Rectangle {
                     anchors.verticalCenter: parent.verticalCenter
-                    color: lightBox.on ? "#f5b301" : "#c3c8d0"
+                    color: lightBox.on ? "#f5b301" : Theme.idle
                     height: 10
                     radius: 5
                     width: 10
