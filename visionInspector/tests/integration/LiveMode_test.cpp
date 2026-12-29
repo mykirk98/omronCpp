@@ -9,7 +9,6 @@
 #include <map>
 #include <memory>
 #include <optional>
-#include <stdexcept>
 #include <stop_token>
 #include <string>
 #include <string_view>
@@ -17,12 +16,10 @@
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
-#include <mach/mach.h>
 #include <opencv2/core.hpp>
 #include <opencv2/imgcodecs.hpp>
 
 #include "CameraDescriptor.h"
-#include "CaptureStore.h"
 #include "CsvResultWriter.h"
 #include "CurrentBasis.h"
 #include "FakeCameraGateway.h"
@@ -30,7 +27,6 @@
 #include "FakeClock.h"
 #include "FakeLogger.h"
 #include "FakeSessionObserver.h"
-#include "ICaptureStore.h"
 #include "ImageFiles.h"
 #include "InspectionItem.h"
 #include "InspectionResult.h"
@@ -48,12 +44,13 @@
 #include "ReferenceShelf.h"
 #include "Reinspection.h"
 #include "ResultExport.h"
+#include "RoomyCaptureStore.h"
 #include "SampleItems.h"
 #include "SampleResults.h"
 #include "SettingsFile.h"
 #include "SettingsKeeper.h"
-#include "StorageFailure.h"
 #include "TempFolder.h"
+#include "UsedMemory.h"
 #include "VirtualLight.h"
 
 using testing::AllOf;
@@ -78,39 +75,6 @@ using ImageSource = std::function<cv::Mat(size_t number)>;
 
 namespace
 {
-/**
- * @brief Captured images in files, on a disk that has just enough space for the next one. What the disk of this computer has does not matter.
- */
-class CRoomyCaptureStore final : public ICaptureStore
-{
-public:
-    /**
-     * @param capturesFolder Full path of the storage place.
-     */
-    explicit CRoomyCaptureStore(const std::filesystem::path& capturesFolder)
-        : m_store{capturesFolder}
-    {
-    }
-
-    [[nodiscard]] uint64_t GetAvailableBytes() const override
-    {
-        return CLiveCapture::MINIMUM_FREE_BYTES;
-    }
-
-    [[nodiscard]] std::expected<std::filesystem::path, StorageFailure> CreateFolder(const LocalTime& startedAt, const std::string& sCameraName) override
-    {
-        return m_store.CreateFolder(startedAt, sCameraName);
-    }
-
-    [[nodiscard]] std::expected<std::filesystem::path, StorageFailure> Save(const std::filesystem::path& folder, const std::string& sSerialNumber, size_t number, const cv::Mat& image) override
-    {
-        return m_store.Save(folder, sSerialNumber, number, image);
-    }
-
-private:
-    CCaptureStore m_store;
-};
-
 /**
  * @brief The live mode of the program, put together as `main.cpp` does it but with a camera in memory and without the screen and its threads.
  */
@@ -287,19 +251,6 @@ static std::vector<std::string> PickImageLines(const std::vector<std::string>& l
     std::vector<std::string> picked;
     std::ranges::copy_if(lines, std::back_inserter(picked), [](const std::string& sLine) { return sLine.contains(" number="); });
     return picked;
-}
-
-/** @brief Read how many bytes of memory this process uses right now. */
-static int64_t GetUsedMemory()
-{
-    task_vm_info_data_t info{};
-    mach_msg_type_number_t size = TASK_VM_INFO_COUNT;
-    if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&info), &size) != KERN_SUCCESS)
-    {
-        throw std::runtime_error{"Cannot read the memory of this process"};
-    }
-
-    return static_cast<int64_t>(info.phys_footprint);
 }
 
 /** @brief A program without a reference, and a folder for its files and for the images. */
