@@ -1,12 +1,12 @@
 #include "NoticeViewModel.h"
 
-#include <cstdint>
 #include <variant>
 
 #include <QString>
 
 #include "Mode.h"
 #include "Notice.h"
+#include "NoticeText.h"
 #include "Overloaded.h"
 #include "PathText.h"
 
@@ -30,13 +30,6 @@ static QString GetModeText(Mode mode)
     return mode == Mode::Live ? u"실시간 캡처"_s : u"데이터셋"_s;
 }
 
-/** @brief Write the space left on a disk in whole GB, rounded down. */
-static QString GetSpaceText(uint64_t bytes)
-{
-    constexpr uint64_t BYTES_PER_GB = 1'000'000'000;
-    return QString::number(bytes / BYTES_PER_GB);
-}
-
 /** @brief Look up the text and the button of a notice. One line is one row of the table in the specification. */
 static NoticeContent MakeContent(const Notice& notice)
 {
@@ -44,8 +37,8 @@ static NoticeContent MakeContent(const Notice& notice)
 
     return std::visit(
         Overloaded{
-            [](const CameraNotFound&) { return NoticeContent{.text = u"카메라를 찾지 못했습니다. 카메라의 전원과 케이블을 확인해 주세요. macOS의 시스템 설정 > 개인정보 보호 및 보안 > 로컬 네트워크에서 이 프로그램이 허용되어 있는지도 확인해 주세요."_s, .action = FindCameras}; },
-            [](const CameraNotConnected& value) { return NoticeContent{.text = u"카메라 %1에 연결하지 못했습니다. 다른 프로그램이 쓰고 있지 않은지 확인해 주세요."_s.arg(QString::fromStdString(value.sCameraName)), .action = Restart}; },
+            [](const CameraNotFound& value) { return NoticeContent{.text = GetNoticeText(value), .action = FindCameras}; },
+            [](const CameraNotConnected& value) { return NoticeContent{.text = GetNoticeText(value), .action = Restart}; },
             [](const ImageNotArrived& value) { return NoticeContent{.text = u"카메라에서 이미지가 오지 않았습니다. 5초 동안 기다린 뒤 검사를 멈췄습니다. 그때까지 찍은 이미지 %1장은 남아 있습니다."_s.arg(value.capturedCount), .action = Restart}; },
             [](const LightNotResponding&) { return NoticeContent{.text = u"조명이 응답하지 않아 검사를 멈췄습니다."_s, .action = Restart}; },
             [](const ImageNotSaved& value) { return NoticeContent{.text = u"이미지를 저장하지 못해 검사를 멈췄습니다. 디스크의 남은 공간과 %1에 쓸 수 있는지 확인해 주세요."_s.arg(GetPathText(value.folder)), .action = Restart}; },
@@ -56,7 +49,7 @@ static NoticeContent MakeContent(const Notice& notice)
             [](const LastFolderMissing& value) { return NoticeContent{.text = u"마지막에 쓴 이미지 폴더를 찾지 못했습니다: %1"_s.arg(GetPathText(value.folder)), .action = SelectFolder}; },
             [](const ReferenceUnreadable& value) { return NoticeContent{.text = u"%1 모드의 검사 기준을 읽지 못했습니다. 다시 만들어 주세요."_s.arg(GetModeText(value.mode)), .action = CreateReference}; },
             [](const SettingsUnreadable&) { return NoticeContent{.text = u"저장된 설정을 읽지 못해 처음 상태로 시작했습니다."_s, .action = Close}; },
-            [](const UnexpectedError& value) { return NoticeContent{.text = u"예상하지 못한 오류로 하던 일을 멈췄습니다. 자세한 내용은 로그 파일에 있습니다: %1"_s.arg(GetPathText(value.logFile)), .action = Close}; },
+            [](const UnexpectedError& value) { return NoticeContent{.text = GetNoticeText(value), .action = Close}; },
         },
         notice);
 }
@@ -67,7 +60,7 @@ static QString GetActionText(NoticeAction action)
     switch (action)
     {
     case NoticeAction::FindCameras:
-        return u"다시 찾기"_s;
+        return FIND_AGAIN_BUTTON.toString();
     case NoticeAction::Restart:
         return u"다시 시작"_s;
     case NoticeAction::SaveAgain:
@@ -79,7 +72,7 @@ static QString GetActionText(NoticeAction action)
     case NoticeAction::CreateReference:
         return u"검사 기준 만들기"_s;
     case NoticeAction::Close:
-        return u"닫기"_s;
+        return CLOSE_BUTTON.toString();
     }
 
     return {};
