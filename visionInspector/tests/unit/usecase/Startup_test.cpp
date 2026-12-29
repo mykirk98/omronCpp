@@ -26,6 +26,7 @@
 #include "SampleSettings.h"
 #include "Settings.h"
 #include "SettingsKeeper.h"
+#include "Workspace.h"
 
 using testing::ElementsAre;
 using testing::Field;
@@ -39,7 +40,7 @@ static const std::filesystem::path FOLDER = "/datasets/metal_nut";
 /** @brief Make settings of which every value differs from the initial one, except the mode. */
 static Settings MakeUsedSettings(Mode mode)
 {
-    return Settings{.mode = mode, .datasetFolder = FOLDER, .cameraSerial = "SERIAL_A", .sensitivity = MakeSensitivity(8)};
+    return Settings{.mode = mode, .datasetFolder = FOLDER, .cameraSerial = "SERIAL_A", .sensitivity = MakeSensitivity(8), .workspace = Workspace::Camera};
 }
 
 static testing::Matcher<const Notice&> IsLastFolderMissing()
@@ -150,8 +151,9 @@ TEST_F(CStartupTest, shouldStartWithTheInitialStateWhenNothingWasSaved)
     const std::optional<StartupOutcome> outcome = Run(true);
 
     ASSERT_TRUE(outcome);
-    const Settings initial{.mode = Mode::Dataset, .datasetFolder = std::nullopt, .cameraSerial = std::nullopt, .sensitivity = MakeSensitivity(5)};
+    const Settings initial{.mode = Mode::Dataset, .datasetFolder = std::nullopt, .cameraSerial = std::nullopt, .sensitivity = MakeSensitivity(5), .workspace = Workspace::Inspect};
     EXPECT_THAT(outcome->settings, Equals(initial));
+    EXPECT_EQ(outcome->workspace, Workspace::Inspect);
     EXPECT_FALSE(outcome->datasetReference);
     EXPECT_FALSE(outcome->liveReference);
     EXPECT_THAT(outcome->notices, IsEmpty());
@@ -184,6 +186,26 @@ TEST_F(CStartupTest, shouldTakeOverWhatWasSavedInEitherMode)
 
     EXPECT_THAT(m_settingsRepository.GetSaves(), IsEmpty());
     EXPECT_THAT(m_logger.GetLines(), IsEmpty());
+}
+
+TEST_F(CStartupTest, shouldStartInTheWorkspaceThatWasUsedLast)
+{
+    m_lister.SetFiles(FOLDER, {"001.png"});
+
+    for (const Workspace workspace : {Workspace::Inspect, Workspace::Camera})
+    {
+        Settings settings = MakeUsedSettings(Mode::Dataset);
+        settings.workspace = workspace;
+        m_settingsRepository.SetLoadResult(settings);
+
+        const std::optional<StartupOutcome> outcome = Run(true);
+
+        ASSERT_TRUE(outcome);
+        EXPECT_EQ(outcome->workspace, workspace);
+        EXPECT_THAT(outcome->settings, Equals(settings));
+    }
+
+    EXPECT_THAT(m_settingsRepository.GetSaves(), IsEmpty());
 }
 
 TEST_F(CStartupTest, shouldListTheImagesOfTheFolderWithoutInspectingThem)
@@ -267,6 +289,7 @@ TEST_F(CStartupTest, shouldUseTheReferencesWhenTheSettingsCannotBeRead)
 
     ASSERT_TRUE(outcome);
     EXPECT_THAT(outcome->settings, Equals(Settings{}));
+    EXPECT_EQ(outcome->workspace, Workspace::Inspect);
     EXPECT_EQ(GetName(outcome->datasetReference), "files");
     EXPECT_EQ(GetName(outcome->liveReference), "camera");
     EXPECT_THAT(outcome->notices, ElementsAre(VariantWith<SettingsUnreadable>(testing::_)));
@@ -337,6 +360,28 @@ TEST_F(CStartupTest, shouldStartInTheDatasetModeWithoutTheCameraSdk)
     EXPECT_THAT(outcome->notices, IsEmpty());
     EXPECT_THAT(m_session.GetItems(), SizeIs(1));
     EXPECT_THAT(m_logger.GetLines(), IsEmpty());
+}
+
+TEST_F(CStartupTest, shouldStartInTheInspectionWithoutTheCameraSdkAndKeepTheSavedWorkspace)
+{
+    m_lister.SetFiles(FOLDER, {"001.png"});
+    m_settingsRepository.SetLoadResult(MakeUsedSettings(Mode::Dataset));
+
+    const std::optional<StartupOutcome> inDatasetMode = Run(false);
+
+    ASSERT_TRUE(inDatasetMode);
+    EXPECT_EQ(inDatasetMode->workspace, Workspace::Inspect);
+    EXPECT_THAT(m_settings.Get(), Equals(MakeUsedSettings(Mode::Dataset)));
+    EXPECT_THAT(m_settingsRepository.GetSaves(), IsEmpty());
+
+    // The live mode needs the camera SDK too, but it is replaced in the file.
+    m_settingsRepository.SetLoadResult(MakeUsedSettings(Mode::Live));
+
+    const std::optional<StartupOutcome> inLiveMode = Run(false);
+
+    ASSERT_TRUE(inLiveMode);
+    EXPECT_EQ(inLiveMode->workspace, Workspace::Inspect);
+    EXPECT_THAT(m_settingsRepository.GetSaves(), ElementsAre(Equals(MakeUsedSettings(Mode::Dataset))));
 }
 
 TEST_F(CStartupTest, shouldTellAboutTheSettingsBeforeTheReference)

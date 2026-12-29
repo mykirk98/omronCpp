@@ -9,6 +9,7 @@
 #include "Notice.h"
 #include "ReferenceInfo.h"
 #include "Settings.h"
+#include "Workspace.h"
 
 class CInspectionSession;
 class CReferenceShelf;
@@ -26,6 +27,7 @@ struct StartupOutcome
     std::optional<ReferenceInfo> liveReference;    ///< Reference of the live mode, or nothing when it has none
     std::vector<Notice> notices;                   ///< Problems in the order in which they were found, so the last one is the one to show
     bool bOtherReferenceUnreadable = false;        ///< The reference of the mode that is not in use could not be read, which no notice tells yet
+    Workspace workspace = Workspace::Inspect;      ///< Workspace to show, which is not the one in the settings when that one needs a missing camera SDK
 };
 
 /**
@@ -48,7 +50,7 @@ public:
      * @param references References to load; must outlive this object.
      * @param datasetSession List that gets the images of the saved folder; must outlive this object.
      * @param ports What the start uses outside the program; what it refers to must outlive this object.
-     * @param bCameraSdk Whether the program was built with the camera SDK, which the live mode needs.
+     * @param bCameraSdk Whether the program was built with the camera SDK, which the live mode and the camera workspace need.
      */
     CStartup(CSettingsKeeper& settings, CReferenceShelf& references, CInspectionSession& datasetSession, const StartupPorts& ports, bool bCameraSdk);
 

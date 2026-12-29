@@ -7,6 +7,7 @@
 #include "Mode.h"
 #include "Sensitivity.h"
 #include "Settings.h"
+#include "Workspace.h"
 
 class ILogger;
 class ISettingsRepository;
@@ -58,6 +59,12 @@ public:
      * @param sensitivity Sensitivity that is used from now on.
      */
     void SetSensitivity(CSensitivity sensitivity);
+
+    /**
+     * @brief Change the workspace, now and for the next start.
+     * @param workspace Workspace that the window shows from now on.
+     */
+    void SetWorkspace(Workspace workspace);
 
 private:
     /** @brief Give one of the settings a new value, and save them all when it differs from the current one. */

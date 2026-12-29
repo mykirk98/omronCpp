@@ -4,9 +4,11 @@
 #include <expected>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <optional>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <system_error>
 
 #include <QByteArray>
@@ -21,9 +23,11 @@
 #include "Mode.h"
 #include "Sensitivity.h"
 #include "Settings.h"
+#include "Workspace.h"
 
 // The names and the values are those of docs/inspection/data-model.md, section 2.
 static constexpr QLatin1StringView FORMAT{"format"};
+static constexpr QLatin1StringView WORKSPACE{"workspace"};
 static constexpr QLatin1StringView MODE{"mode"};
 static constexpr QLatin1StringView DATASET_FOLDER{"dataset_folder"};
 static constexpr QLatin1StringView CAMERA_SERIAL{"camera_serial"};
@@ -39,6 +43,7 @@ static std::string Encode(const Settings& settings)
 {
     const std::optional<std::string> folder = settings.datasetFolder.transform([](const std::filesystem::path& path) { return path.string(); });
     const QJsonObject values{{FORMAT, KNOWN_FORMAT},
+                             {WORKSPACE, QString::fromUtf8(GetWorkspaceName(settings.workspace))},
                              {MODE, QString::fromUtf8(GetModeName(settings.mode))},
                              {DATASET_FOLDER, MakeTextOrNull(folder)},
                              {CAMERA_SERIAL, MakeTextOrNull(settings.cameraSerial)},
@@ -51,17 +56,32 @@ static std::string ReadText(const QJsonValue& value)
     return value.toString().toStdString();
 }
 
-static std::optional<Mode> ReadMode(const QJsonValue& value)
+/** @brief Find the choice that a value names, or nothing when it names none of them. */
+template <typename Choice>
+static std::optional<Choice> ReadChoice(const QJsonValue& value, std::initializer_list<Choice> choices, std::string_view (*fnGetName)(Choice) noexcept)
 {
-    for (const Mode mode : {Mode::Dataset, Mode::Live})
+    const std::string sName = ReadText(value);
+    for (const Choice choice : choices)
     {
-        if (ReadText(value) == GetModeName(mode))
+        if (sName == fnGetName(choice))
         {
-            return mode;
+            return choice;
         }
     }
 
     return std::nullopt;
+}
+
+/** @brief Read the workspace, or nothing when it is none that the program knows. */
+static std::optional<Workspace> ReadWorkspace(const QJsonObject& values)
+{
+    // A file from before there were workspaces has no such value and stays readable.
+    if (!values.contains(WORKSPACE))
+    {
+        return Workspace::Inspect;
+    }
+
+    return ReadChoice(values[WORKSPACE], {Workspace::Inspect, Workspace::Camera}, GetWorkspaceName);
 }
 
 /** @brief Tell why a value cannot be used, where `sRule` is what it should have been. */
@@ -70,16 +90,16 @@ static std::unexpected<std::string> Refuse(const QJsonObject& values, QLatin1Str
     return std::unexpected{std::string{name.data()} + (values.contains(name) ? " is not " + sRule : " is missing")};
 }
 
-/** @brief Make settings from the values of a file, or tell which value is wrong. */
+/** @brief Make settings from the values of a file in the known format, or tell which value is wrong. */
 static std::expected<Settings, std::string> MakeSettings(const QJsonObject& values)
 {
-    // Anything but an integer reads as 0, which is neither a format nor a sensitivity.
-    if (values[FORMAT].toInt() != KNOWN_FORMAT)
+    const std::optional<Workspace> workspace = ReadWorkspace(values);
+    if (!workspace)
     {
-        return Refuse(values, FORMAT, std::to_string(KNOWN_FORMAT));
+        return Refuse(values, WORKSPACE, "inspect or camera");
     }
 
-    const std::optional<Mode> mode = ReadMode(values[MODE]);
+    const std::optional<Mode> mode = ReadChoice(values[MODE], {Mode::Dataset, Mode::Live}, GetModeName);
     if (!mode)
     {
         return Refuse(values, MODE, "dataset or live");
@@ -99,6 +119,7 @@ static std::expected<Settings, std::string> MakeSettings(const QJsonObject& valu
         return Refuse(values, CAMERA_SERIAL, "a text or null");
     }
 
+    // Anything but an integer reads as 0, which is not a sensitivity.
     const std::optional<CSensitivity> sensitivity = CSensitivity::FromLevel(values[SENSITIVITY].toInt());
     if (!sensitivity)
     {
@@ -108,7 +129,8 @@ static std::expected<Settings, std::string> MakeSettings(const QJsonObject& valu
     return Settings{.mode = *mode,
                     .datasetFolder = folder.isNull() ? std::nullopt : std::optional{folderPath},
                     .cameraSerial = serial.isNull() ? std::nullopt : std::optional{ReadText(serial)},
-                    .sensitivity = *sensitivity};
+                    .sensitivity = *sensitivity,
+                    .workspace = *workspace};
 }
 
 static std::expected<Settings, std::string> Decode(const std::string& sText)
@@ -120,7 +142,14 @@ static std::expected<Settings, std::string> Decode(const std::string& sText)
         return std::unexpected{"not JSON: " + error.errorString().toStdString() + " at byte " + std::to_string(error.offset)};
     }
 
-    return MakeSettings(document.object());
+    // Anything but an integer reads as 0, which is not a format.
+    const QJsonObject values = document.object();
+    if (values[FORMAT].toInt() != KNOWN_FORMAT)
+    {
+        return Refuse(values, FORMAT, std::to_string(KNOWN_FORMAT));
+    }
+
+    return MakeSettings(values);
 }
 
 CSettingsFile::CSettingsFile(const std::filesystem::path& programFolder)
