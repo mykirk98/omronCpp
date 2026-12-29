@@ -1,6 +1,6 @@
 # 카메라 작업 공간 기획서
 
-Status: draft
+Status: approved
 
 ## 목표
 
