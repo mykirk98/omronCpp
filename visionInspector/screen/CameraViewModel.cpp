@@ -159,6 +159,7 @@ void CCameraViewModel::FailSearch()
 {
     m_bSearching = false;
     emit Changed();
+    emit SearchFailed();
 
     if (IsResultAwaited())
     {

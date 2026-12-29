@@ -448,6 +448,28 @@ TEST_F(CCameraViewModelTest, shouldNotTellInTheDatasetModeThatTheSearchFailed)
     EXPECT_FALSE(m_notice.IsVisible());
 }
 
+TEST_F(CCameraViewModelTest, shouldTellTheCameraWorkspaceAboutAFailedSearchAlsoWhenTheInspectionDoesNotWaitForIt)
+{
+    std::vector<std::string> failures;
+    QObject::connect(&m_viewModel, &CCameraViewModel::SearchFailed, [this, &failures] { failures.push_back(GetShown(m_viewModel)); });
+
+    m_gateway.SetFindResult({});
+    m_viewModel.FindOnce();
+    FinishSearches();
+    EXPECT_THAT(failures, IsEmpty());
+
+    m_gateway.SetOnFind([](const std::stop_token&) { throw std::runtime_error{"broken"}; });
+    m_viewModel.Find();
+    FinishSearches();
+    EXPECT_THAT(failures, ElementsAre("nothing"));
+    EXPECT_FALSE(m_notice.IsVisible());
+
+    m_viewModel.SetInspecting(true);
+    EnterLiveMode();
+    EXPECT_THAT(failures, ElementsAre("nothing", "nothing"));
+    EXPECT_FALSE(m_notice.IsVisible());
+}
+
 TEST_F(CCameraViewModelTest, shouldTellThatACameraCouldNotBeSavedUnexpectedly)
 {
     CBrokenSettingsRepository repository;

@@ -113,6 +113,11 @@ signals:
      */
     void Changed();
 
+    /**
+     * @brief Tell that an unexpected error ended a search, in every mode and also during an inspection.
+     */
+    void SearchFailed();
+
 private:
     /** @brief Do something later on the thread of this object, which may be called from any thread. */
     void QueueOnScreen(std::function<void()> show);
