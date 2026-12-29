@@ -57,7 +57,7 @@ public:
     CLiveCapture(CInspectionSession& liveSession, const CCurrentBasis& basis, const LiveCapturePorts& ports);
 
     /**
-     * @brief Fill the list anew with images from a camera until a stop or a problem, then leave the camera disconnected and the light off, unless it does not respond.
+     * @brief Fill the list anew with images from a camera until a stop or a problem, then let go of the camera and leave the light off, unless it does not respond.
      * @param camera Camera to capture with.
      * @param observer Told once when the folder for the images exists, and each time that the light was turned on or off.
      * @param stopToken A stop ends the connecting, or the capture after the image in progress; one before the camera is connected leaves the list as it is.
