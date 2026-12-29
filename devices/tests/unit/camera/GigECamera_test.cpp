@@ -3,8 +3,10 @@
 #include <chrono>
 #include <cstdint>
 #include <expected>
+#include <map>
 #include <memory>
 #include <ostream>
+#include <stdexcept>
 #include <stop_token>
 #include <string>
 #include <thread>
@@ -361,6 +363,128 @@ TEST_F(CGigECameraConnectionTest, shouldReportStopWhenAttemptFails)
 
     ASSERT_FALSE(connected);
     EXPECT_EQ(connected.error().kind, CameraFailureKind::Stopped);
+}
+
+/**
+ * @brief Read every setting of a camera except its IP address, to compare them later.
+ * @param device Simulated device of the camera
+ * @return Values as text, by the name of the node
+ */
+static std::map<std::string, std::string> GetSettingsWithoutAddress(const CFakeCamera& device)
+{
+    std::map<std::string, std::string> settings = device.GetCameraSettings();
+    settings.erase(CAMERA_IP_ADDRESS);
+    return settings;
+}
+
+TEST_F(CGigECameraConnectionTest, shouldChangeNothingButAddressWhenOnlyConnecting)
+{
+    const std::map<std::string, std::string> settingsBefore = GetSettingsWithoutAddress(m_device);
+
+    ASSERT_TRUE(m_camera.Connect(m_device.GetInterface(), 0, CONNECT_TIMEOUT, {}));
+
+    EXPECT_TRUE(m_device.IsConnected());
+    EXPECT_FALSE(m_device.IsReceiving());
+    EXPECT_EQ(m_camera.GetSerialNumber(), m_known.sSerialNumber);
+    EXPECT_EQ(m_device.GetSetting(CAMERA_IP_ADDRESS), m_known.sAddress);
+    EXPECT_EQ(GetSettingsWithoutAddress(m_device), settingsBefore);
+    EXPECT_THAT(m_log.GetLines(), Each(StartsWith("[info] ")));
+}
+
+TEST_F(CGigECameraConnectionTest, shouldKeepTimeoutWhenOnlyConnecting)
+{
+    int iSearches = 0;
+    m_device.SetPluggedIn(false);
+    m_device.SetOnSearch([&iSearches] { ++iSearches; });
+
+    const std::expected<void, CameraFailure> connected = m_camera.Connect(m_device.GetInterface(), 0, std::chrono::milliseconds{10}, {});
+
+    ASSERT_FALSE(connected);
+    EXPECT_EQ(connected.error().kind, CameraFailureKind::TimedOut);
+    EXPECT_EQ(iSearches, 1);
+}
+
+TEST_F(CGigECameraConnectionTest, shouldEndWithAttemptUnderWayWhenOnlyConnecting)
+{
+    int iSearches = 0;
+    std::stop_source stopSource;
+    m_device.SetOnSearch([&iSearches, &stopSource] {
+        ++iSearches;
+        stopSource.request_stop();
+    });
+
+    const std::expected<void, CameraFailure> connected = m_camera.Connect(m_device.GetInterface(), 0, CONNECT_TIMEOUT, stopSource.get_token());
+
+    ASSERT_FALSE(connected);
+    EXPECT_EQ(connected.error().kind, CameraFailureKind::Stopped);
+    EXPECT_EQ(iSearches, 1);
+    EXPECT_FALSE(m_device.IsConnected());
+}
+
+/**
+ * @brief Fixture with a capturing camera that has a queue, but hands its images to a function.
+ */
+class CGigECameraHandlerTest : public CGigECameraConnectionTest
+{
+protected:
+    void SetUp() override
+    {
+        m_camera.SetFrameQueue(m_pFrameQueue);
+        m_camera.SetBufferHandler([this](IStStreamBuffer& buffer) { OnBuffer(buffer); });
+        ASSERT_TRUE(m_camera.Connect(m_device.GetInterface(), 0, std::chrono::milliseconds{10}, {}));
+        ASSERT_TRUE(m_camera.StartAcquisition());
+    }
+
+    /**
+     * @brief Remember which frame came.
+     * @param buffer Buffer with the frame
+     */
+    void OnBuffer(IStStreamBuffer& buffer)
+    {
+        m_frameIDs.push_back(buffer.GetIStStreamBufferInfo()->GetFrameID());
+        if (m_bFailing)
+        {
+            throw std::runtime_error("the disk is full");
+        }
+    }
+
+    std::shared_ptr<CThreadSafeQueue<FrameData>> m_pFrameQueue{std::make_shared<CThreadSafeQueue<FrameData>>()};
+    std::vector<uint64_t> m_frameIDs;
+    bool m_bFailing{false};
+};
+
+TEST_F(CGigECameraHandlerTest, shouldQueueNothingInLongCapture)
+{
+    constexpr size_t FRAME_COUNT = 1000;
+
+    for (size_t i = 0; i < FRAME_COUNT; ++i)
+    {
+        m_device.DeliverImage(i % 100, StApi::StPFNC_Mono8);
+    }
+
+    EXPECT_EQ(m_frameIDs.size(), FRAME_COUNT);
+    EXPECT_TRUE(m_pFrameQueue->IsEmpty());
+    EXPECT_EQ(m_device.GetBuffersInUse(), 0);
+}
+
+TEST_F(CGigECameraHandlerTest, shouldHandOutOnlyBuffersWithImage)
+{
+    m_device.DeliverEmptyBuffer();
+    m_device.DeliverImage(7, StApi::StPFNC_Mono8);
+
+    EXPECT_THAT(m_frameIDs, ElementsAre(7));
+    EXPECT_THAT(m_log.GetLines(), Contains(HasSubstr("No image present")).Times(1));
+}
+
+TEST_F(CGigECameraHandlerTest, shouldKeepCapturingWhenHandlerFails)
+{
+    m_bFailing = true;
+    m_device.DeliverImage(1, StApi::StPFNC_Mono8);
+    m_device.DeliverImage(2, StApi::StPFNC_Mono8);
+
+    EXPECT_THAT(m_frameIDs, ElementsAre(1, 2));
+    EXPECT_THAT(m_log.GetLines(), Contains(AllOf(StartsWith("[error] "), HasSubstr("the disk is full"))).Times(2));
+    EXPECT_EQ(m_device.GetBuffersInUse(), 0);
 }
 
 /**

@@ -1,13 +1,17 @@
 #include "CameraConnection.h"
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <future>
+#include <latch>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <numeric>
 #include <ostream>
 #include <stop_token>
@@ -22,14 +26,19 @@
 #include <opencv2/core.hpp>
 
 #include "CameraFailure.h"
+#include "CameraValue.h"
 #include "CapturedLog.h"
 #include "FakeCamera.h"
 #include "FakeSystem.h"
+#include "GrabbedFrame.h"
 #include "config.h"
 
+using testing::AllOf;
 using testing::Contains;
 using testing::Each;
 using testing::HasSubstr;
+using testing::IsEmpty;
+using testing::SizeIs;
 using testing::StartsWith;
 
 static constexpr std::chrono::seconds LONG_TIMEOUT{30};
@@ -117,23 +126,30 @@ TEST_P(CCameraConnectionChoiceTest, shouldConnectOnlyToNamedCamera)
     {
         const CFakeCamera& camera = cameras.at(i);
         const bool bNamed = i == GetParam();
-        EXPECT_EQ(camera.IsReceiving(), bNamed);
+        EXPECT_EQ(camera.IsConnected(), bNamed);
         EXPECT_EQ(camera.GetConnectionCount(), bNamed ? 1 : 0);
-        EXPECT_EQ(camera.GetCameraSettings() == settingsBefore.at(i), !bNamed);
+        if (!bNamed)
+        {
+            EXPECT_EQ(camera.GetCameraSettings(), settingsBefore.at(i));
+        }
     }
 }
 
 INSTANTIATE_TEST_SUITE_P(EachCamera, CCameraConnectionChoiceTest, testing::Range(size_t{0}, size_t{3}));
 
-TEST_F(CCameraConnectionTest, shouldMakeCameraWaitForSoftwareTrigger)
+TEST_F(CCameraConnectionTest, shouldChangeNothingButAddressWhenConnecting)
 {
+    std::map<std::string, std::string> settingsBefore = m_camera.GetCameraSettings();
+
     const OpenedConnection connection = Open(m_known.sSerialNumber);
 
     ASSERT_TRUE(connection);
-    EXPECT_EQ(m_camera.GetSetting(TRIGGER_SELECTOR), TRIGGER_SELECTOR_FRAME_START);
-    EXPECT_EQ(m_camera.GetSetting(TRIGGER_MODE), TRIGGER_MODE_ON);
-    EXPECT_EQ(m_camera.GetSetting(TRIGGER_SOURCE), TRIGGER_SOURCE_SOFTWARE);
-    EXPECT_FALSE(m_camera.IsExecuted(TRIGGER_SOFTWARE));
+    std::map<std::string, std::string> settings = m_camera.GetCameraSettings();
+    settings.erase(CAMERA_IP_ADDRESS);
+    settingsBefore.erase(CAMERA_IP_ADDRESS);
+    EXPECT_EQ(settings, settingsBefore);
+    EXPECT_FALSE(m_camera.IsReceiving());
+    EXPECT_EQ(m_camera.GetStartCount(), 0);
 }
 
 TEST_F(CCameraConnectionTest, shouldGiveCameraItsAddressFromTable)
@@ -177,7 +193,7 @@ TEST_F(CCameraConnectionTest, shouldConnectWhenCameraAppearsLater)
     const OpenedConnection connection = Open(m_known.sSerialNumber, LONG_TIMEOUT);
 
     ASSERT_TRUE(connection);
-    EXPECT_TRUE(m_camera.IsReceiving());
+    EXPECT_TRUE(m_camera.IsConnected());
     EXPECT_EQ(m_firstCamera.GetConnectionCount(), 0);
 }
 
@@ -199,7 +215,7 @@ TEST(CameraConnectionInterfaceTest, shouldConnectWhenNetworkInterfaceAppearsLate
     const OpenedConnection connection = CCameraConnection::Open(known.sSerialNumber, LONG_TIMEOUT, {}, log.GetLogger());
 
     ASSERT_TRUE(connection);
-    EXPECT_TRUE(camera.IsReceiving());
+    EXPECT_TRUE(camera.IsConnected());
 }
 
 TEST_F(CCameraConnectionTest, shouldGiveUpWhenCameraDoesNotAppear)
@@ -284,9 +300,9 @@ TEST_F(CCameraConnectionTest, shouldEndWithAttemptUnderWayWhenStopped)
     EXPECT_EQ(iAttempts, 1);
 }
 
-TEST_F(CCameraConnectionTest, shouldDisconnectWhenStoppedWhileTriggerIsSetUp)
+TEST_F(CCameraConnectionTest, shouldDisconnectWhenStoppedRightAfterConnecting)
 {
-    m_camera.SetOnWrite(TRIGGER_MODE, [this] { m_stopSource.request_stop(); });
+    m_camera.SetOnWrite("LinkCommandTimeout", [this] { m_stopSource.request_stop(); });
 
     ExpectFailure(CameraFailureKind::Stopped, "");
 
@@ -318,19 +334,63 @@ TEST_F(CCameraConnectionTest, shouldReportUnreadableCamera)
     ExpectFailure(CameraFailureKind::Failed, "the network is down");
 }
 
-TEST_F(CCameraConnectionTest, shouldReportCameraWithoutSoftwareTrigger)
+TEST(CameraConnectionFormatTest, shouldNotConnectWhenFormatCannotBeRead)
 {
-    m_camera.LockSetting(TRIGGER_MODE);
+    const CCapturedLog log;
+    const KnownCamera known = GetKnownCamera();
+    CFakeCamera camera{known.sSerialNumber, known.sHostAddress, "PayloadSize"};
+    CFakeSystem system{camera};
 
-    ExpectFailure(CameraFailureKind::Failed, "Cannot set TriggerMode to On");
+    const OpenedConnection connection = CCameraConnection::Open(known.sSerialNumber, SHORT_TIMEOUT, {}, log.GetLogger());
+
+    ASSERT_FALSE(connection);
+    EXPECT_EQ(connection.error().kind, CameraFailureKind::Failed);
+    EXPECT_THAT(connection.error().sCause, HasSubstr("PayloadSize"));
+    EXPECT_FALSE(camera.IsConnected());
 }
 
-TEST_F(CCameraConnectionTest, shouldReportCameraThatCannotStart)
+/**
+ * @brief Name that a camera gives a format, and the kind of pixels that it stands for.
+ */
+struct NamedFormat
 {
-    m_camera.RefuseToStart("the camera is asleep");
+    std::string sName;     ///< Name in the words of the camera
+    PixelClass pixelClass; ///< Kind of the pixels
+};
 
-    ExpectFailure(CameraFailureKind::Failed, "the camera is asleep");
+static void PrintTo(const NamedFormat& format, std::ostream* pStream)
+{
+    *pStream << format.sName;
 }
+
+class CCameraConnectionFormatTest : public CCameraConnectionTest, public testing::WithParamInterface<NamedFormat>
+{
+};
+
+TEST_P(CCameraConnectionFormatTest, shouldTellWhichImagesCameraSends)
+{
+    m_camera.ChangeSetting("PixelFormat", GetParam().sName);
+
+    const OpenedConnection connection = Open(m_known.sSerialNumber);
+
+    ASSERT_TRUE(connection);
+    const ImageFormat& format = (*connection)->GetFormat();
+    EXPECT_EQ(format.iWidth, IMAGE_WIDTH);
+    EXPECT_EQ(format.iHeight, IMAGE_HEIGHT);
+    EXPECT_EQ(format.bytesPerFrame, IMAGE_WIDTH * IMAGE_HEIGHT);
+    EXPECT_EQ(format.sPixelFormat, GetParam().sName);
+    EXPECT_EQ(format.pixelClass, GetParam().pixelClass);
+}
+
+INSTANTIATE_TEST_SUITE_P(EachFormat, CCameraConnectionFormatTest,
+                         testing::Values(NamedFormat{"Mono8", PixelClass::Mono8},
+                                         NamedFormat{"BayerRG8", PixelClass::Bayer8},
+                                         NamedFormat{"BayerGR8", PixelClass::Bayer8},
+                                         NamedFormat{"BayerGB8", PixelClass::Bayer8},
+                                         NamedFormat{"BayerBG8", PixelClass::Bayer8},
+                                         NamedFormat{"Mono12", PixelClass::Other},
+                                         NamedFormat{"BayerRG12", PixelClass::Other},
+                                         NamedFormat{"RGB8", PixelClass::Other}));
 
 /**
  * @brief Fixture with a connection to the camera of the table.
@@ -345,21 +405,379 @@ protected:
         m_pConnection = std::move(*connection);
     }
 
+    std::unique_ptr<CCameraConnection> m_pConnection;
+};
+
+/**
+ * @brief Expect that the camera did not do what it was asked to do.
+ * @param result What the connection returned
+ * @param kind Kind of the failure
+ * @param sCause Part of the cause
+ */
+template <typename Value>
+static void ExpectFailed(const std::expected<Value, CameraFailure>& result, CameraFailureKind kind, const std::string& sCause)
+{
+    ASSERT_FALSE(result);
+    EXPECT_EQ(result.error().kind, kind);
+    EXPECT_THAT(result.error().sCause, HasSubstr(sCause));
+}
+
+/**
+ * @brief Number of the camera that has just been switched on, and one that it is told to use, both in the words of the camera and in ours.
+ */
+struct ValueCase
+{
+    CameraValueId id;        ///< Which number
+    CameraValueState state;  ///< The number and its range in the unit of `CameraValueId`
+    double newValue;         ///< Another number in that unit
+    std::string sNode;       ///< Name that the camera gives the setting
+    std::string sNewSetting; ///< What the camera says when it uses the other number
+};
+
+static void PrintTo(const ValueCase& valueCase, std::ostream* pStream)
+{
+    *pStream << valueCase.sNode << " " << static_cast<int>(valueCase.id);
+}
+
+class CCameraValueTest : public CConnectedCameraTest, public testing::WithParamInterface<ValueCase>
+{
+protected:
+    /**
+     * @brief Expect that the camera uses a number now.
+     * @param value The number
+     */
+    void ExpectValue(double value) const
+    {
+        const std::expected<CameraValueState, CameraFailure> state = m_pConnection->ReadValue(GetParam().id);
+        ASSERT_TRUE(state);
+        EXPECT_DOUBLE_EQ(state->value, value);
+    }
+};
+
+TEST_P(CCameraValueTest, shouldReadNumberAndItsRange)
+{
+    const std::expected<CameraValueState, CameraFailure> state = m_pConnection->ReadValue(GetParam().id);
+
+    ASSERT_TRUE(state);
+    EXPECT_DOUBLE_EQ(state->value, GetParam().state.value);
+    EXPECT_DOUBLE_EQ(state->minimum, GetParam().state.minimum);
+    EXPECT_DOUBLE_EQ(state->maximum, GetParam().state.maximum);
+}
+
+TEST_P(CCameraValueTest, shouldWriteNumber)
+{
+    ASSERT_TRUE(m_pConnection->WriteValue(GetParam().id, GetParam().newValue));
+
+    EXPECT_EQ(m_camera.GetSetting(GetParam().sNode), GetParam().sNewSetting);
+    ExpectValue(GetParam().newValue);
+}
+
+TEST_P(CCameraValueTest, shouldWriteBothEndsOfRange)
+{
+    for (const double value : {GetParam().state.minimum, GetParam().state.maximum})
+    {
+        const std::expected<void, CameraFailure> written = m_pConnection->WriteValue(GetParam().id, value);
+
+        EXPECT_TRUE(written) << written.error().sCause;
+        ExpectValue(value);
+    }
+}
+
+TEST_P(CCameraValueTest, shouldReportNumberThatCameraRejects)
+{
+    ExpectFailed(m_pConnection->WriteValue(GetParam().id, GetParam().state.maximum * 1.01), CameraFailureKind::Failed, GetParam().sNode);
+    ExpectFailed(m_pConnection->WriteValue(GetParam().id, -1), CameraFailureKind::Failed, GetParam().sNode);
+
+    ExpectValue(GetParam().state.value);
+    EXPECT_THAT(m_log.GetLines(), Each(StartsWith("[info] ")));
+}
+
+INSTANTIATE_TEST_SUITE_P(EachValue, CCameraValueTest,
+                         testing::Values(ValueCase{CameraValueId::ExposureMs, {45.345, 0.001, 16777.215}, 12.5, "ExposureTime", "12500"},
+                                         ValueCase{CameraValueId::GainDb, {5.7, 0, 20.8}, 12.3, "Gain", "123"},
+                                         ValueCase{CameraValueId::FrameRate, {21.954, 0.0596047, 21.954}, 3, "AcquisitionFrameRate", "3"},
+                                         ValueCase{CameraValueId::BalanceRed, {24, 0, 959}, 40, "BalanceRatio", "40"},
+                                         ValueCase{CameraValueId::BalanceBlue, {99, 0, 959}, 80, "BalanceRatio", "80"}));
+
+TEST_F(CConnectedCameraTest, shouldChangeNothingWhenNumberIsWrittenBack)
+{
+    for (const std::string& sExposure : {"1001", "2007", "45345"})
+    {
+        m_camera.ChangeSetting("ExposureTime", sExposure);
+        const std::expected<CameraValueState, CameraFailure> state = m_pConnection->ReadValue(CameraValueId::ExposureMs);
+        ASSERT_TRUE(state);
+
+        ASSERT_TRUE(m_pConnection->WriteValue(CameraValueId::ExposureMs, state->value));
+
+        EXPECT_EQ(m_camera.GetSetting("ExposureTime"), sExposure);
+    }
+}
+
+TEST_F(CConnectedCameraTest, shouldChangeOnlyNamedColor)
+{
+    ASSERT_TRUE(m_pConnection->WriteValue(CameraValueId::BalanceRed, 40));
+
+    const std::expected<CameraValueState, CameraFailure> blue = m_pConnection->ReadValue(CameraValueId::BalanceBlue);
+    ASSERT_TRUE(blue);
+    EXPECT_DOUBLE_EQ(blue->value, 99);
+}
+
+TEST_F(CConnectedCameraTest, shouldReadNumberThatCameraChangedOnItsOwn)
+{
+    ASSERT_TRUE(m_pConnection->ReadValue(CameraValueId::FrameRate));
+    m_camera.ChangeSetting("HighestFrameRate", "9");
+    m_camera.ChangeSetting("AcquisitionFrameRate", "8.5");
+
+    const std::expected<CameraValueState, CameraFailure> state = m_pConnection->ReadValue(CameraValueId::FrameRate);
+
+    ASSERT_TRUE(state);
+    EXPECT_DOUBLE_EQ(state->value, 8.5);
+    EXPECT_DOUBLE_EQ(state->maximum, 9);
+}
+
+TEST_F(CConnectedCameraTest, shouldWriteNumberThatCameraHasBegunToAccept)
+{
+    ASSERT_TRUE(m_pConnection->ReadValue(CameraValueId::FrameRate));
+    m_camera.ChangeSetting("HighestFrameRate", "70");
+
+    EXPECT_TRUE(m_pConnection->WriteValue(CameraValueId::FrameRate, 60));
+}
+
+TEST_F(CConnectedCameraTest, shouldBalanceWhiteOnce)
+{
+    EXPECT_EQ(m_pConnection->IsWhiteBalanceRunning(), false);
+
+    ASSERT_TRUE(m_pConnection->StartWhiteBalance());
+    EXPECT_EQ(m_camera.GetSetting("BalanceWhiteAuto"), "Once");
+    EXPECT_EQ(m_pConnection->IsWhiteBalanceRunning(), true);
+
+    m_camera.ChangeSetting("BalanceWhiteAuto", "Off");
+    EXPECT_EQ(m_pConnection->IsWhiteBalanceRunning(), false);
+}
+
+TEST_F(CConnectedCameraTest, shouldStopWhiteBalanceEarly)
+{
+    ASSERT_TRUE(m_pConnection->StartWhiteBalance());
+
+    ASSERT_TRUE(m_pConnection->StopWhiteBalance());
+
+    EXPECT_EQ(m_camera.GetSetting("BalanceWhiteAuto"), "Off");
+    EXPECT_EQ(m_pConnection->IsWhiteBalanceRunning(), false);
+}
+
+TEST(MonochromeCameraTest, shouldReportThatThereIsNoWhiteBalance)
+{
+    const CCapturedLog log;
+    const KnownCamera known = GetKnownCamera();
+    CFakeCamera camera{known.sSerialNumber, known.sHostAddress, "BalanceWhiteAuto"};
+    CFakeSystem system{camera};
+    const OpenedConnection connection = CCameraConnection::Open(known.sSerialNumber, SHORT_TIMEOUT, {}, log.GetLogger());
+    ASSERT_TRUE(connection);
+
+    ExpectFailed((*connection)->StartWhiteBalance(), CameraFailureKind::Failed, "BalanceWhiteAuto");
+    ExpectFailed((*connection)->IsWhiteBalanceRunning(), CameraFailureKind::Failed, "BalanceWhiteAuto");
+    ExpectFailed((*connection)->StopWhiteBalance(), CameraFailureKind::Failed, "BalanceWhiteAuto");
+}
+
+static void PrintTo(const TriggerState& trigger, std::ostream* pStream)
+{
+    *pStream << trigger.sMode << " " << trigger.sSource;
+}
+
+/**
+ * @brief Fixture whose parameter is what makes the camera capture before the program uses it.
+ */
+class CCameraTriggerTest : public CConnectedCameraTest, public testing::WithParamInterface<TriggerState>
+{
+protected:
+    void SetUp() override
+    {
+        // Like a real camera, this one lets the source change only while the mode is `On`.
+        m_camera.ChangeSetting(TRIGGER_SELECTOR, TRIGGER_SELECTOR_FRAME_START);
+        m_camera.ChangeSetting(TRIGGER_MODE, TRIGGER_MODE_ON);
+        m_camera.ChangeSetting(TRIGGER_SOURCE, GetParam().sSource);
+        m_camera.ChangeSetting(TRIGGER_MODE, GetParam().sMode);
+        // The computer has to find the trigger of the images behind another one.
+        m_camera.ChangeSetting(TRIGGER_SELECTOR, TRIGGER_SELECTOR_EXPOSURE_START);
+        CConnectedCameraTest::SetUp();
+    }
+
+    /**
+     * @brief Expect that the camera tells the trigger that it had at first.
+     */
+    void ExpectFirstTrigger() const
+    {
+        const std::expected<TriggerState, CameraFailure> trigger = m_pConnection->ReadTrigger();
+        ASSERT_TRUE(trigger);
+        EXPECT_EQ(trigger->sMode, GetParam().sMode);
+        EXPECT_EQ(trigger->sSource, GetParam().sSource);
+    }
+};
+
+TEST_P(CCameraTriggerTest, shouldPutTriggerBackAfterEachMode)
+{
+    ExpectFirstTrigger();
+    const std::expected<TriggerState, CameraFailure> trigger = m_pConnection->ReadTrigger();
+    ASSERT_TRUE(trigger);
+
+    for (const CaptureMode mode : {CaptureMode::Continuous, CaptureMode::OnRequest})
+    {
+        ASSERT_TRUE(m_pConnection->Start(mode, [](const GrabbedFrame&) {}));
+
+        const std::expected<void, CameraFailure> written = m_pConnection->WriteTrigger(*trigger);
+
+        EXPECT_TRUE(written) << written.error().sCause;
+        ExpectFirstTrigger();
+    }
+}
+
+INSTANTIATE_TEST_SUITE_P(EachTrigger, CCameraTriggerTest,
+                         testing::Values(TriggerState{TRIGGER_MODE_OFF, "Line0"}, TriggerState{TRIGGER_MODE_OFF, "Action0"}, TriggerState{TRIGGER_MODE_ON, "Line0"}, TriggerState{TRIGGER_MODE_ON, TRIGGER_SOURCE_SOFTWARE}),
+                         [](const testing::TestParamInfo<TriggerState>& info) { return info.param.sMode + info.param.sSource; });
+
+TEST_F(CConnectedCameraTest, shouldReportTriggerThatCameraRejects)
+{
+    ExpectFailed(m_pConnection->WriteTrigger({.sMode = TRIGGER_MODE_ON, .sSource = "Nowhere"}), CameraFailureKind::Failed, "Cannot set TriggerSource to Nowhere");
+}
+
+TEST_F(CConnectedCameraTest, shouldCountLostImages)
+{
+    EXPECT_EQ(m_pConnection->ReadLostFrameCount(), 0U);
+
+    m_camera.SetLostFrameCount(7);
+
+    EXPECT_EQ(m_pConnection->ReadLostFrameCount(), 7U);
+}
+
+TEST_F(CConnectedCameraTest, shouldRecognizeOtherTimeoutOfSdk)
+{
+    m_camera.SetOnWrite("Gain", [] { throw TIMEOUT_EXCEPTION("the time is over"); });
+
+    ExpectFailed(m_pConnection->WriteValue(CameraValueId::GainDb, 5), CameraFailureKind::TimedOut, "the time is over");
+}
+
+/**
+ * @brief Something that the camera has to answer.
+ */
+struct CameraCall
+{
+    std::string sName;                                                              ///< Name for the test
+    std::function<std::expected<void, CameraFailure>(CCameraConnection&)> function; ///< Asks the camera and returns only the failure
+};
+
+static void PrintTo(const CameraCall& call, std::ostream* pStream)
+{
+    *pStream << call.sName;
+}
+
+/**
+ * @brief Drop what the camera answered.
+ * @param result What the connection returned
+ * @return Nothing, or the failure
+ */
+template <typename Value>
+static std::expected<void, CameraFailure> DropValue(const std::expected<Value, CameraFailure>& result)
+{
+    return result.transform([](const Value&) {});
+}
+
+static CameraCall ReadsValue(const std::string& sName, CameraValueId id)
+{
+    return {"Read" + sName, [id](CCameraConnection& connection) { return DropValue(connection.ReadValue(id)); }};
+}
+
+static CameraCall WritesValue(const std::string& sName, CameraValueId id)
+{
+    return {"Write" + sName, [id](CCameraConnection& connection) { return connection.WriteValue(id, 5); }};
+}
+
+/**
+ * @brief Fixture whose parameter asks for something that a camera without a cable cannot answer.
+ */
+class CSilentCameraTest : public CConnectedCameraTest, public testing::WithParamInterface<CameraCall>
+{
+};
+
+TEST_P(CSilentCameraTest, shouldGiveUpWithinOneSecond)
+{
+    m_camera.StopAnswering();
+
+    ExpectFailed(GetParam().function(*m_pConnection), CameraFailureKind::TimedOut, "The camera does not answer.");
+
+    EXPECT_GT(m_camera.GetTimeWaited(), std::chrono::seconds{0});
+    EXPECT_LT(m_camera.GetTimeWaited(), std::chrono::seconds{1});
+    EXPECT_THAT(m_log.GetLines(), Each(StartsWith("[info] ")));
+}
+
+TEST_P(CSilentCameraTest, shouldSucceedWhenCameraAnswers)
+{
+    EXPECT_TRUE(GetParam().function(*m_pConnection));
+}
+
+INSTANTIATE_TEST_SUITE_P(EachCall, CSilentCameraTest,
+                         testing::Values(ReadsValue("Exposure", CameraValueId::ExposureMs),
+                                         ReadsValue("Gain", CameraValueId::GainDb),
+                                         ReadsValue("FrameRate", CameraValueId::FrameRate),
+                                         ReadsValue("Red", CameraValueId::BalanceRed),
+                                         ReadsValue("Blue", CameraValueId::BalanceBlue),
+                                         WritesValue("Exposure", CameraValueId::ExposureMs),
+                                         WritesValue("Gain", CameraValueId::GainDb),
+                                         WritesValue("FrameRate", CameraValueId::FrameRate),
+                                         WritesValue("Red", CameraValueId::BalanceRed),
+                                         WritesValue("Blue", CameraValueId::BalanceBlue),
+                                         CameraCall{"StartWhiteBalance", [](CCameraConnection& connection) { return connection.StartWhiteBalance(); }},
+                                         CameraCall{"IsWhiteBalanceRunning", [](CCameraConnection& connection) { return DropValue(connection.IsWhiteBalanceRunning()); }},
+                                         CameraCall{"StopWhiteBalance", [](CCameraConnection& connection) { return connection.StopWhiteBalance(); }},
+                                         CameraCall{"ReadTrigger", [](CCameraConnection& connection) { return DropValue(connection.ReadTrigger()); }},
+                                         CameraCall{"WriteTrigger", [](CCameraConnection& connection) { return connection.WriteTrigger({.sMode = TRIGGER_MODE_OFF, .sSource = "Line0"}); }},
+                                         CameraCall{"StartContinuous", [](CCameraConnection& connection) { return connection.Start(CaptureMode::Continuous, [](const GrabbedFrame&) {}); }},
+                                         CameraCall{"StartOnRequest", [](CCameraConnection& connection) { return connection.Start(CaptureMode::OnRequest, {}); }}),
+                         [](const testing::TestParamInfo<CameraCall>& info) { return info.param.sName; });
+
+/**
+ * @brief Fixture with a camera that captures when it is asked to.
+ */
+class CCaptureOnRequestTest : public CConnectedCameraTest
+{
+protected:
+    void SetUp() override
+    {
+        CConnectedCameraTest::SetUp();
+        ASSERT_TRUE(m_pConnection->Start(CaptureMode::OnRequest, {}));
+    }
+
     /**
      * @brief Expect that the next image is there already and holds a certain frame.
      * @param frameID Number of the frame
      */
     void ExpectFrame(uint8_t frameID) const
     {
-        const std::expected<cv::Mat, CameraFailure> image = m_pConnection->WaitForImage(std::chrono::milliseconds{0});
-        ASSERT_TRUE(image);
-        EXPECT_THAT(GetValues(*image), Each(frameID));
+        const std::expected<GrabbedFrame, CameraFailure> frame = m_pConnection->WaitForImage(std::chrono::milliseconds{0});
+        ASSERT_TRUE(frame);
+        EXPECT_THAT(GetValues(frame->image), Each(frameID));
     }
 
-    std::unique_ptr<CCameraConnection> m_pConnection;
+    /**
+     * @brief Expect that no image is there.
+     */
+    void ExpectNoFrame() const
+    {
+        const std::expected<GrabbedFrame, CameraFailure> frame = m_pConnection->WaitForImage(std::chrono::milliseconds{0});
+        ASSERT_FALSE(frame);
+        EXPECT_EQ(frame.error().kind, CameraFailureKind::TimedOut);
+    }
 };
 
-TEST_F(CConnectedCameraTest, shouldDropImagesFromBeforeRequest)
+TEST_F(CCaptureOnRequestTest, shouldMakeCameraWaitForSoftwareTrigger)
+{
+    EXPECT_EQ(m_camera.GetSetting(TRIGGER_SELECTOR), TRIGGER_SELECTOR_FRAME_START);
+    EXPECT_EQ(m_camera.GetSetting(TRIGGER_MODE), TRIGGER_MODE_ON);
+    EXPECT_EQ(m_camera.GetSetting(TRIGGER_SOURCE), TRIGGER_SOURCE_SOFTWARE);
+    EXPECT_FALSE(m_camera.IsExecuted(TRIGGER_SOFTWARE));
+    EXPECT_TRUE(m_camera.IsReceiving());
+}
+
+TEST_F(CCaptureOnRequestTest, shouldDropImagesFromBeforeRequest)
 {
     m_camera.SetOnWrite(TRIGGER_SOFTWARE, [this] { m_camera.DeliverImage(3, StApi::StPFNC_Mono8); });
     m_camera.DeliverImage(1, StApi::StPFNC_Mono8);
@@ -368,10 +786,27 @@ TEST_F(CConnectedCameraTest, shouldDropImagesFromBeforeRequest)
     ASSERT_TRUE(m_pConnection->Trigger());
 
     ExpectFrame(3);
-    EXPECT_FALSE(m_pConnection->WaitForImage(std::chrono::milliseconds{0}));
+    ExpectNoFrame();
 }
 
-TEST_F(CConnectedCameraTest, shouldReceiveOneImageAfterAnother)
+TEST_F(CCaptureOnRequestTest, shouldDropImageThatIsStillConvertedWhenAskedAgain)
+{
+    bool bAsked = false;
+    m_camera.SetOnImageRead([this, &bAsked] {
+        if (!std::exchange(bAsked, true))
+        {
+            EXPECT_TRUE(m_pConnection->Trigger());
+        }
+    });
+    m_camera.DeliverImage(1, StApi::StPFNC_Mono8);
+    ASSERT_TRUE(bAsked);
+    ExpectNoFrame();
+
+    m_camera.DeliverImage(2, StApi::StPFNC_Mono8);
+    ExpectFrame(2);
+}
+
+TEST_F(CCaptureOnRequestTest, shouldReceiveOneImageAfterAnother)
 {
     uint8_t frameID = 0;
     m_camera.SetOnWrite(TRIGGER_SOFTWARE, [this, &frameID] { m_camera.DeliverImage(++frameID, StApi::StPFNC_Mono8); });
@@ -383,7 +818,7 @@ TEST_F(CConnectedCameraTest, shouldReceiveOneImageAfterAnother)
     }
 }
 
-TEST_F(CConnectedCameraTest, shouldWaitUntilImageComes)
+TEST_F(CCaptureOnRequestTest, shouldWaitUntilImageComes)
 {
     ASSERT_TRUE(m_pConnection->Trigger());
     const std::jthread sdkThread{[this] {
@@ -394,19 +829,19 @@ TEST_F(CConnectedCameraTest, shouldWaitUntilImageComes)
     EXPECT_TRUE(m_pConnection->WaitForImage(LONG_TIMEOUT));
 }
 
-TEST_F(CConnectedCameraTest, shouldGiveUpWhenNoImageComes)
+TEST_F(CCaptureOnRequestTest, shouldGiveUpWhenNoImageComes)
 {
     ASSERT_TRUE(m_pConnection->Trigger());
 
-    const std::expected<cv::Mat, CameraFailure> image = m_pConnection->WaitForImage(SHORT_TIMEOUT);
+    const std::expected<GrabbedFrame, CameraFailure> frame = m_pConnection->WaitForImage(SHORT_TIMEOUT);
 
-    ASSERT_FALSE(image);
-    EXPECT_EQ(image.error().kind, CameraFailureKind::TimedOut);
-    EXPECT_THAT(image.error().sCause, HasSubstr("50"));
+    ASSERT_FALSE(frame);
+    EXPECT_EQ(frame.error().kind, CameraFailureKind::TimedOut);
+    EXPECT_THAT(frame.error().sCause, HasSubstr("50"));
     EXPECT_THAT(m_log.GetLines(), Each(StartsWith("[info] ")));
 }
 
-TEST_F(CConnectedCameraTest, shouldReportFailedRequest)
+TEST_F(CCaptureOnRequestTest, shouldReportFailedRequest)
 {
     m_camera.LockSetting(TRIGGER_SOFTWARE);
 
@@ -418,22 +853,29 @@ TEST_F(CConnectedCameraTest, shouldReportFailedRequest)
     EXPECT_THAT(m_log.GetLines(), Each(StartsWith("[info] ")));
 }
 
-TEST_F(CConnectedCameraTest, shouldKeepPositionOfEachPixel)
+TEST_F(CCaptureOnRequestTest, shouldReportRequestWithoutAnswer)
+{
+    m_camera.StopAnswering();
+
+    ExpectFailed(m_pConnection->Trigger(), CameraFailureKind::TimedOut, "The camera does not answer.");
+}
+
+TEST_F(CCaptureOnRequestTest, shouldKeepPositionOfEachPixel)
 {
     std::vector<uint8_t> pixels(IMAGE_WIDTH * IMAGE_HEIGHT);
     std::iota(pixels.begin(), pixels.end(), uint8_t{0});
     m_camera.DeliverPixels(pixels, StApi::StPFNC_Mono8);
 
-    const std::expected<cv::Mat, CameraFailure> image = m_pConnection->WaitForImage(std::chrono::milliseconds{0});
+    const std::expected<GrabbedFrame, CameraFailure> frame = m_pConnection->WaitForImage(std::chrono::milliseconds{0});
 
-    ASSERT_TRUE(image);
-    ASSERT_EQ(image->size(), cv::Size(IMAGE_WIDTH, IMAGE_HEIGHT));
-    EXPECT_EQ(image->at<uint8_t>(0, 1), 1);
-    EXPECT_EQ(image->at<uint8_t>(1, 0), IMAGE_WIDTH);
-    EXPECT_EQ(image->at<uint8_t>(IMAGE_HEIGHT - 1, IMAGE_WIDTH - 1), IMAGE_WIDTH * IMAGE_HEIGHT - 1);
+    ASSERT_TRUE(frame);
+    ASSERT_EQ(frame->image.size(), cv::Size(IMAGE_WIDTH, IMAGE_HEIGHT));
+    EXPECT_EQ(frame->image.at<uint8_t>(0, 1), 1);
+    EXPECT_EQ(frame->image.at<uint8_t>(1, 0), IMAGE_WIDTH);
+    EXPECT_EQ(frame->image.at<uint8_t>(IMAGE_HEIGHT - 1, IMAGE_WIDTH - 1), IMAGE_WIDTH * IMAGE_HEIGHT - 1);
 }
 
-TEST_F(CConnectedCameraTest, shouldShowRedSceneAsRed)
+TEST_F(CCaptureOnRequestTest, shouldShowRedSceneAsRed)
 {
     std::vector<uint8_t> pixels(IMAGE_WIDTH * IMAGE_HEIGHT);
     for (size_t row = 0; row < IMAGE_HEIGHT; row += 2)
@@ -445,23 +887,23 @@ TEST_F(CConnectedCameraTest, shouldShowRedSceneAsRed)
     }
     m_camera.DeliverPixels(pixels, StApi::StPFNC_BayerRG8);
 
-    const std::expected<cv::Mat, CameraFailure> image = m_pConnection->WaitForImage(std::chrono::milliseconds{0});
+    const std::expected<GrabbedFrame, CameraFailure> frame = m_pConnection->WaitForImage(std::chrono::milliseconds{0});
 
-    ASSERT_TRUE(image);
-    ASSERT_EQ(image->type(), CV_8UC3);
-    ASSERT_EQ(image->size(), cv::Size(IMAGE_WIDTH, IMAGE_HEIGHT));
-    EXPECT_THAT(std::vector<cv::Vec3b>(image->reshape(3, 1)), Each(cv::Vec3b(0, 0, 200))); // blue, green, red
+    ASSERT_TRUE(frame);
+    ASSERT_EQ(frame->image.type(), CV_8UC3);
+    ASSERT_EQ(frame->image.size(), cv::Size(IMAGE_WIDTH, IMAGE_HEIGHT));
+    EXPECT_THAT(std::vector<cv::Vec3b>(frame->image.reshape(3, 1)), Each(cv::Vec3b(0, 0, 200))); // blue, green, red
 }
 
-TEST_F(CConnectedCameraTest, shouldReportImageThatCannotBeConverted)
+TEST_F(CCaptureOnRequestTest, shouldReportImageThatCannotBeConverted)
 {
     m_camera.DeliverImage(1, StApi::StPFNC_Mono32);
 
-    const std::expected<cv::Mat, CameraFailure> image = m_pConnection->WaitForImage(LONG_TIMEOUT);
+    const std::expected<GrabbedFrame, CameraFailure> frame = m_pConnection->WaitForImage(LONG_TIMEOUT);
 
-    ASSERT_FALSE(image);
-    EXPECT_EQ(image.error().kind, CameraFailureKind::Failed);
-    EXPECT_THAT(image.error().sCause, HasSubstr("Mono32"));
+    ASSERT_FALSE(frame);
+    EXPECT_EQ(frame.error().kind, CameraFailureKind::Failed);
+    EXPECT_THAT(frame.error().sCause, HasSubstr("Mono32"));
 }
 
 /**
@@ -480,24 +922,24 @@ static void PrintTo(const ReceivedFormat& format, std::ostream* pStream)
     *pStream << format.sName;
 }
 
-class CConnectedCameraFormatTest : public CConnectedCameraTest, public testing::WithParamInterface<ReceivedFormat>
+class CReceivedFormatTest : public CCaptureOnRequestTest, public testing::WithParamInterface<ReceivedFormat>
 {
 };
 
-TEST_P(CConnectedCameraFormatTest, shouldConvertToEightBits)
+TEST_P(CReceivedFormatTest, shouldConvertToEightBits)
 {
     m_camera.DeliverImage(1, GetParam().pixelFormat);
 
-    const std::expected<cv::Mat, CameraFailure> image = m_pConnection->WaitForImage(std::chrono::milliseconds{0});
+    const std::expected<GrabbedFrame, CameraFailure> frame = m_pConnection->WaitForImage(std::chrono::milliseconds{0});
 
-    ASSERT_TRUE(image);
-    EXPECT_EQ(image->type(), GetParam().iType);
-    EXPECT_EQ(image->size(), cv::Size(IMAGE_WIDTH, IMAGE_HEIGHT));
-    EXPECT_THAT(GetValues(*image), Each(GetParam().iValue));
+    ASSERT_TRUE(frame);
+    EXPECT_EQ(frame->image.type(), GetParam().iType);
+    EXPECT_EQ(frame->image.size(), cv::Size(IMAGE_WIDTH, IMAGE_HEIGHT));
+    EXPECT_THAT(GetValues(frame->image), Each(GetParam().iValue));
 }
 
 // Two bytes that are 1 make the value 257, of which the highest 8 bits of the format stay.
-INSTANTIATE_TEST_SUITE_P(EachFormat, CConnectedCameraFormatTest,
+INSTANTIATE_TEST_SUITE_P(EachFormat, CReceivedFormatTest,
                          testing::Values(ReceivedFormat{"Mono8", StApi::StPFNC_Mono8, CV_8UC1, 1},
                                          ReceivedFormat{"Mono10", StApi::StPFNC_Mono10, CV_8UC1, 257 >> 2},
                                          ReceivedFormat{"Mono12", StApi::StPFNC_Mono12, CV_8UC1, 257 >> 4},
@@ -506,7 +948,249 @@ INSTANTIATE_TEST_SUITE_P(EachFormat, CConnectedCameraFormatTest,
                                          ReceivedFormat{"BayerGB12", StApi::StPFNC_BayerGB12, CV_8UC3, 257 >> 4},
                                          ReceivedFormat{"RGB8", StApi::StPFNC_RGB8, CV_8UC3, 1}));
 
-TEST_F(CConnectedCameraTest, shouldDisconnectWhenDestroyed)
+TEST_F(CCaptureOnRequestTest, shouldKeepOnlyNewestImage)
+{
+    m_camera.DeliverImage(1, StApi::StPFNC_Mono8);
+    m_camera.DeliverImage(2, StApi::StPFNC_Mono8);
+    m_camera.DeliverImage(3, StApi::StPFNC_Mono8);
+
+    ExpectFrame(3);
+    ExpectNoFrame();
+}
+
+TEST_F(CCaptureOnRequestTest, shouldTellWhenImageWasCapturedAndReceived)
+{
+    const std::chrono::steady_clock::time_point before = std::chrono::steady_clock::now();
+    m_camera.DeliverImage(7, StApi::StPFNC_Mono8);
+    const std::chrono::steady_clock::time_point after = std::chrono::steady_clock::now();
+
+    const std::expected<GrabbedFrame, CameraFailure> frame = m_pConnection->WaitForImage(std::chrono::milliseconds{0});
+
+    ASSERT_TRUE(frame);
+    EXPECT_EQ(frame->timestampNs, 7 * FRAME_INTERVAL_NS);
+    EXPECT_GE(frame->receivedAt, before);
+    EXPECT_LE(frame->receivedAt, after);
+}
+
+TEST_F(CCaptureOnRequestTest, shouldDropWaitingImageWhenStartedAgain)
+{
+    m_camera.DeliverImage(1, StApi::StPFNC_Mono8);
+
+    ASSERT_TRUE(m_pConnection->Start(CaptureMode::OnRequest, {}));
+
+    ExpectNoFrame();
+}
+
+/**
+ * @brief Fixture with a camera that captures one image after another.
+ */
+class CContinuousCaptureTest : public CCaptureOnRequestTest
+{
+protected:
+    void SetUp() override
+    {
+        CConnectedCameraTest::SetUp();
+        ASSERT_TRUE(StartContinuous());
+    }
+
+    /**
+     * @brief Make the camera capture one image after another, which are added to `m_frames`.
+     * @return What the connection returned
+     */
+    std::expected<void, CameraFailure> StartContinuous()
+    {
+        return m_pConnection->Start(CaptureMode::Continuous, [this](const GrabbedFrame& frame) { m_frames.push_back(frame); });
+    }
+
+    std::vector<GrabbedFrame> m_frames;
+};
+
+TEST_F(CContinuousCaptureTest, shouldMakeCameraCaptureOnItsOwn)
+{
+    EXPECT_EQ(m_camera.GetSetting(TRIGGER_SELECTOR), TRIGGER_SELECTOR_FRAME_START);
+    EXPECT_EQ(m_camera.GetSetting(TRIGGER_MODE), TRIGGER_MODE_OFF);
+    EXPECT_TRUE(m_camera.IsReceiving());
+
+    ASSERT_TRUE(m_pConnection->Start(CaptureMode::OnRequest, {}));
+    ASSERT_TRUE(StartContinuous());
+
+    EXPECT_EQ(m_camera.GetSetting(TRIGGER_MODE), TRIGGER_MODE_OFF);
+    EXPECT_TRUE(m_camera.IsReceiving());
+}
+
+TEST_F(CContinuousCaptureTest, shouldHandOutEveryImage)
+{
+    m_camera.DeliverImage(1, StApi::StPFNC_Mono8);
+    m_camera.DeliverImage(2, StApi::StPFNC_BayerRG8);
+
+    ASSERT_THAT(m_frames, SizeIs(2));
+    EXPECT_EQ(m_frames.at(0).image.type(), CV_8UC1);
+    EXPECT_THAT(GetValues(m_frames.at(0).image), Each(1));
+    EXPECT_EQ(m_frames.at(0).timestampNs, 1 * FRAME_INTERVAL_NS);
+    EXPECT_EQ(m_frames.at(1).image.type(), CV_8UC3);
+    EXPECT_THAT(GetValues(m_frames.at(1).image), Each(2));
+    EXPECT_EQ(m_frames.at(1).timestampNs, 2 * FRAME_INTERVAL_NS);
+    ExpectNoFrame();
+}
+
+TEST_F(CContinuousCaptureTest, shouldLogImageThatCannotBeConverted)
+{
+    m_camera.DeliverImage(1, StApi::StPFNC_Mono32);
+    m_camera.DeliverImage(2, StApi::StPFNC_Mono8);
+
+    EXPECT_THAT(m_frames, SizeIs(1));
+    EXPECT_THAT(m_log.GetLines(), Contains(AllOf(StartsWith("[error] [" + m_known.sName + "] "), HasSubstr("Mono32"))).Times(1));
+}
+
+TEST_F(CContinuousCaptureTest, shouldHandOutNoImageAfterModeChange)
+{
+    ASSERT_TRUE(m_pConnection->Start(CaptureMode::OnRequest, {}));
+    m_camera.DeliverImage(1, StApi::StPFNC_Mono8);
+
+    EXPECT_THAT(m_frames, IsEmpty());
+    ExpectFrame(1);
+}
+
+TEST_F(CContinuousCaptureTest, shouldNotHandOutImageThatWaitedInOtherMode)
+{
+    ASSERT_TRUE(m_pConnection->Start(CaptureMode::OnRequest, {}));
+    m_camera.DeliverImage(1, StApi::StPFNC_Mono8);
+
+    ASSERT_TRUE(StartContinuous());
+    EXPECT_THAT(m_frames, IsEmpty());
+
+    ASSERT_TRUE(m_pConnection->Start(CaptureMode::OnRequest, {}));
+    ExpectNoFrame();
+}
+
+TEST_F(CContinuousCaptureTest, shouldDropImageThatComesDuringModeChange)
+{
+    m_camera.SetOnWrite(TRIGGER_MODE, [this] { m_camera.DeliverImage(1, StApi::StPFNC_Mono8); });
+
+    ASSERT_TRUE(m_pConnection->Start(CaptureMode::OnRequest, {}));
+
+    EXPECT_THAT(m_frames, IsEmpty());
+    ExpectNoFrame();
+}
+
+TEST_F(CContinuousCaptureTest, shouldDropImageThatIsConvertedUntilModeHasChanged)
+{
+    std::latch converting{1};
+    std::latch modeChanged{1};
+    std::once_flag firstRead;
+    m_camera.SetOnImageRead([&converting, &modeChanged, &firstRead] {
+        std::call_once(firstRead, [&converting, &modeChanged] {
+            converting.count_down();
+            modeChanged.wait();
+        });
+    });
+    std::jthread sdkThread;
+    m_camera.SetOnWrite(TRIGGER_MODE, [this, &sdkThread, &converting] {
+        // Selecting the trigger also counts as a change of its mode, so this runs more than once.
+        if (!sdkThread.joinable())
+        {
+            sdkThread = std::jthread{[this] { m_camera.DeliverImage(1, StApi::StPFNC_Mono8); }};
+            converting.wait();
+        }
+    });
+
+    const std::expected<void, CameraFailure> started = m_pConnection->Start(CaptureMode::OnRequest, {});
+    modeChanged.count_down();
+    sdkThread.join();
+
+    ASSERT_TRUE(started);
+    EXPECT_THAT(m_frames, IsEmpty());
+    ExpectNoFrame();
+}
+
+TEST_F(CContinuousCaptureTest, shouldWaitForRunningHandlerBeforeModeChanges)
+{
+    std::promise<void> handlerStarted;
+    std::atomic<bool> bHandlerEnded = false;
+    ASSERT_TRUE(m_pConnection->Start(CaptureMode::Continuous, [&handlerStarted, &bHandlerEnded](const GrabbedFrame&) {
+        handlerStarted.set_value();
+        std::this_thread::sleep_for(SHORT_TIMEOUT);
+        bHandlerEnded = true;
+    }));
+    const std::jthread sdkThread{[this] { m_camera.DeliverImage(1, StApi::StPFNC_Mono8); }};
+    handlerStarted.get_future().wait();
+
+    ASSERT_TRUE(m_pConnection->Start(CaptureMode::OnRequest, {}));
+
+    EXPECT_TRUE(bHandlerEnded);
+}
+
+/**
+ * @brief Fixture whose parameter is the way in which a capture starts.
+ */
+class CCaptureStartTest : public CConnectedCameraTest, public testing::WithParamInterface<CaptureMode>
+{
+protected:
+    /**
+     * @brief Expect that the capture does not start, and that only the caller learns why.
+     * @param sCause Part of the cause that the caller learns
+     */
+    void ExpectNoStart(const std::string& sCause) const
+    {
+        const std::expected<void, CameraFailure> started = m_pConnection->Start(GetParam(), [](const GrabbedFrame&) {});
+
+        ASSERT_FALSE(started);
+        EXPECT_EQ(started.error().kind, CameraFailureKind::Failed);
+        EXPECT_THAT(started.error().sCause, HasSubstr(sCause));
+        EXPECT_FALSE(m_camera.IsReceiving());
+        EXPECT_THAT(m_log.GetLines(), Each(StartsWith("[info] ")));
+    }
+};
+
+TEST_P(CCaptureStartTest, shouldReportTriggerThatCannotBeSet)
+{
+    m_camera.LockSetting(TRIGGER_MODE);
+
+    ExpectNoStart("Cannot set TriggerMode to ");
+}
+
+TEST_P(CCaptureStartTest, shouldReportCameraThatCannotStart)
+{
+    m_camera.RefuseToStart("the camera is asleep");
+
+    ExpectNoStart("the camera is asleep");
+}
+
+TEST_P(CCaptureStartTest, shouldHandOutNoImageAfterFailedStart)
+{
+    int iFrames = 0;
+    m_camera.RefuseToStart("the camera is asleep");
+    // The computer goes on receiving, because it cannot stop either.
+    m_camera.FailToStopReceivingOnce("the network is down");
+    ASSERT_FALSE(m_pConnection->Start(GetParam(), [&iFrames](const GrabbedFrame&) { ++iFrames; }));
+    ASSERT_TRUE(m_camera.IsReceiving());
+
+    m_camera.DeliverImage(1, StApi::StPFNC_Mono8);
+
+    EXPECT_EQ(iFrames, 0);
+    ExpectFailed(m_pConnection->WaitForImage(std::chrono::milliseconds{0}), CameraFailureKind::TimedOut, "No image came");
+}
+
+INSTANTIATE_TEST_SUITE_P(EachMode, CCaptureStartTest, testing::Values(CaptureMode::Continuous, CaptureMode::OnRequest));
+
+TEST(CameraConnectionTriggerTest, shouldReportCameraWithoutSoftwareTrigger)
+{
+    const CCapturedLog log;
+    const KnownCamera known = GetKnownCamera();
+    CFakeCamera camera{known.sSerialNumber, known.sHostAddress, TRIGGER_SOFTWARE};
+    CFakeSystem system{camera};
+    const OpenedConnection connection = CCameraConnection::Open(known.sSerialNumber, SHORT_TIMEOUT, {}, log.GetLogger());
+    ASSERT_TRUE(connection);
+
+    const std::expected<void, CameraFailure> started = (*connection)->Start(CaptureMode::OnRequest, {});
+
+    ASSERT_FALSE(started);
+    EXPECT_EQ(started.error().kind, CameraFailureKind::Failed);
+    EXPECT_THAT(started.error().sCause, HasSubstr(TRIGGER_SOFTWARE));
+    EXPECT_FALSE(camera.IsReceiving());
+}
+
+TEST_F(CCaptureOnRequestTest, shouldDisconnectWhenDestroyed)
 {
     m_pConnection.reset();
 
@@ -516,7 +1200,7 @@ TEST_F(CConnectedCameraTest, shouldDisconnectWhenDestroyed)
     EXPECT_THAT(m_log.GetLines(), Each(StartsWith("[info] ")));
 }
 
-TEST_F(CConnectedCameraTest, shouldDisconnectCameraThatDoesNotAnswer)
+TEST_F(CCaptureOnRequestTest, shouldDisconnectCameraThatDoesNotAnswer)
 {
     m_camera.RefuseToStop("the camera is asleep");
 

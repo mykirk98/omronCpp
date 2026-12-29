@@ -15,6 +15,8 @@
 #include "CameraFailure.h"
 #include "CameraFinder.h"
 #include "CameraInfo.h"
+#include "CameraValue.h"
+#include "GrabbedFrame.h"
 #include "IConnectedCamera.h"
 
 static CameraErrorKind GetErrorKind(CameraFailureKind kind) noexcept
@@ -71,7 +73,7 @@ public:
 
     [[nodiscard]] std::expected<cv::Mat, CameraError> WaitForImage(std::chrono::milliseconds timeout) override
     {
-        return m_pConnection->WaitForImage(timeout).transform_error(MakeError);
+        return m_pConnection->WaitForImage(timeout).transform([](const GrabbedFrame& frame) { return frame.image; }).transform_error(MakeError);
     }
 
 private:
@@ -95,6 +97,10 @@ std::expected<std::unique_ptr<IConnectedCamera>, CameraError> CGigECameraGateway
     if (!connection)
     {
         return std::unexpected{MakeError(connection.error())};
+    }
+    if (const std::expected<void, CameraFailure> started = (*connection)->Start(CaptureMode::OnRequest, {}); !started)
+    {
+        return std::unexpected{MakeError(started.error())};
     }
 
     return std::make_unique<CGigEConnectedCamera>(std::move(*connection));

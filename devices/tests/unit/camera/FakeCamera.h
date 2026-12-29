@@ -1,9 +1,11 @@
 #pragma once
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <ostream>
 #include <string>
@@ -60,6 +62,9 @@ void PrintTo(const SentCommand& command, std::ostream* pStream);
 constexpr size_t IMAGE_WIDTH = 10;
 constexpr size_t IMAGE_HEIGHT = 4;
 
+// The camera writes the number of the frame times this into the image as its time.
+constexpr int64_t FRAME_INTERVAL_NS = 1'000'000;
+
 /**
  * @brief Read all bytes of an image.
  * @param image Image to read
@@ -115,6 +120,12 @@ public:
      * @param onRead Runs on the thread that asks, before it gets the information
      */
     void SetOnRead(std::function<void()> onRead);
+
+    /**
+     * @brief Run code whenever the image of a buffer is read, such as code that acts while the code under test converts the image.
+     * @param onImageRead Runs on the thread that reads, before it gets the image; set it while no image is delivered
+     */
+    void SetOnImageRead(std::function<void()> onImageRead);
 
     /**
      * @brief Run code whenever a setting is written or a command is executed, such as code that requests a stop or delivers an image.
@@ -181,6 +192,30 @@ public:
     void LockSetting(const std::string& sName);
 
     /**
+     * @brief Change a setting the way the camera does on its own, which the computer learns only when it asks the camera again.
+     * @param sName Name of the node of the camera
+     * @param sValue New value as text, such as `On`
+     */
+    void ChangeSetting(const std::string& sName, const std::string& sValue);
+
+    /**
+     * @brief Leave everything that the camera is asked or told from now on unanswered, as after its cable was pulled out.
+     */
+    void StopAnswering() noexcept;
+
+    /**
+     * @brief Get how long a computer would have waited for the answers that did not come.
+     * @return Sum over all commands, with their repetitions
+     */
+    std::chrono::duration<double> GetTimeWaited() const noexcept;
+
+    /**
+     * @brief Set how many images got lost on their way to the computer.
+     * @param count Number of images since the stream was opened
+     */
+    void SetLostFrameCount(int64_t count);
+
+    /**
      * @brief Read a setting of the network interface, of the camera or of the connection.
      * @param sName Name of the node
      * @return Its value as text, such as `On` or `192.168.0.1`
@@ -206,7 +241,7 @@ public:
     bool IsExecuted(const std::string& sName) const;
 
     /**
-     * @brief Deliver an image whose bytes all hold the frame number, and overwrite it once its buffer is given back.
+     * @brief Deliver an image whose bytes all hold the frame number, and overwrite it once its buffer is given back. Its time is the frame number times `FRAME_INTERVAL_NS`.
      * @param frameID Number of the frame, below 255
      * @param pixelFormat Format of the image
      */
@@ -237,9 +272,14 @@ public:
     int GetBuffersInUse() const noexcept;
 
 private:
+    class CRegisterPort;
+
     GenApi::CNodePtr GetNode(const std::string& sName) const;
+    void SwitchOn(const std::optional<std::string>& missingNode);
+    void Answer();
     void ConnectMocks();
     void ConnectStreamMocks();
+    void ConnectBufferMocks();
     void Search();
     CFakeCamera& GetCamera(size_t index);
     CFakeCamera& GetSelectedCamera();
@@ -256,11 +296,17 @@ private:
     StApi::CStApiAutoInit m_stApi;
     StApi::CIStImageBufferPtr m_pImage;
     GenApi::CNodeMapRef m_interfaceNodes;
+    std::vector<uint8_t> m_registers;                 // Memory of the camera with the values of its settings
+    std::unique_ptr<CRegisterPort> m_pComputerAccess; // Both ports are destroyed after the node maps that use them
+    std::unique_ptr<CRegisterPort> m_pOwnAccess;
     GenApi::CNodeMapRef m_cameraNodes;
+    GenApi::CNodeMapRef m_ownNodes; // The settings as the camera sees them, without the copies that the computer keeps
     GenApi::CNodeMapRef m_connectionNodes;
+    GenApi::CNodeMapRef m_streamNodes;
     testing::NiceMock<CMockPort> m_interfacePort;
     testing::NiceMock<CMockPort> m_cameraPort;
     testing::NiceMock<CMockPort> m_connectionPort;
+    testing::NiceMock<CMockPort> m_streamPort;
     testing::NiceMock<CMockInterfaceInfo> m_interfaceInfo;
     testing::NiceMock<CMockDeviceInfo> m_deviceInfo;
     testing::NiceMock<CMockInterface> m_interface;
@@ -273,8 +319,11 @@ private:
     std::optional<int64_t> m_forcedAddress; // Taken over when the camera is found again
     std::function<void()> m_onSearch;
     std::function<void()> m_onRead;
+    std::function<void()> m_onImageRead;
     std::vector<GenApi::CallbackHandleType> m_writeCallbacks;
     bool m_bPluggedIn{true};
+    bool m_bAnswering{true};
+    std::chrono::duration<double> m_timeWaited{0};
     bool m_bConnected{false};
     int m_iConnectionCount{0};
     bool m_bReceiving{false};

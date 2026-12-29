@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <exception>
 #include <expected>
 #include <format>
 #include <stop_token>
@@ -18,19 +19,27 @@ static constexpr std::chrono::seconds PAUSE_BEFORE_ATTEMPT{1};
 // Settings that this computer keeps for each connection; the camera does not know them.
 static constexpr const char* LINK_COMMAND_TIMEOUT = "LinkCommandTimeout";
 static constexpr const char* LINK_COMMAND_RETRY_COUNT = "LinkCommandRetryCount";
-static constexpr double LAST_COMMANDS_TIMEOUT_US = 200'000;
-static constexpr int64_t LAST_COMMANDS_RETRY_COUNT = 1;
+static constexpr double SHORT_COMMAND_TIMEOUT_US = 200'000;
+static constexpr int64_t SHORT_COMMAND_RETRY_COUNT = 1;
 
 /**
- * @brief Give up sooner on a camera that does not answer the commands that follow.
- * @param device Connection to the camera
- * @throws GenICam::GenericException when a setting of the connection cannot be changed
+ * @brief Describe why a connection failed.
+ * @param exception What the SDK reported
+ * @param stopToken Tells whether the caller stopped waiting
+ * @return Failure for the caller
  */
-static void ShortenWaitForAnswers(IStDevice& device)
+static CameraFailure MakeFailure(const GenICam::GenericException& exception, const std::stop_token& stopToken)
+{
+    // A caller that stopped waiting does not count the end of the last attempt as a failure.
+    const CameraFailureKind kind = stopToken.stop_requested() ? CameraFailureKind::Stopped : CameraFailureKind::Failed;
+    return CameraFailure{.kind = kind, .sCause = exception.GetDescription()};
+}
+
+void ShortenWaitForAnswers(IStDevice& device)
 {
     GenApi::INodeMap* pNodeMap = device.GetLocalIStPort()->GetINodeMap();
-    GenApi::CIntegerPtr(pNodeMap->GetNode(LINK_COMMAND_RETRY_COUNT))->SetValue(LAST_COMMANDS_RETRY_COUNT);
-    GenApi::CFloatPtr(pNodeMap->GetNode(LINK_COMMAND_TIMEOUT))->SetValue(LAST_COMMANDS_TIMEOUT_US);
+    GenApi::CIntegerPtr(pNodeMap->GetNode(LINK_COMMAND_RETRY_COUNT))->SetValue(SHORT_COMMAND_RETRY_COUNT);
+    GenApi::CFloatPtr(pNodeMap->GetNode(LINK_COMMAND_TIMEOUT))->SetValue(SHORT_COMMAND_TIMEOUT_US);
 }
 
 CGigECamera::CGigECamera(std::string sRootDir, std::shared_ptr<spdlog::logger> pLogger)
@@ -64,6 +73,25 @@ CGigECamera::~CGigECamera()
 
 std::expected<void, CameraFailure> CGigECamera::Initialize(IStInterface* pInterface, uint32_t deviceIndex, std::chrono::milliseconds timeout, std::stop_token stopToken)
 {
+    if (const std::expected<void, CameraFailure> connected = Connect(pInterface, deviceIndex, timeout, stopToken); !connected)
+    {
+        return connected;
+    }
+
+    try
+    {
+        SetUpSoftwareTrigger();
+    }
+    catch (const GenICam::GenericException& e)
+    {
+        return std::unexpected(MakeFailure(e, stopToken));
+    }
+    m_pLogger->info("[{}] initialized successfully.", m_sUDFName);
+    return {};
+}
+
+std::expected<void, CameraFailure> CGigECamera::Connect(IStInterface* pInterface, uint32_t deviceIndex, std::chrono::milliseconds timeout, std::stop_token stopToken)
+{
     if (stopToken.stop_requested())
     {
         return std::unexpected(CameraFailure{.kind = CameraFailureKind::Stopped});
@@ -82,18 +110,13 @@ std::expected<void, CameraFailure> CGigECamera::Initialize(IStInterface* pInterf
         m_pLogger->info("Device {} : {} connected. User define name is \"{}\"", deviceIndex, m_pDevice->GetIStDeviceInfo()->GetDisplayName().c_str(), GetUserDefinedName());
 
         m_sSerialNumber = m_pDevice->GetIStDeviceInfo()->GetSerialNumber().c_str();
-        SetUpSoftwareTrigger();
         m_pDataStream = m_pDevice->CreateIStDataStream(0);
         RegisterCallback(m_pDataStream, &CGigECamera::OnStCallbackMethod, this);
-
-        m_pLogger->info("[{}] initialized successfully.", m_sUDFName);
         return {};
     }
     catch (const GenICam::GenericException& e)
     {
-        // A caller that stopped waiting does not count the end of the last attempt as a failure.
-        const CameraFailureKind kind = stopToken.stop_requested() ? CameraFailureKind::Stopped : CameraFailureKind::Failed;
-        return std::unexpected(CameraFailure{.kind = kind, .sCause = e.GetDescription()});
+        return std::unexpected(MakeFailure(e, stopToken));
     }
 }
 
@@ -232,6 +255,21 @@ void CGigECamera::SetFrameQueue(std::shared_ptr<CThreadSafeQueue<FrameData>> pFr
     m_pFrameQueue = pFrameQueue;
 }
 
+void CGigECamera::SetBufferHandler(BufferHandler onBuffer)
+{
+    m_onBuffer = std::move(onBuffer);
+}
+
+IStDevice& CGigECamera::GetDevice() noexcept
+{
+    return *m_pDevice;
+}
+
+IStDataStream& CGigECamera::GetDataStream() noexcept
+{
+    return *m_pDataStream;
+}
+
 const std::string& CGigECamera::GetUserDefinedName()
 {
     return m_sUDFName;
@@ -263,38 +301,50 @@ void CGigECamera::OnCallback(IStCallbackParamBase* pCallbackParam)
 
         IStDataStream* pDataStream = dynamic_cast<IStCallbackParamGenTLEventNewBuffer*>(pCallbackParam)->GetIStDataStream();
         const CIStStreamBufferPtr pStreamBuffer(pDataStream->RetrieveBuffer(0));
-        if (pStreamBuffer->GetIStStreamBufferInfo()->IsImagePresent())
+        if (!pStreamBuffer->GetIStStreamBufferInfo()->IsImagePresent())
         {
-            QueueImage(pStreamBuffer);
+            m_pLogger->warn("[{}] No image present in the buffer.", m_sUDFName);
+            return;
+        }
+
+        if (m_onBuffer)
+        {
+            m_onBuffer(*pStreamBuffer);
         }
         else
         {
-            m_pLogger->warn("[{}] No image present in the buffer.", m_sUDFName);
+            QueueImage(pStreamBuffer);
         }
+        // Logged last, so that an image whose details cannot be read is not lost.
+        m_pLogger->debug(CImageProcess::PrintFrameInfo(pStreamBuffer, m_sUDFName));
     }
     catch (const GenICam::GenericException& e)
     {
         m_pLogger->error("[{}] Callback Exception: {}", m_sUDFName, e.GetDescription());
     }
+    catch (const std::exception& e)
+    {
+        m_pLogger->error("[{}] Callback Exception: {}", m_sUDFName, e.what());
+    }
 }
 
 void CGigECamera::QueueImage(const CIStStreamBufferPtr& pStreamBuffer)
 {
-    IStImage* pImage = pStreamBuffer->GetIStImage();
-    if (m_pFrameQueue)
+    if (!m_pFrameQueue)
     {
-        FrameData frame;
-        // The SDK writes later frames into the stream buffer as soon as the callback ends.
-        frame.pImage.reset(CreateIStImageBuffer());
-        frame.pImage->CopyImage(pImage);
-        frame.sSerialNumber = GetSerialNumber();
-        frame.frameID = pStreamBuffer->GetIStStreamBufferInfo()->GetFrameID();
-        frame.sCameraName = GetUserDefinedName();
-        frame.bMono = GetIStPixelFormatInfo(pImage->GetImagePixelFormat())->IsMono();
-        m_pFrameQueue->Push(std::move(frame));
+        return;
     }
-    // Logged last, so that an image whose details cannot be read is not lost.
-    m_pLogger->debug(CImageProcess::PrintFrameInfo(pStreamBuffer, m_sUDFName));
+
+    IStImage* pImage = pStreamBuffer->GetIStImage();
+    FrameData frame;
+    // The SDK writes later frames into the stream buffer as soon as the callback ends.
+    frame.pImage.reset(CreateIStImageBuffer());
+    frame.pImage->CopyImage(pImage);
+    frame.sSerialNumber = GetSerialNumber();
+    frame.frameID = pStreamBuffer->GetIStStreamBufferInfo()->GetFrameID();
+    frame.sCameraName = GetUserDefinedName();
+    frame.bMono = GetIStPixelFormatInfo(pImage->GetImagePixelFormat())->IsMono();
+    m_pFrameQueue->Push(std::move(frame));
 }
 
 // Example usage of CGigECamera class
