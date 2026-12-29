@@ -7,10 +7,10 @@
 #include <vector>
 
 #include "CameraDescriptor.h"
-#include "CameraSettings.h"
 #include "ILogger.h"
 #include "LogEvent.h"
 #include "Overloaded.h"
+#include "SettingRules.h"
 
 namespace
 {
@@ -47,26 +47,6 @@ static NoticeKind GetKind(const CameraNotice& notice) noexcept
         notice);
 }
 
-/** @brief Name the value of a setting as the log does. */
-static std::string_view GetValueName(CameraSetting setting) noexcept
-{
-    switch (setting)
-    {
-    case CameraSetting::Exposure:
-        return "exposure_ms";
-    case CameraSetting::Gain:
-        return "gain_db";
-    case CameraSetting::FrameRate:
-        return "frames_per_second";
-    case CameraSetting::BalanceRed:
-        return "balance_red";
-    case CameraSetting::BalanceBlue:
-        return "balance_blue";
-    }
-
-    return "unknown";
-}
-
 /** @brief Put names into one text with a comma between them. */
 static std::string JoinNames(const std::vector<std::string>& names)
 {
@@ -94,11 +74,11 @@ static std::vector<LogField> GetFields(const CameraNotice& notice)
             [](const ImagesNotReceived& value) { return Fields{{.key = "camera", .sValue = GetCameraName(value.camera)},
                                                                {.key = "lost_count", .sValue = std::to_string(value.lostCount)}}; },
             [](const CameraValueNotChanged& value) { return Fields{{.key = "camera", .sValue = GetCameraName(value.camera)},
-                                                                   {.key = "name", .sValue = std::string{GetValueName(value.setting)}},
+                                                                   {.key = "name", .sValue = std::string{tuning::GetSettingKey(value.setting)}},
                                                                    {.key = "used_value", .sValue = std::format("{}", value.usedValue)}}; },
             [](const WhiteBalanceNotDone& value) { return Fields{{.key = "camera", .sValue = GetCameraName(value.camera)}}; },
             [](const PresetValueOutOfRange& value) { return Fields{{.key = "preset", .sValue = value.sPresetName},
-                                                                   {.key = "name", .sValue = std::string{GetValueName(value.setting)}},
+                                                                   {.key = "name", .sValue = std::string{tuning::GetSettingKey(value.setting)}},
                                                                    {.key = "camera", .sValue = GetCameraName(value.camera)}}; },
             [](const SetImageNotArrived& value) { return Fields{{.key = "set", .sValue = std::to_string(value.setNumber)},
                                                                 {.key = "cameras", .sValue = JoinNames(value.cameraNames)},
