@@ -32,7 +32,7 @@ Rectangle {
 
         Rectangle {
             anchors.verticalCenter: parent.verticalCenter
-            color: "#e6e9ee"
+            color: Theme.barBackground
             height: 8
             objectName: "loadBar"
             radius: 4

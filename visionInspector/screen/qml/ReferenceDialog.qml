@@ -242,7 +242,7 @@ ModalWindow {
             width: parent.width
 
             Rectangle {
-                color: "#e6e9ee"
+                color: Theme.barBackground
                 height: 8
                 radius: 4
                 width: parent.width
