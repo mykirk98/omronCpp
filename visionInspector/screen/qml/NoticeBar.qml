@@ -8,11 +8,11 @@ Rectangle {
     required property bool error
     required property bool shown
     required property string text
-    readonly property color ink: error ? Theme.errorInk : "#684700"
+    readonly property color ink: error ? Theme.errorInk : Theme.warningInk
 
     signal actionRequested
 
-    color: error ? Theme.errorBackground : "#fff5d9"
+    color: error ? Theme.errorBackground : Theme.warningBackground
     implicitHeight: shown ? Math.max(button.height, message.height) + 17 : 0
     visible: shown
 
@@ -65,7 +65,7 @@ Rectangle {
 
     Rectangle {
         anchors.bottom: parent.bottom
-        color: root.error ? Theme.errorLine : "#e3b541"
+        color: root.error ? Theme.errorLine : Theme.warningLine
         height: 1
         width: parent.width
     }

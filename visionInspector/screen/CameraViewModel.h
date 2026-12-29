@@ -24,7 +24,7 @@ struct CameraSearchOutcome;
  */
 struct CameraUseCases
 {
-    CCameraSearch* pSearch = nullptr; ///< Finds the cameras, on the search thread, or `nullptr` in a program without the camera SDK, which has no live mode to search in
+    CCameraSearch* pSearch = nullptr; ///< Finds the cameras, on the search thread, or `nullptr` in a program without the camera SDK, which has nothing to search for
     CSettingsKeeper& settings;        ///< Gets the camera that a person selects, on the job thread
 };
 
@@ -63,9 +63,20 @@ public:
     void SetLiveMode(bool bLive);
 
     /**
+     * @brief Take over that an inspection began or ended, during which nobody is told how a search ends.
+     * @param bInspecting Whether an inspection runs.
+     */
+    void SetInspecting(bool bInspecting);
+
+    /**
      * @brief Start to search for the cameras again, unless a search runs.
      */
     Q_INVOKABLE void Find();
+
+    /**
+     * @brief Start to search for the cameras, unless somebody did since the program started.
+     */
+    void FindOnce();
 
     /**
      * @brief Use another camera from now on, and remember it for the next start.
@@ -112,6 +123,9 @@ private:
     /** @brief Let a person search again after an unexpected error. */
     void FailSearch();
 
+    /** @brief Tell whether a person in the inspection workspace waits for what a search that ends now has found. */
+    [[nodiscard]] bool IsResultAwaited() const noexcept;
+
     /** @brief Select the camera that was used last, if it is in the list. */
     void SelectLast();
 
@@ -124,7 +138,9 @@ private:
     CNoticeViewModel& m_notice;
     const std::filesystem::path m_logFile;
     bool m_bLive = false;
+    bool m_bInspecting = false;
     bool m_bSearching = false;
+    bool m_bSearched = false;                ///< A search has begun since the program started
     std::vector<CameraDescriptor> m_cameras; ///< Empty during a search
     std::optional<size_t> m_selectedIndex;   ///< Position in `m_cameras`; there is one unless that is empty
     std::optional<std::string> m_lastSerialNumber;

@@ -56,6 +56,7 @@
 #include "Startup.h"
 #include "SystemClock.h"
 #include "VirtualLight.h"
+#include "WorkspaceViewModel.h"
 
 using namespace Qt::StringLiterals;
 
@@ -99,6 +100,7 @@ public:
           m_captureStore{folders.captures},
           m_cameras{m_jobThread, m_searchThread, {.pSearch = m_pCameraSearch.get(), .settings = m_settings}, m_notice, logFile},
           m_reference{m_jobThread, m_referenceCreation, logFile},
+          m_workspace{m_jobThread, m_settings, m_cameras, false}, // There is no camera workspace to show yet, not even with the camera SDK.
           m_inspector{
               m_jobThread,
               {
@@ -112,7 +114,7 @@ public:
                   .liveExport = m_liveExport,
                   .settings = m_settings,
               },
-              {.datasetList = m_list, .liveList = m_liveList, .selection = m_selection, .notice = m_notice, .cameras = m_cameras, .reference = m_reference},
+              {.datasetList = m_list, .liveList = m_liveList, .selection = m_selection, .notice = m_notice, .cameras = m_cameras, .reference = m_reference, .workspace = m_workspace},
               pCameraGateway != nullptr,
               logFile,
           }
@@ -145,6 +147,7 @@ public:
             {"notice", QVariant::fromValue(&m_notice)},
             {"reference", QVariant::fromValue(&m_reference)},
             {"selection", QVariant::fromValue(&m_selection)},
+            {"workspace", QVariant::fromValue(&m_workspace)},
         });
         LoadWindow();
         m_inspector.StartUp();
@@ -204,6 +207,7 @@ private:
     CNoticeViewModel m_notice;
     CCameraViewModel m_cameras;
     CReferenceViewModel m_reference;
+    CWorkspaceViewModel m_workspace;
     CInspectorViewModel m_inspector;
     QQmlApplicationEngine m_engine;
 };

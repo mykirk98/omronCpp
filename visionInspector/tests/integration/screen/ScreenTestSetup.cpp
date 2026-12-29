@@ -84,6 +84,7 @@
 #include "SettingsKeeper.h"
 #include "Startup.h"
 #include "StorageFailure.h"
+#include "WorkspaceViewModel.h"
 
 static const std::filesystem::path LOG_FILE = "/home/inspector/Documents/VisionInspector/logs/2026-12-28-01.log";
 
@@ -169,6 +170,7 @@ public:
             {"notice", QVariant::fromValue(&m_notice)},
             {"reference", QVariant::fromValue(&m_reference)},
             {"selection", QVariant::fromValue(&m_selection)},
+            {"workspace", QVariant::fromValue(&m_workspace)},
         };
     }
 
@@ -213,7 +215,8 @@ private:
     CNoticeViewModel m_notice;
     CCameraViewModel m_cameras{m_jobThread, m_searchThread, {.pSearch = m_bCameraSdk ? &m_cameraSearch : nullptr, .settings = m_settings}, m_notice, LOG_FILE};
     CReferenceViewModel m_reference{m_jobThread, m_creation, LOG_FILE};
-    CInspectorViewModel m_inspector{m_jobThread, m_useCases, {.datasetList = m_list, .liveList = m_liveList, .selection = m_selection, .notice = m_notice, .cameras = m_cameras, .reference = m_reference}, m_bCameraSdk, LOG_FILE};
+    CWorkspaceViewModel m_workspace{m_jobThread, m_settings, m_cameras, m_bCameraSdk};
+    CInspectorViewModel m_inspector{m_jobThread, m_useCases, {.datasetList = m_list, .liveList = m_liveList, .selection = m_selection, .notice = m_notice, .cameras = m_cameras, .reference = m_reference, .workspace = m_workspace}, m_bCameraSdk, LOG_FILE};
 };
 
 static constexpr LocalTime NOW{.iYear = 2026, .iMonth = 12, .iDay = 27, .iHour = 12, .iMinute = 40, .iUtcOffsetMinutes = 540};

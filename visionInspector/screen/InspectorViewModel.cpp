@@ -39,6 +39,7 @@
 #include "SettingsKeeper.h"
 #include "Startup.h"
 #include "Summary.h"
+#include "WorkspaceViewModel.h"
 
 using namespace Qt::StringLiterals;
 
@@ -466,12 +467,14 @@ std::stop_source CInspectorViewModel::PostJob(CJobThread::Job job, std::function
 void CInspectorViewModel::BeginInspection(const QString& status, CJobThread::Job job)
 {
     m_inspectionStop = PostJob(std::move(job), [this] { EndInspection(GetStoppedText()); });
+    m_parts.cameras.SetInspecting(true);
     ShowStatus(status);
 }
 
 void CInspectorViewModel::EndInspection(const QString& status)
 {
     m_inspectionStop.reset();
+    m_parts.cameras.SetInspecting(false);
     m_reinspectionProgress.reset();
     m_captureFolder.clear();
     ShowStatus(status);
@@ -570,6 +573,7 @@ void CInspectorViewModel::FinishStartUp(const std::optional<StartupOutcome>& out
         }
 
         ShowStartProblems(*outcome);
+        m_parts.workspace.ShowAtStart(outcome->workspace);
     }
 
     EndListChange();
@@ -693,8 +697,9 @@ void CInspectorViewModel::OnNoticeAction(NoticeAction action)
 
 void CInspectorViewModel::OnCamerasChanged()
 {
-    // From the beginning of a search on, the status line is there for what it finds.
-    if (m_parts.cameras.IsSearching())
+    // From the beginning of a search on, the status line of the live mode is there for what it finds.
+    // The camera workspace can also search in the dataset mode and during an inspection, which go on telling what they do.
+    if (IsLiveMode() && !IsInspecting() && m_parts.cameras.IsSearching())
     {
         m_statusText.clear();
     }
