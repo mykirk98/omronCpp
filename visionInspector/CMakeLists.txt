@@ -8,6 +8,7 @@ find_package(Qt6 REQUIRED COMPONENTS Core Quick QuickTest)
 
 add_subdirectory(inspection)
 add_subdirectory(usecase)
+add_subdirectory(cameraUsecase)
 add_subdirectory(storage)
 add_subdirectory(system)
 add_subdirectory(light)
