@@ -154,11 +154,14 @@ public:
 
     ~CTestProgram()
     {
-        // The jobs use the other members, so they end first, in the order of `main.cpp`.
+        // The jobs use the other members, so they end first, in the order of `main.cpp`: every thread is stopped before the first one is waited for.
         if (m_ports.pCameraWorkspace != nullptr)
         {
             m_ports.pCameraWorkspace->BeginShutdown();
         }
+        m_jobThread.RequestStop();
+        m_searchThread.RequestStop();
+
         m_jobThread.Shutdown();
         m_searchThread.Shutdown();
         if (m_ports.pCameraWorkspace != nullptr)

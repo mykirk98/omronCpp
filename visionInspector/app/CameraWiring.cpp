@@ -5,10 +5,10 @@
 
 #include <spdlog/fwd.h>
 
-#include "GigECameraGateway.h"
-#include "ICameraGateway.h"
+#include "GigECameraNetwork.h"
+#include "ICameraNetwork.h"
 
-std::unique_ptr<ICameraGateway> wiring::CreateCameraGateway(std::shared_ptr<spdlog::logger> pLogger)
+std::unique_ptr<ICameraNetwork> wiring::CreateCameraNetwork(std::shared_ptr<spdlog::logger> pLogger)
 {
-    return std::make_unique<CGigECameraGateway>(std::move(pLogger));
+    return std::make_unique<CGigECameraNetwork>(std::move(pLogger));
 }

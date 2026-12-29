@@ -8,7 +8,7 @@
  */
 struct AppFolders
 {
-    std::filesystem::path program;  ///< Folder of the program, with the settings and the references
+    std::filesystem::path program;  ///< Folder of the program, with the settings, the references and the presets of the cameras
     std::filesystem::path results;  ///< Folder of the saved results, in the one of the program
     std::filesystem::path logs;     ///< Folder of the log files, in the one of the program
     std::filesystem::path captures; ///< Folder of the captured images, outside the one of the program

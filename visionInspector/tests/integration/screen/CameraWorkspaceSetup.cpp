@@ -244,6 +244,8 @@ void CCameraWorkspaceSetup::BeginShutdown()
 {
     m_imageTimer.stop();
     m_desk->BeginShutdown();
+    m_cameraThread.RequestStop();
+    m_linkThread.RequestStop();
 }
 
 void CCameraWorkspaceSetup::FinishShutdown()

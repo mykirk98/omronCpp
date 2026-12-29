@@ -4,9 +4,9 @@
 
 #include <spdlog/fwd.h>
 
-#include "ICameraGateway.h"
+#include "ICameraNetwork.h"
 
-std::unique_ptr<ICameraGateway> wiring::CreateCameraGateway(std::shared_ptr<spdlog::logger> /*pLogger*/)
+std::unique_ptr<ICameraNetwork> wiring::CreateCameraNetwork(std::shared_ptr<spdlog::logger> /*pLogger*/)
 {
     return nullptr;
 }

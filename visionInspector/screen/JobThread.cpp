@@ -65,9 +65,14 @@ std::stop_source CJobThread::Post(Job job, FailureHandler onFailure)
     return stopSource;
 }
 
-void CJobThread::Shutdown()
+void CJobThread::RequestStop() noexcept
 {
     m_thread.request_stop();
+}
+
+void CJobThread::Shutdown()
+{
+    RequestStop();
     if (m_thread.joinable())
     {
         m_thread.join();
@@ -78,7 +83,7 @@ void CJobThread::RunJobs(const std::stop_token& shutdownToken)
 {
     while (std::optional<PostedJob> next = TakeNextJob(shutdownToken))
     {
-        // Stops the job when `Shutdown` is called, or right here when it was called before the job's turn.
+        // Stops the job when `RequestStop` is called, or right here when it was called before the job's turn.
         const std::stop_callback stopOnShutdown{shutdownToken, [&next] { next->stopSource.request_stop(); }};
 
         if (!TryCall(m_logger, [&next] { next->job(next->stopSource.get_token()); }))
