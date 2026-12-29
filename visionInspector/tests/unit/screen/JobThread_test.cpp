@@ -13,6 +13,7 @@
 
 #include "FakeLogger.h"
 #include "ScreenTestTools.h"
+#include "WaitUntil.h"
 
 using testing::Each;
 using testing::ElementsAre;
@@ -240,6 +241,69 @@ TEST(JobThreadTest, shouldNotRunAJobPostedWhileShuttingDown)
     jobThread.Shutdown();
 
     EXPECT_FALSE(bRan);
+}
+
+TEST(JobThreadTest, shouldStopEveryJobAndRunTheWaitingOnesOnRequestStop)
+{
+    CFakeLogger logger;
+    std::latch started{1};
+    std::latch ended{3};
+    std::vector<bool> stopped;
+    const CJobThread::Job recordStop = [&stopped, &ended](const std::stop_token& stopToken) {
+        stopped.push_back(stopToken.stop_requested());
+        ended.count_down();
+    };
+    const CJobThread::Job runUntilStopped = [&started, &recordStop](const std::stop_token& stopToken) {
+        started.count_down();
+        WaitForStop(stopToken);
+        recordStop(stopToken);
+    };
+    CJobThread jobThread{logger};
+
+    jobThread.Post(runUntilStopped, FailTest);
+    jobThread.Post(recordStop, FailTest);
+    jobThread.Post(recordStop, FailTest);
+    started.wait();
+    jobThread.RequestStop();
+    // Before `Shutdown`, which would stop them too.
+    const bool bEnded = WaitUntil([&ended] { return ended.try_wait(); });
+    jobThread.Shutdown();
+
+    EXPECT_TRUE(bEnded);
+    EXPECT_THAT(stopped, ElementsAre(true, true, true));
+}
+
+TEST(JobThreadTest, shouldNotWaitForTheRunningJobOnRequestStop)
+{
+    CFakeLogger logger;
+    std::latch returned{1};
+    bool bReturnedFirst = false;
+    CJobThread jobThread{logger};
+
+    // The job gives up after a while, so that the test fails instead of hanging.
+    jobThread.Post([&returned, &bReturnedFirst](std::stop_token) { bReturnedFirst = WaitUntil([&returned] { return returned.try_wait(); }); }, FailTest);
+    jobThread.RequestStop();
+    returned.count_down();
+    jobThread.Shutdown();
+
+    EXPECT_TRUE(bReturnedFirst);
+}
+
+TEST(JobThreadTest, shouldNotRunAJobPostedAfterRequestStop)
+{
+    CFakeLogger logger;
+    std::latch posted{1};
+    std::vector<std::string> ran;
+    CJobThread jobThread{logger};
+
+    jobThread.Post([&posted](std::stop_token) { posted.wait(); }, FailTest);
+    jobThread.Post([&ran](std::stop_token) { ran.emplace_back("before"); }, FailTest);
+    jobThread.RequestStop();
+    jobThread.Post([&ran](std::stop_token) { ran.emplace_back("after"); }, FailTest);
+    posted.count_down();
+    jobThread.Shutdown();
+
+    EXPECT_THAT(ran, ElementsAre("before"));
 }
 
 TEST(JobThreadTest, shouldRunTheWaitingJobsBeforeItIsDestroyed)

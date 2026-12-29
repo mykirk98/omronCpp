@@ -33,12 +33,17 @@ public:
     CJobThread& operator=(CJobThread&&) = delete;
 
     /**
-     * @brief Run a job once, after all jobs posted before it, unless `Shutdown` was called.
+     * @brief Run a job once, after all jobs posted before it, unless `RequestStop` or `Shutdown` was called.
      * @param job Work to do on the job thread. It runs even when it was stopped before its turn.
      * @param onFailure Called on the job thread after an exception of the job was logged, before the next job runs.
      * @return Source that stops this job only, before its turn or while it runs.
      */
     std::stop_source Post(Job job, FailureHandler onFailure);
+
+    /**
+     * @brief Stop every job and let the waiting ones still have their turn, as `Shutdown` does, but without waiting for any.
+     */
+    void RequestStop() noexcept;
 
     /**
      * @brief Stop every job, let the waiting ones have their turn, and wait until the last one ended.
@@ -55,15 +60,15 @@ private:
     };
 
     /**
-     * @brief Run the jobs until `Shutdown` was called and none waits.
-     * @param shutdownToken Stopped when `Shutdown` is called.
+     * @brief Run the jobs until `RequestStop` was called and none waits.
+     * @param shutdownToken Stopped when `RequestStop` is called, which `Shutdown` does too.
      */
     void RunJobs(const std::stop_token& shutdownToken);
 
     /**
      * @brief Wait for the next job and take it out of the queue.
-     * @param shutdownToken Stopped when `Shutdown` is called.
-     * @return The job, or nothing when `Shutdown` was called and none waits.
+     * @param shutdownToken Stopped when `RequestStop` is called.
+     * @return The job, or nothing when `RequestStop` was called and none waits.
      */
     [[nodiscard]] std::optional<PostedJob> TakeNextJob(const std::stop_token& shutdownToken);
 

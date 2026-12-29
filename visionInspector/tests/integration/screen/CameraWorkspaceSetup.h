@@ -125,7 +125,7 @@ public:
     /** @brief Wait until the window shows the right number of images per second in each cell, and the brightness of the selected camera. */
     void WaitForImages();
 
-    /** @brief End the regular work and let every camera be disconnected, before the threads of the inspection workspace end. */
+    /** @brief End the regular work, let every camera be disconnected and stop the threads of this workspace, but wait for none of that, because the threads of the inspection workspace end first. */
     void BeginShutdown();
 
     /** @brief End the threads of this workspace, after those of the inspection workspace, and then its view model. */

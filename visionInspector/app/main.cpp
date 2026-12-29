@@ -21,15 +21,27 @@
 #include <QVariant>
 
 #include "AppFolders.h"
+#include "CameraDeskViewModel.h"
+#include "CameraEvents.h"
+#include "CameraLink.h"
+#include "CameraListModel.h"
+#include "CameraNoticeBoard.h"
+#include "CameraNoticeViewModel.h"
+#include "CameraRoster.h"
 #include "CameraSearch.h"
+#include "CameraSettingsViewModel.h"
+#include "CameraTuning.h"
 #include "CameraViewModel.h"
+#include "CameraWatch.h"
 #include "CameraWiring.h"
 #include "CaptureStore.h"
 #include "CsvResultWriter.h"
 #include "CurrentBasis.h"
 #include "DatasetInspection.h"
 #include "FolderSelection.h"
+#include "FrameRouter.h"
 #include "ICameraGateway.h"
+#include "ICameraNetwork.h"
 #include "IClock.h"
 #include "ILogger.h"
 #include "ImageFiles.h"
@@ -43,6 +55,8 @@
 #include "LogFile.h"
 #include "Mode.h"
 #include "NoticeViewModel.h"
+#include "PresetFile.h"
+#include "PresetShelf.h"
 #include "ReferenceCreation.h"
 #include "ReferenceFiles.h"
 #include "ReferenceShelf.h"
@@ -52,9 +66,11 @@
 #include "SelectionViewModel.h"
 #include "SettingsFile.h"
 #include "SettingsKeeper.h"
+#include "SharedCameraGateway.h"
 #include "SpdLogger.h"
 #include "Startup.h"
 #include "SystemClock.h"
+#include "VideoCellModel.h"
 #include "VirtualLight.h"
 #include "WorkspaceViewModel.h"
 
@@ -78,6 +94,93 @@ static std::string DescribeErrors(const QList<QQmlError>& errors)
 namespace
 {
 /**
+ * @brief The parts of the camera workspace, put together. The cameras of the inspection workspace come from here too, because both share them.
+ */
+class CCameraWorkspace final
+{
+public:
+    /**
+     * @param network Reaches the cameras; must outlive this object.
+     * @param folders Where the program keeps its files.
+     * @param logFile Path of the log file, which the workspace names after an unexpected error.
+     * @param clock Tells when a preset is saved; must outlive this object.
+     * @param logger Gets the lines of every part; must outlive this object.
+     */
+    CCameraWorkspace(ICameraNetwork& network, const AppFolders& folders, const std::filesystem::path& logFile, const IClock& clock, ILogger& logger)
+        : m_logFile{logFile},
+          m_notices{m_events, logger},
+          m_presetFile{folders.program},
+          m_link{m_roster, m_notices, network, {.settings = m_events, .frames = m_frames}, logger},
+          m_tuning{m_roster, m_presets, m_notices, clock, logger},
+          m_gateway{network, m_roster, m_notices, logger},
+          m_cameraThread{logger},
+          m_linkThread{logger},
+          m_settings{m_cameraThread, m_tuning, m_notices, m_events, logFile}
+    {
+    }
+
+    /**
+     * @brief Get the way to the cameras for the inspection workspace.
+     * @return Gateway that shares the cameras with this workspace.
+     */
+    [[nodiscard]] ICameraGateway& GetGateway() noexcept
+    {
+        return m_gateway;
+    }
+
+    /**
+     * @brief Make what `Main.qml` knows as `cameraDesk`, once.
+     * @param cameras Searches for the cameras of both workspaces, for the first time only after this call; must outlive the view model.
+     * @return The view model, never null, which must be destroyed before this object, but only after `Shutdown`.
+     */
+    [[nodiscard]] std::unique_ptr<CCameraDeskViewModel> CreateDesk(CCameraViewModel& cameras)
+    {
+        return std::make_unique<CCameraDeskViewModel>(
+            m_cameraThread, m_linkThread,
+            CameraDeskUseCases{.link = m_link, .roster = m_roster, .watch = m_watch, .tuning = m_tuning, .notices = m_notices},
+            CameraDeskParts{.events = m_events, .cameras = cameras, .list = m_list, .cells = m_cells, .settings = m_settings, .notice = m_notice, .frames = m_frames},
+            m_logFile);
+    }
+
+    /** @brief Stop the jobs of this workspace without waiting for their end. */
+    void RequestStop() noexcept
+    {
+        m_cameraThread.RequestStop();
+        m_linkThread.RequestStop();
+    }
+
+    /** @brief Wait until the last job of this workspace ended, which is the one that disconnects the cameras. */
+    void Shutdown()
+    {
+        m_cameraThread.Shutdown();
+        m_linkThread.Shutdown();
+    }
+
+private:
+    const std::filesystem::path m_logFile;
+
+    // Each member uses only those above it, which therefore live longer. The connected cameras are in the roster.
+    CCameraEvents m_events;
+    CFrameRouter m_frames;
+    CCameraRoster m_roster{m_events};
+    CCameraNoticeBoard m_notices;
+    CPresetFile m_presetFile;
+    CPresetShelf m_presets{m_presetFile};
+
+    CCameraLink m_link;
+    CCameraTuning m_tuning;
+    CCameraWatch m_watch{m_roster, m_notices, m_events};
+    CSharedCameraGateway m_gateway;
+
+    CJobThread m_cameraThread; ///< Only for what takes a second at most, so that a person can change a camera while another one is being connected
+    CJobThread m_linkThread;   ///< Only for what connects and disconnects cameras
+    CCameraListModel m_list{m_events};
+    CVideoCellModel m_cells{m_events, m_frames};
+    CCameraSettingsViewModel m_settings;
+    CCameraNoticeViewModel m_notice{m_events};
+};
+
+/**
  * @brief The parts of the program, put together. A `QGuiApplication` must live longer.
  */
 class CInspectorProgram final
@@ -88,19 +191,19 @@ public:
      * @param logFile Path of the log file, which the program names after an unexpected error.
      * @param clock Tells when images are captured, references are made and results are saved; must outlive this object.
      * @param logger Gets the lines of every part; must outlive this object.
-     * @param pCameraGateway Reaches the cameras, or `nullptr` in a program without the camera SDK, which has no live mode; must outlive this object.
+     * @param pCameraNetwork Reaches the cameras, or `nullptr` in a program without the camera SDK, which has neither a camera workspace nor a live mode; must outlive this object.
      */
-    CInspectorProgram(const AppFolders& folders, const std::filesystem::path& logFile, const IClock& clock, ILogger& logger, ICameraGateway* pCameraGateway)
+    CInspectorProgram(const AppFolders& folders, const std::filesystem::path& logFile, const IClock& clock, ILogger& logger, ICameraNetwork* pCameraNetwork)
         : m_clock{clock},
           m_logger{logger},
-          m_pCameraGateway{pCameraGateway},
+          m_pCameraWorkspace{pCameraNetwork != nullptr ? std::make_unique<CCameraWorkspace>(*pCameraNetwork, folders, logFile, clock, logger) : nullptr},
           m_referenceFiles{folders.program},
           m_settingsFile{folders.program},
           m_resultWriter{folders.results},
           m_captureStore{folders.captures},
           m_cameras{m_jobThread, m_searchThread, {.pSearch = m_pCameraSearch.get(), .settings = m_settings}, m_notice, logFile},
           m_reference{m_jobThread, m_referenceCreation, logFile},
-          m_workspace{m_jobThread, m_settings, m_cameras, false}, // There is no camera workspace to show yet, not even with the camera SDK.
+          m_workspace{m_jobThread, m_settings, m_cameras, m_pCameraWorkspace != nullptr},
           m_inspector{
               m_jobThread,
               {
@@ -115,7 +218,7 @@ public:
                   .settings = m_settings,
               },
               {.datasetList = m_list, .liveList = m_liveList, .selection = m_selection, .notice = m_notice, .cameras = m_cameras, .reference = m_reference, .workspace = m_workspace},
-              pCameraGateway != nullptr,
+              m_pCameraWorkspace != nullptr,
               logFile,
           }
     {
@@ -123,9 +226,22 @@ public:
 
     ~CInspectorProgram()
     {
+        // Every thread is stopped before the first one is waited for, because a search and a camera can each take seconds to end.
+        if (m_pCameraWorkspace != nullptr)
+        {
+            m_pCameraDesk->BeginShutdown();
+            m_pCameraWorkspace->RequestStop();
+        }
+        m_jobThread.RequestStop();
+        m_searchThread.RequestStop();
+
         // The jobs use the objects of the window, so the last one has to end before those are gone.
         m_jobThread.Shutdown();
         m_searchThread.Shutdown();
+        if (m_pCameraWorkspace != nullptr)
+        {
+            m_pCameraWorkspace->Shutdown();
+        }
     }
 
     CInspectorProgram(const CInspectorProgram&) = delete;
@@ -142,6 +258,7 @@ public:
     {
         m_engine.addImageProvider("inspection", std::make_unique<CImageProvider>(m_imageFiles, m_logger).release()); // The engine deletes it.
         m_engine.setInitialProperties({
+            {"cameraDesk", QVariant::fromValue(m_pCameraDesk.get())},
             {"cameras", QVariant::fromValue(&m_cameras)},
             {"inspector", QVariant::fromValue(&m_inspector)},
             {"notice", QVariant::fromValue(&m_notice)},
@@ -150,6 +267,10 @@ public:
             {"workspace", QVariant::fromValue(&m_workspace)},
         });
         LoadWindow();
+        if (m_pCameraDesk != nullptr)
+        {
+            m_pCameraDesk->StartUp();
+        }
         m_inspector.StartUp();
         return QGuiApplication::exec();
     }
@@ -172,7 +293,7 @@ private:
     // Each member uses only those above it, which therefore live longer.
     const IClock& m_clock;
     ILogger& m_logger;
-    ICameraGateway* const m_pCameraGateway;
+    const std::unique_ptr<CCameraWorkspace> m_pCameraWorkspace; ///< `nullptr` without the camera SDK
     const CImageFiles m_imageFiles;
     CReferenceFiles m_referenceFiles;
     CSettingsFile m_settingsFile;
@@ -189,13 +310,13 @@ private:
     const CCurrentBasis m_basis{Mode::Dataset, m_references, m_settings};
     const CCurrentBasis m_liveBasis{Mode::Live, m_references, m_settings};
 
-    CStartup m_startup{m_settings, m_references, m_session, {.lister = m_imageFiles, .logger = m_logger}, m_pCameraGateway != nullptr};
+    CStartup m_startup{m_settings, m_references, m_session, {.lister = m_imageFiles, .logger = m_logger}, m_pCameraWorkspace != nullptr};
     CFolderSelection m_folderSelection{m_imageFiles, m_session, m_settings, m_logger};
     CReferenceCreation m_referenceCreation{m_imageFiles, m_imageFiles, m_references, m_clock, m_logger};
     CDatasetInspection m_inspection{m_session, m_basis, m_imageFiles, m_logger};
     // Without the camera SDK there is neither of these two.
-    const std::unique_ptr<CCameraSearch> m_pCameraSearch{m_pCameraGateway != nullptr ? std::make_unique<CCameraSearch>(*m_pCameraGateway, m_logger) : nullptr};
-    const std::unique_ptr<CLiveCapture> m_pLiveCapture{m_pCameraGateway != nullptr ? std::make_unique<CLiveCapture>(m_liveSession, m_liveBasis, LiveCapturePorts{.camera = *m_pCameraGateway, .light = m_light, .store = m_captureStore, .clock = m_clock, .logger = m_logger}) : nullptr};
+    const std::unique_ptr<CCameraSearch> m_pCameraSearch{m_pCameraWorkspace != nullptr ? std::make_unique<CCameraSearch>(m_pCameraWorkspace->GetGateway(), m_logger) : nullptr};
+    const std::unique_ptr<CLiveCapture> m_pLiveCapture{m_pCameraWorkspace != nullptr ? std::make_unique<CLiveCapture>(m_liveSession, m_liveBasis, LiveCapturePorts{.camera = m_pCameraWorkspace->GetGateway(), .light = m_light, .store = m_captureStore, .clock = m_clock, .logger = m_logger}) : nullptr};
     CReinspection m_reinspection{m_session, m_basis, m_imageFiles, m_logger};
     CReinspection m_liveReinspection{m_liveSession, m_liveBasis, m_imageFiles, m_logger};
     CResultExport m_resultExport{m_session, m_resultWriter, m_clock, m_logger};
@@ -206,6 +327,7 @@ private:
     CSelectionViewModel m_selection{m_list};
     CNoticeViewModel m_notice;
     CCameraViewModel m_cameras;
+    const std::unique_ptr<CCameraDeskViewModel> m_pCameraDesk{m_pCameraWorkspace != nullptr ? m_pCameraWorkspace->CreateDesk(m_cameras) : nullptr}; ///< `nullptr` without `m_pCameraWorkspace`
     CReferenceViewModel m_reference;
     CWorkspaceViewModel m_workspace;
     CInspectorViewModel m_inspector;
@@ -240,14 +362,14 @@ static int RunProgram(int& argc, char** argv)
     const CSystemClock clock;
     const CLogFile logFile{folders->logs, clock.Now()};
     CSpdLogger logger{logFile.GetLogger()};
-    const std::unique_ptr<ICameraGateway> pCameraGateway = wiring::CreateCameraGateway(logFile.GetLogger());
-    LogEvent(logger, LogLevel::Info, "app_started", {{.key = "camera_sdk", .sValue = pCameraGateway != nullptr ? "true" : "false"}});
+    const std::unique_ptr<ICameraNetwork> pCameraNetwork = wiring::CreateCameraNetwork(logFile.GetLogger());
+    LogEvent(logger, LogLevel::Info, "app_started", {{.key = "camera_sdk", .sValue = pCameraNetwork != nullptr ? "true" : "false"}});
     try
     {
         const QGuiApplication app{argc, argv};
         AddKoreanFont();
         // The object is gone after this line, so its last job has ended.
-        const int iExitCode = CInspectorProgram{*folders, logFile.GetPath(), clock, logger, pCameraGateway.get()}.Run();
+        const int iExitCode = CInspectorProgram{*folders, logFile.GetPath(), clock, logger, pCameraNetwork.get()}.Run();
         LogEvent(logger, LogLevel::Info, "app_stopped");
         return iExitCode;
     }

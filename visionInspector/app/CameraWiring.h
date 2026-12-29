@@ -4,7 +4,7 @@
 
 #include <spdlog/fwd.h>
 
-#include "ICameraGateway.h"
+#include "ICameraNetwork.h"
 
 namespace wiring
 {
@@ -13,5 +13,5 @@ namespace wiring
  * @param pLogger Logger for the camera code, never null.
  * @return The way to the cameras, or `nullptr` in a program that was built without the camera SDK.
  */
-[[nodiscard]] std::unique_ptr<ICameraGateway> CreateCameraGateway(std::shared_ptr<spdlog::logger> pLogger);
+[[nodiscard]] std::unique_ptr<ICameraNetwork> CreateCameraNetwork(std::shared_ptr<spdlog::logger> pLogger);
 } // namespace wiring
