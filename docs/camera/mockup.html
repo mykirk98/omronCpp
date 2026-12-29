@@ -69,7 +69,7 @@ code { font: 12px var(--mono); background: #dfe2e8; padding: 1px 5px; border-rad
 select { font: inherit; border: 1px solid #bfc4cd; border-radius: 7px; padding: 5px 8px; background: #fff; color: var(--ink); min-width: 0; }
 .spacer { flex: 1; }
 .net { display: flex; align-items: center; gap: 8px; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.net .bar { width: 120px; }
+.net .bar { width: 64px; }
 .bar { height: 8px; background: #e6e9ee; border-radius: 999px; overflow: hidden; }
 .bar i { display: block; height: 100%; background: var(--accent); }
 .bar.high i { background: #d98a00; }
@@ -219,6 +219,7 @@ select { font: inherit; border: 1px solid #bfc4cd; border-radius: 7px; padding: 
       <li>카메라 목록의 체크로 연결하고 끊는다. 줄이나 영상의 칸을 누르면 그 카메라를 고른다.</li>
       <li>영상의 칸을 두 번 누르면 그 카메라만 크게 본다.</li>
       <li>노출 시간과 게인을 바꾸면 영상의 밝기와 밝기 분포가 따라 바뀐다. 초당 장수를 바꾸면 네트워크 사용량이 바뀐다.</li>
+      <li>네트워크 사용량은 연결한 카메라가 있는 포트만 나온다. 포트 1의 카메라만 연결하면 포트 1만 보인다.</li>
       <li>「동시 촬영」을 누르면 묶음이 하나 더해진다. 묶음을 누르면 그 묶음의 이미지를 본다.</li>
     </ul>
   </section>
@@ -259,8 +260,9 @@ select { font: inherit; border: 1px solid #bfc4cd; border-radius: 7px; padding: 
   const GIGE = ['2MP_1', '2MP_2', '2MP_3', '5MP_1', '12MP_1', '12MP_2'];
 
   function makeCameras() {
-    return LIST.map(([id, model, rot, dx, dy, zoom]) => Object.assign({}, MODELS[model], {
-      id, rot, dx, dy, zoom, state: 'found', exposure: 8, gain: 0, balanced: !MODELS[model].color, dropped: 0,
+    /* GigE 카메라는 스위치 두 개에 나눠 꽂혀 있고, 스위치마다 컴퓨터의 다른 포트로 들어온다. */
+    return LIST.map(([id, model, rot, dx, dy, zoom], k) => Object.assign({}, MODELS[model], {
+      port: MODELS[model].link === 'USB' ? 0 : k < 3 ? 1 : 2, id, rot, dx, dy, zoom, state: 'found', exposure: 8, gain: 0, balanced: !MODELS[model].color, dropped: 0,
     }));
   }
 
@@ -335,7 +337,7 @@ select { font: inherit; border: 1px solid #bfc4cd; border-radius: 7px; padding: 
   const cam = (id) => S.cams.find((c) => c.id === id);
   const shown = () => S.cams.filter((c) => c.state !== 'found' && c.state !== 'busy');
   const working = () => S.cams.filter((c) => c.state === 'on');
-  const megabits = () => working().filter((c) => c.link === 'GigE').reduce((sum, c) => sum + (c.w * c.h * c.fps * 8) / 1e6, 0);
+  const megabits = (port) => working().filter((c) => c.port === port).reduce((sum, c) => sum + (c.w * c.h * c.fps * 8) / 1e6, 0);
 
   function makeSet(n, missing) {
     const count = working().length, spread = 0.12 + ((n * 37) % 31) / 100;
@@ -355,7 +357,7 @@ select { font: inherit; border: 1px solid #bfc4cd; border-radius: 7px; padding: 
       S.banner = { kind: 'error', msg: '카메라 2MP_3과의 연결이 끊겼습니다. 케이블을 확인해 주세요. 다시 연결되면 영상이 이어집니다.', act: 'replug', label: '다시 꽂기 (시안)' };
     }
     if (id === 'camera-dropped') {
-      S.selected = '12MP_2'; cam('12MP_2').fps = 4; cam('12MP_2').dropped = 37;
+      S.selected = '12MP_2'; cam('12MP_2').fps = 9; cam('12MP_2').dropped = 37;
       S.banner = { kind: 'warn', msg: '카메라 12MP_2의 이미지 37장을 받지 못했습니다. 초당 장수를 낮춰 주세요.', act: 'slower', label: '초당 1장으로 낮추기' };
     }
     if (id === 'camera-inspecting') cam('2MP_1').state = 'inspecting';
@@ -382,12 +384,17 @@ select { font: inherit; border: 1px solid #bfc4cd; border-radius: 7px; padding: 
         '<span class="spacer"></span><button class="btn">결과 저장</button><div class="light"><span class="dot"></span><span class="kind">가상 조명</span><b>켜짐</b></div>';
       return;
     }
-    const n = working().length, used = megabits(), share = Math.round(used / 10);
+    const n = working().length;
+    /* 포트의 수는 정해져 있지 않다. 연결한 카메라가 있는 포트만 나온다. */
+    const ports = Array.from(new Set(working().map((c) => c.port).filter(Boolean))).sort();
+    const meter = (port) => {
+      const used = megabits(port), share = Math.round(used / 10);
+      return '<span class="sub">포트 ' + port + '</span><div class="bar' + (share > 85 ? ' high' : '') + '"><i style="width:' + clamp(share, 0, 100) + '%"></i></div><span id="net' + port + '">' + Math.round(used) + '</span>';
+    };
     $('#tools').innerHTML = spaceSwitch() +
       '<button class="btn" data-act="find">다시 찾기</button>' +
       '<div class="field"><span class="lbl">연결</span><b>' + n + '대</b></div>' +
-      '<div class="net"><span class="lbl sub">네트워크</span><div class="bar' + (share > 85 ? ' high' : '') + '"><i style="width:' + clamp(share, 0, 100) + '%"></i></div>' +
-      '<span>' + Math.round(used) + ' / 1000 Mbps</span></div>' +
+      '<div class="net"><span class="lbl sub">네트워크</span>' + (ports.length ? ports.map(meter).join('') + '<span class="sub">/ 1000 Mbps</span>' : '<span class="sub">쓰는 포트 없음</span>') + '</div>' +
       '<span class="spacer"></span>' +
       '<button class="btn primary" data-act="shoot"' + (n ? '' : ' disabled') + '>동시 촬영' + (n ? ' (' + n + '대)' : '') + '</button>';
   }
@@ -408,7 +415,7 @@ select { font: inherit; border: 1px solid #bfc4cd; border-radius: 7px; padding: 
       return '<div class="cam" data-act="pick" data-v="' + c.id + '" aria-current="' + (S.selected === c.id) + '">' +
         '<input type="checkbox" data-act="link" data-v="' + c.id + '"' + (checked ? ' checked' : '') + (c.state === 'busy' || c.state === 'inspecting' ? ' disabled' : '') + ' aria-label="' + c.id + ' 연결">' +
         '<span class="name">' + c.id + '</span><span class="st ' + cls + '"><i></i>' + label + '</span>' +
-        '<span class="what">' + c.w + '×' + c.h + ' · ' + (c.color ? '컬러' : '흑백') + ' · ' + c.link + '</span></div>';
+        '<span class="what">' + c.w + '×' + c.h + ' · ' + (c.color ? '컬러' : '흑백') + ' · ' + c.link + (c.port ? ' · 포트 ' + c.port : '') + '</span></div>';
     }).join('') + '</div>';
   }
 
