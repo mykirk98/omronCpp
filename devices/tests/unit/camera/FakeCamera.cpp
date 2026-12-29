@@ -1,6 +1,7 @@
 #include "FakeCamera.h"
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <chrono>
 #include <cstddef>
@@ -21,6 +22,11 @@
 
 #include <arpa/inet.h>
 #include <gmock/gmock.h>
+#include <gtest/gtest.h>
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
 
 #include "config.h"
 
@@ -228,6 +234,32 @@ KnownCamera GetKnownCamera()
     return {sSerialNumber, assigned.first, assigned.second, ToText(ToNumber(assigned.first) ^ 1U)};
 }
 
+std::vector<OwnAddress> GetOwnAddresses()
+{
+    ifaddrs* pFirst = nullptr;
+    if (getifaddrs(&pFirst) != 0)
+    {
+        throw std::runtime_error("the addresses of this computer cannot be read");
+    }
+
+    const std::unique_ptr<ifaddrs, decltype(&freeifaddrs)> pEntries{pFirst, &freeifaddrs};
+    std::map<std::string, uint32_t> speeds;
+    std::vector<OwnAddress> addresses;
+    // The entry with the speed of an adapter comes before those with its addresses.
+    for (const ifaddrs* pEntry = pFirst; pEntry != nullptr; pEntry = pEntry->ifa_next)
+    {
+        if (pEntry->ifa_addr != nullptr && pEntry->ifa_addr->sa_family == AF_LINK)
+        {
+            speeds[pEntry->ifa_name] = static_cast<const if_data*>(pEntry->ifa_data)->ifi_baudrate;
+        }
+        if (pEntry->ifa_addr != nullptr && pEntry->ifa_addr->sa_family == AF_INET)
+        {
+            addresses.push_back({.sAddress = inet_ntoa(reinterpret_cast<const sockaddr_in*>(pEntry->ifa_addr)->sin_addr), .bitsPerSecond = speeds.at(pEntry->ifa_name)});
+        }
+    }
+    return addresses;
+}
+
 void PrintTo(const SentCommand& command, std::ostream* pStream)
 {
     *pStream << std::format("{} ({:.0f} us, {} retries)", command.sName, command.timeout, command.retryCount);
@@ -237,6 +269,27 @@ std::vector<uint8_t> GetPixels(const StApi::IStImage& image)
 {
     const auto* pFirst = static_cast<const uint8_t*>(image.GetImageBuffer());
     return {pFirst, pFirst + image.GetImageLinePitch() * image.GetImageHeight()};
+}
+
+// Threads of the code under test that are in a function of the system or of a network interface.
+static std::atomic<int> g_iPortUsers{0};
+// A function of the SDK may run code of the test, which may call the SDK again.
+static thread_local int g_iPortCallsOfThread = 0;
+
+CPortCall::CPortCall()
+{
+    if (g_iPortCallsOfThread++ == 0 && g_iPortUsers++ > 0)
+    {
+        ADD_FAILURE() << "Two threads used the system or its network interfaces at the same time.";
+    }
+}
+
+CPortCall::~CPortCall()
+{
+    if (--g_iPortCallsOfThread == 0)
+    {
+        --g_iPortUsers;
+    }
 }
 
 /**
@@ -288,10 +341,19 @@ CFakeCamera::CFakeCamera(const std::string& sSerialNumber, const std::string& sH
     ON_CALL(m_deviceInfo, GetSerialNumber).WillByDefault(Return(sSerialNumber.c_str()));
     ON_CALL(m_deviceInfo, GetDisplayName).WillByDefault(Return("Fake camera"));
     ON_CALL(m_deviceInfo, GetModel).WillByDefault(Return("Fake model"));
-    ConnectMocks();
+    ON_CALL(m_deviceInfo, GetAccessStatus).WillByDefault([this] { return m_bConnected ? STGENTL_NAMESPACE::DEVICE_ACCESS_STATUS_OPEN_READWRITE : m_accessStatus.load(); });
+    ON_CALL(m_interfaceInfo, GetDisplayName).WillByDefault(Return(std::format("Port of {}", sSerialNumber).c_str()));
+    ON_CALL(m_interfaceInfo, GetID).WillByDefault(Return(std::format("[Port of {}]", sSerialNumber).c_str()));
+    ConnectInterfaceMocks();
+    ConnectDeviceMocks();
+    ConnectStreamMocks();
+    ConnectBufferMocks();
 
     ShowSelectedCamera();
-    SetOnWrite(DEVICE_SELECTOR, [this] { ShowSelectedCamera(); });
+    SetOnWrite(DEVICE_SELECTOR, [this] {
+        const CPortCall call = UseInterface();
+        ShowSelectedCamera();
+    });
     SetOnWrite(GEV_DEVICE_FORCE_IP, [this] { GetSelectedCamera().m_forcedAddress = GenApi::CIntegerPtr{GetNode(GEV_DEVICE_FORCE_IP_ADDRESS)}->GetValue(); });
 }
 
@@ -309,6 +371,11 @@ StApi::IStInterface* CFakeCamera::GetInterface() noexcept
     return &m_interface;
 }
 
+void CFakeCamera::SetInterfaceListed(bool bListed) noexcept
+{
+    m_bInterfaceListed = bListed;
+}
+
 void CFakeCamera::SetPluggedIn(bool bPluggedIn) noexcept
 {
     m_bPluggedIn = bPluggedIn;
@@ -319,6 +386,20 @@ void CFakeCamera::AddNeighbor(CFakeCamera& neighbor)
     m_neighbors.emplace_back(neighbor);
     const int64_t ownAddress = GenApi::CIntegerPtr{GetNode(CAMERA_IP_ADDRESS)}->GetValue();
     GenApi::CIntegerPtr{neighbor.GetNode(CAMERA_IP_ADDRESS)}->SetValue(ownAddress + static_cast<int64_t>(m_neighbors.size()));
+}
+
+void CFakeCamera::UpdateList() noexcept
+{
+    m_bListed = m_bPluggedIn.load();
+    for (CFakeCamera& neighbor : m_neighbors)
+    {
+        neighbor.m_bListed = neighbor.m_bPluggedIn.load();
+    }
+}
+
+void CFakeCamera::SetAccessStatus(STGENTL_NAMESPACE::DEVICE_ACCESS_STATUS status) noexcept
+{
+    m_accessStatus = status;
 }
 
 void CFakeCamera::SetOnSearch(std::function<void()> onSearch)
@@ -504,22 +585,46 @@ void CFakeCamera::Answer()
     throw StApi::CStGenTLErrorException(STGENTL_NAMESPACE::GC_ERR_IO, "GCReadPort", "The camera does not answer.", __FILE__, __LINE__, "GenTLErrorException");
 }
 
-void CFakeCamera::ConnectMocks()
+CPortCall CFakeCamera::UseInterface() const
+{
+    EXPECT_TRUE(m_bInterfaceListed) << "The code under test used a network interface that the system does not list any more.";
+    return {};
+}
+
+void CFakeCamera::ConnectInterfaceMocks()
 {
     ON_CALL(m_interfacePort, GetINodeMap).WillByDefault(Return(m_interfaceNodes._Ptr));
-    ON_CALL(m_cameraPort, GetINodeMap).WillByDefault(Return(m_cameraNodes._Ptr));
-    ON_CALL(m_connectionPort, GetINodeMap).WillByDefault(Return(m_connectionNodes._Ptr));
-
-    ON_CALL(m_interface, GetIStPort).WillByDefault(Return(&m_interfacePort));
-    ON_CALL(m_interface, GetIStInterfaceInfo).WillByDefault(Return(&m_interfaceInfo));
-    ON_CALL(m_interface, GetDeviceCount).WillByDefault([this] { return m_bPluggedIn ? static_cast<uint32_t>(1 + std::ranges::count(m_neighbors, true, &CFakeCamera::m_bPluggedIn)) : 0U; });
-    ON_CALL(m_interface, GetIStDeviceInfo).WillByDefault([this](size_t index) { return GetCamera(index).ReadInfo(); });
-    ON_CALL(m_interface, CreateIStDevice(An<size_t>(), _)).WillByDefault([this](size_t index, STGENTL_NAMESPACE::DEVICE_ACCESS_FLAGS) { return GetCamera(index).Connect(); });
+    ON_CALL(m_interface, GetIStPort).WillByDefault([this] {
+        const CPortCall call = UseInterface();
+        return &m_interfacePort;
+    });
+    ON_CALL(m_interface, GetIStInterfaceInfo).WillByDefault([this] {
+        const CPortCall call = UseInterface();
+        return &m_interfaceInfo;
+    });
+    ON_CALL(m_interface, GetDeviceCount).WillByDefault([this] {
+        const CPortCall call = UseInterface();
+        return m_bListed ? static_cast<uint32_t>(1 + std::ranges::count_if(m_neighbors, [](const CFakeCamera& neighbor) { return neighbor.m_bListed.load(); })) : 0U;
+    });
+    ON_CALL(m_interface, GetIStDeviceInfo).WillByDefault([this](size_t index) {
+        const CPortCall call = UseInterface();
+        return GetCamera(index).ReadInfo();
+    });
+    ON_CALL(m_interface, CreateIStDevice(An<size_t>(), _)).WillByDefault([this](size_t index, STGENTL_NAMESPACE::DEVICE_ACCESS_FLAGS) {
+        const CPortCall call = UseInterface();
+        return GetCamera(index).Connect();
+    });
     ON_CALL(m_interface, UpdateDeviceList).WillByDefault([this] {
+        const CPortCall call = UseInterface();
         Search();
         return true;
     });
+}
 
+void CFakeCamera::ConnectDeviceMocks()
+{
+    ON_CALL(m_cameraPort, GetINodeMap).WillByDefault(Return(m_cameraNodes._Ptr));
+    ON_CALL(m_connectionPort, GetINodeMap).WillByDefault(Return(m_connectionNodes._Ptr));
     ON_CALL(m_device, GetIStDeviceInfo).WillByDefault(Return(&m_deviceInfo));
     ON_CALL(m_device, GetRemoteIStPort).WillByDefault(Return(&m_cameraPort));
     ON_CALL(m_device, GetLocalIStPort).WillByDefault(Return(&m_connectionPort));
@@ -537,9 +642,6 @@ void CFakeCamera::ConnectMocks()
         RecordCommand("Release");
         m_bConnected = false;
     });
-
-    ConnectStreamMocks();
-    ConnectBufferMocks();
 }
 
 void CFakeCamera::ConnectStreamMocks()
@@ -596,6 +698,7 @@ void CFakeCamera::Search()
     {
         m_onSearch();
     }
+    UpdateList();
 
     // The network interface has no addresses of a camera that it does not find.
     for (const char* pszAddress : {GEV_DEVICE_IP_ADDRESS, GEV_DEVICE_FORCE_IP_ADDRESS})
@@ -615,7 +718,7 @@ CFakeCamera& CFakeCamera::GetCamera(size_t index)
     size_t position = 0;
     for (CFakeCamera& neighbor : m_neighbors)
     {
-        if (neighbor.m_bPluggedIn && ++position == index)
+        if (neighbor.m_bListed && ++position == index)
         {
             return neighbor;
         }

@@ -13,7 +13,7 @@
 #include "CameraDescriptor.h"
 #include "CameraError.h"
 #include "CameraFailure.h"
-#include "CameraFinder.h"
+#include "CameraHub.h"
 #include "CameraInfo.h"
 #include "CameraValue.h"
 #include "GrabbedFrame.h"
@@ -39,10 +39,10 @@ static CameraError MakeError(const CameraFailure& failure)
     return {.kind = GetErrorKind(failure.kind), .sCause = failure.sCause};
 }
 
-static std::vector<CameraDescriptor> MakeDescriptors(const std::vector<CameraInfo>& cameras)
+static std::vector<CameraDescriptor> MakeDescriptors(const HubSurvey& survey)
 {
     std::vector<CameraDescriptor> descriptors;
-    for (const CameraInfo& camera : cameras)
+    for (const CameraInfo& camera : survey.cameras)
     {
         descriptors.push_back({.sSerialNumber = camera.sSerialNumber, .sModelName = camera.sModelName, .sTableName = camera.sTableName});
     }
@@ -81,19 +81,21 @@ private:
 };
 } // namespace
 
-CGigECameraGateway::CGigECameraGateway(std::shared_ptr<spdlog::logger> pLogger) noexcept
-    : m_pLogger{std::move(pLogger)}
+CGigECameraGateway::CGigECameraGateway(std::shared_ptr<spdlog::logger> pLogger)
+    : m_pHub{std::make_unique<CCameraHub>(std::move(pLogger))}
 {
 }
 
+CGigECameraGateway::~CGigECameraGateway() = default;
+
 std::expected<std::vector<CameraDescriptor>, CameraError> CGigECameraGateway::Find(std::chrono::milliseconds timeout, std::stop_token stopToken)
 {
-    return gige::FindCameras(timeout, std::move(stopToken), m_pLogger).transform(MakeDescriptors).transform_error(MakeError);
+    return m_pHub->Find(timeout, std::move(stopToken)).transform(MakeDescriptors).transform_error(MakeError);
 }
 
 std::expected<std::unique_ptr<IConnectedCamera>, CameraError> CGigECameraGateway::Connect(const CameraDescriptor& camera, std::chrono::milliseconds timeout, std::stop_token stopToken)
 {
-    std::expected<std::unique_ptr<CCameraConnection>, CameraFailure> connection = CCameraConnection::Open(camera.sSerialNumber, timeout, std::move(stopToken), m_pLogger);
+    std::expected<std::unique_ptr<CCameraConnection>, CameraFailure> connection = m_pHub->Open(camera.sSerialNumber, timeout, std::move(stopToken));
     if (!connection)
     {
         return std::unexpected{MakeError(connection.error())};

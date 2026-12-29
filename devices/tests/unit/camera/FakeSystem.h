@@ -1,6 +1,5 @@
 #pragma once
 
-#include <cstdint>
 #include <functional>
 #include <initializer_list>
 #include <vector>
@@ -40,14 +39,27 @@ public:
     void SetOnOpen(std::function<void()> onOpen);
 
     /**
+     * @brief Tell whether the code under test has opened the system and not released it yet.
+     */
+    bool IsOpen() const noexcept;
+
+    /**
      * @brief Plug in a network interface, which the system lists only after it was opened or was told to update its interfaces.
      * @param camera Camera at the network interface, which must outlive the system
      */
     void AddInterface(CFakeCamera& camera);
 
+    /**
+     * @brief Unplug a network interface, which the system lists until it is told to update its interfaces.
+     * @param camera Camera at the network interface
+     */
+    void RemoveInterface(const CFakeCamera& camera);
+
 private:
+    void ListInterfaces();
+
     std::vector<std::reference_wrapper<CFakeCamera>> m_cameras;
-    uint32_t m_listedInterfaces{0};
+    std::vector<std::reference_wrapper<CFakeCamera>> m_listedCameras; // Cameras at the interfaces that the system lists
     testing::NiceMock<CMockSystem> m_system;
     std::function<void()> m_onOpen;
     bool m_bOpen{false};

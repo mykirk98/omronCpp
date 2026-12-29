@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstring> // memset, memcpy etc.
 #include <memory>
+#include <mutex>
 #include <stop_token>
 #include <string>
 #include <unordered_map>
@@ -49,6 +50,15 @@ public:
      * @return Whether the moment came without a stop
      */
     static bool WaitUntil(std::chrono::steady_clock::time_point end, const std::stop_token& stopToken);
+
+    /**
+     * @brief Wait for a moment unless a stop is requested before, and let other threads use what a lock guards meanwhile.
+     * @param lock Lock that this thread holds before and afterwards, but not during the wait
+     * @param end Moment to wait for
+     * @param stopToken Ends the wait early
+     * @return Whether the moment came without a stop
+     */
+    static bool WaitUntil(std::unique_lock<std::mutex>& lock, std::chrono::steady_clock::time_point end, const std::stop_token& stopToken);
 
 protected:
 private:

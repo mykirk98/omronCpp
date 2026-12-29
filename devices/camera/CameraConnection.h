@@ -5,8 +5,6 @@
 #include <expected>
 #include <functional>
 #include <memory>
-#include <stop_token>
-#include <string>
 
 #include <spdlog/fwd.h>
 
@@ -14,8 +12,10 @@
 #include "CameraValue.h"
 #include "GrabbedFrame.h"
 
+class CGigECamera;
+
 /**
- * @brief Connection to one camera, which one thread at a time may use. Destroying the object stops the capture and disconnects the camera, but puts none of its settings back.
+ * @brief Connection to one camera from `CCameraHub::Open`, which one thread at a time may use, also while others use other connections or the hub. Destroying the object stops the capture and disconnects the camera, but puts none of its settings back.
  */
 class CCameraConnection final
 {
@@ -28,16 +28,6 @@ public:
     CCameraConnection& operator=(const CCameraConnection&) = delete;
     CCameraConnection(CCameraConnection&&) = delete;
     CCameraConnection& operator=(CCameraConnection&&) = delete;
-
-    /**
-     * @brief Connect to one camera without starting a capture and without changing any other camera.
-     * @param sSerialNumber Serial number of the camera, which gets its address from `CAMERA_MAP` if this computer can reach it there and keeps every other setting
-     * @param timeout Time to find the camera and to connect to it, after which no further attempt begins and the failure is `TimedOut`
-     * @param stopToken Makes the failure `Stopped`, once the attempt that is under way has ended
-     * @param pLogger Logger for the progress of the connection and for failures that no caller learns of, never null
-     * @return The connection, never null, or the failure, which is not logged
-     */
-    [[nodiscard]] static std::expected<std::unique_ptr<CCameraConnection>, CameraFailure> Open(const std::string& sSerialNumber, std::chrono::milliseconds timeout, std::stop_token stopToken, std::shared_ptr<spdlog::logger> pLogger);
 
     /**
      * @brief Tell which images the camera sent when it was connected.
@@ -119,7 +109,20 @@ public:
     [[nodiscard]] std::expected<uint64_t, CameraFailure> ReadLostFrameCount();
 
 private:
+    // Only the hub can connect, because it knows the networks and when no other thread uses them.
+    friend class CCameraHub;
+
+    using Connector = std::function<std::expected<void, CameraFailure>(CGigECamera& camera)>;
+
     class CSession;
+
+    /**
+     * @brief Connect a new object to a camera and read which images it sends.
+     * @param connect Connects the camera that it gets, and returns or throws why it could not
+     * @param pLogger Logger for the progress of the camera and for failures that no caller learns of, never null
+     * @return The connection, never null, or the failure, which is not logged
+     */
+    [[nodiscard]] static std::expected<std::unique_ptr<CCameraConnection>, CameraFailure> Make(const Connector& connect, std::shared_ptr<spdlog::logger> pLogger);
 
     /**
      * @param pSession Session with the connected camera, never null
