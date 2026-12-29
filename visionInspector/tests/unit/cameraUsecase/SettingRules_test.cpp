@@ -124,6 +124,41 @@ TEST(SettingRulesTest, shouldAcceptWhatTheCameraTakesAlsoBeyondTheRangeOnTheScre
     ExpectAcceptedUpToBothEnds({.value = 3.0, .minimum = 0.0596, .maximum = 21.954});
 }
 
+TEST(SettingRulesTest, shouldFindTheValueOfEachSetting)
+{
+    const CameraSettings settings{.exposure = {.value = 1.0}, .gain = {.value = 2.0}, .frameRate = {.value = 3.0}, .balance = WhiteBalance{.red = {.value = 4.0}, .blue = {.value = 5.0}}};
+
+    EXPECT_EQ(tuning::FindValue(settings, CameraSetting::Exposure), &settings.exposure);
+    EXPECT_EQ(tuning::FindValue(settings, CameraSetting::Gain), &settings.gain);
+    EXPECT_EQ(tuning::FindValue(settings, CameraSetting::FrameRate), &settings.frameRate);
+    EXPECT_EQ(tuning::FindValue(settings, CameraSetting::BalanceRed), &settings.balance->red);
+    EXPECT_EQ(tuning::FindValue(settings, CameraSetting::BalanceBlue), &settings.balance->blue);
+}
+
+TEST(SettingRulesTest, shouldFindNoWhiteBalanceOfAGreyCamera)
+{
+    const CameraSettings settings;
+
+    EXPECT_EQ(tuning::FindValue(settings, CameraSetting::BalanceRed), nullptr);
+    EXPECT_EQ(tuning::FindValue(settings, CameraSetting::BalanceBlue), nullptr);
+    EXPECT_EQ(tuning::FindValue(settings, CameraSetting::FrameRate), &settings.frameRate);
+}
+
+TEST(SettingRulesTest, shouldShowAWholeFrameRateWithinTheRangeOnTheScreen)
+{
+    EXPECT_EQ(tuning::GetShownValue(CameraSetting::FrameRate, {.value = 2.99994, .minimum = 0.0596, .maximum = 21.954}), 3.0);
+    EXPECT_EQ(tuning::GetShownValue(CameraSetting::FrameRate, {.value = 21.954, .minimum = 0.0596, .maximum = 21.954}), 21.0);
+}
+
+TEST(SettingRulesTest, shouldShowTheOtherValuesAsTheCameraUsesThem)
+{
+    // The slider ends at one second, but the camera really uses two.
+    EXPECT_EQ(tuning::GetShownValue(CameraSetting::Exposure, {.value = 2000.0, .minimum = 0.001, .maximum = 16'777.215}), 2000.0);
+    EXPECT_EQ(tuning::GetShownValue(CameraSetting::Gain, {.value = 6.05, .minimum = 0.0, .maximum = 20.8}), 6.05);
+    EXPECT_EQ(tuning::GetShownValue(CameraSetting::BalanceRed, {.value = 24.5, .minimum = 0.0, .maximum = 959.0}), 24.5);
+    EXPECT_EQ(tuning::GetShownValue(CameraSetting::BalanceBlue, {.value = 94.5, .minimum = 0.0, .maximum = 959.0}), 94.5);
+}
+
 TEST(SettingRulesTest, shouldNameEveryValueAsTheLogDoes)
 {
     EXPECT_EQ(tuning::GetSettingKey(CameraSetting::Exposure), "exposure_ms");

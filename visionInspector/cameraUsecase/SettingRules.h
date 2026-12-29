@@ -43,11 +43,27 @@ inline constexpr std::string_view SHOOTING_MODE_KEY = "shooting_mode"; ///< Name
 [[nodiscard]] SettingValue GetAdjustable(CameraSetting setting, const SettingValue& cameraValue) noexcept;
 
 /**
+ * @brief Find the value that a person sees for a setting, on the screen and in a notice.
+ * @param setting Setting of the value.
+ * @param cameraValue Value and range that the camera tells, in the unit of the setting.
+ * @return Value of `GetAdjustable` for `CameraSetting::FrameRate`, and the one that the camera uses for the others.
+ */
+[[nodiscard]] double GetShownValue(CameraSetting setting, const SettingValue& cameraValue) noexcept;
+
+/**
  * @brief Tell whether the camera takes a value, which can lie outside of what `GetAdjustable` gives.
  * @param cameraValue Value and range that the camera tells, in the unit of the setting.
  * @param value Value to check, in the same unit.
  */
 [[nodiscard]] bool IsAccepted(const SettingValue& cameraValue, double value) noexcept;
+
+/**
+ * @brief Find one setting among all those of a camera.
+ * @param settings Settings of the camera, which must outlive the result.
+ * @param setting Setting to find.
+ * @return Value and range of the setting, or `nullptr` for the white balance of a camera without color.
+ */
+[[nodiscard]] const SettingValue* FindValue(const CameraSettings& settings, CameraSetting setting) noexcept;
 
 /**
  * @brief Name the value of a setting the way the log does.
