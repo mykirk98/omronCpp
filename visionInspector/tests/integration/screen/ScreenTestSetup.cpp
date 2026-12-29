@@ -29,6 +29,7 @@
 #include <QSize>
 #include <QString>
 #include <QStringList>
+#include <QTest>
 #include <QTextDocument>
 #include <QTextDocumentFragment>
 #include <QUrl>
@@ -41,13 +42,18 @@
 #include <opencv2/core/types.hpp>
 
 #include "CameraDescriptor.h"
+#include "CameraDeskViewModel.h"
 #include "CameraError.h"
+#include "CameraFrame.h"
 #include "CameraSearch.h"
 #include "CameraViewModel.h"
+#include "CameraWorkspaceSetup.h"
 #include "CurrentBasis.h"
 #include "DatasetInspection.h"
+#include "FakeCameraNetwork.h"
 #include "FakeCaptureStore.h"
 #include "FakeLight.h"
+#include "FakeLiveCamera.h"
 #include "FakeReferenceRepository.h"
 #include "FakeResultWriter.h"
 #include "FakeSettingsRepository.h"
@@ -67,6 +73,7 @@
 #include "LiveCapture.h"
 #include "LocalTime.h"
 #include "Mode.h"
+#include "NetworkSurvey.h"
 #include "NoticeViewModel.h"
 #include "NutImage.h"
 #include "NutReference.h"
@@ -84,6 +91,7 @@
 #include "SettingsKeeper.h"
 #include "Startup.h"
 #include "StorageFailure.h"
+#include "Workspace.h"
 #include "WorkspaceViewModel.h"
 
 static const std::filesystem::path LOG_FILE = "/home/inspector/Documents/VisionInspector/logs/2026-12-28-01.log";
@@ -95,12 +103,13 @@ namespace
  */
 struct ProgramPorts
 {
-    const IImageFolder& lister;            ///< Lists the files of image folders
-    const IImageReader& reader;            ///< Reads images to inspect and to make a reference from
-    const IClock& clock;                   ///< Tells the time
-    ICameraGateway& gateway;               ///< Finds the cameras and connects to them, in a program with the camera SDK
-    std::vector<std::string>& cameraCalls; ///< Collects what the light and the disk of a capture are asked for
-    ILogger& logger;                       ///< Collects the log
+    const IImageFolder& lister;                        ///< Lists the files of image folders
+    const IImageReader& reader;                        ///< Reads images to inspect and to make a reference from
+    const IClock& clock;                               ///< Tells the time
+    ICameraGateway& gateway;                           ///< Finds the cameras and connects to them, in a program with the camera SDK
+    std::vector<std::string>& cameraCalls;             ///< Collects what the light and the disk of a capture are asked for
+    ILogger& logger;                                   ///< Collects the log
+    CCameraWorkspaceSetup* pCameraWorkspace = nullptr; ///< Camera workspace that shares the cameras of `gateway`, or `nullptr` without one
 };
 
 /**
@@ -145,9 +154,17 @@ public:
 
     ~CTestProgram()
     {
-        // The jobs use the other members, so they end first.
+        // The jobs use the other members, so they end first, in the order of `main.cpp`.
+        if (m_ports.pCameraWorkspace != nullptr)
+        {
+            m_ports.pCameraWorkspace->BeginShutdown();
+        }
         m_jobThread.Shutdown();
         m_searchThread.Shutdown();
+        if (m_ports.pCameraWorkspace != nullptr)
+        {
+            m_ports.pCameraWorkspace->FinishShutdown();
+        }
     }
 
     CTestProgram(const CTestProgram&) = delete;
@@ -158,13 +175,35 @@ public:
     /** @brief Load what a person left the last time. */
     void StartUp()
     {
+        if (m_ports.pCameraWorkspace != nullptr)
+        {
+            m_ports.pCameraWorkspace->StartUp(m_cameras);
+        }
         m_inspector.StartUp();
+    }
+
+    /** @brief Tell whether the program shows the camera workspace that a person left, after the search for cameras that begins with it. */
+    [[nodiscard]] bool HasOpenedCameraWorkspace() const
+    {
+        return m_workspace.IsCamera() && !m_cameras.IsSearching();
+    }
+
+    /** @brief Press the start button of the inspection workspace. */
+    void StartInspection()
+    {
+        m_inspector.Start();
+    }
+
+    /** @brief Count the images in the list of the live mode. */
+    [[nodiscard]] size_t CountCaptures() const
+    {
+        return m_liveList.GetItems().size();
     }
 
     /** @brief Get what the window needs, by the names of its properties. */
     [[nodiscard]] QVariantMap GetWindowProperties()
     {
-        return {
+        QVariantMap properties{
             {"cameras", QVariant::fromValue(&m_cameras)},
             {"inspector", QVariant::fromValue(&m_inspector)},
             {"notice", QVariant::fromValue(&m_notice)},
@@ -172,6 +211,12 @@ public:
             {"selection", QVariant::fromValue(&m_selection)},
             {"workspace", QVariant::fromValue(&m_workspace)},
         };
+        if (m_ports.pCameraWorkspace != nullptr)
+        {
+            properties.insert("cameraDesk", QVariant::fromValue(m_ports.pCameraWorkspace->GetDesk()));
+        }
+
+        return properties;
     }
 
     /** @brief Choose what comes of saving the results from now on: the full path of the file, or why there is none. */
@@ -433,6 +478,11 @@ CSelectionViewModel* CScreenTestSetup::GetSelection() noexcept
     return &m_selection;
 }
 
+CCameraWorkspaceSetup* CScreenTestSetup::GetCameraWorkspace() const noexcept
+{
+    return m_pCameraWorkspace.get();
+}
+
 CReferenceViewModel* CScreenTestSetup::GetReference() noexcept
 {
     return &m_reference;
@@ -617,7 +667,7 @@ void CScreenTestSetup::Continue()
 
 void CScreenTestSetup::Fail()
 {
-    m_bFailing = true;
+    m_failingPlace = m_heldPlace.load();
     Continue();
 }
 
@@ -658,38 +708,44 @@ void CScreenTestSetup::SetCameras(const QStringList& names)
 
 void CScreenTestSetup::AddCaptures(const QString& folder, int iCount)
 {
-    std::vector<cv::Mat> images;
-    for (int iNumber = 1; iNumber <= iCount; ++iNumber)
-    {
-        images.push_back(DrawNutImage(DescribeCapturedNut(iNumber)));
-        m_reader.SetImage(std::filesystem::path{folder.toStdString()} / std::format("SERIAL0-{}.bmp", iNumber), images.back()); // To show it
-    }
-
-    m_cameraGateway.SetAnswers({.onWait = [this, images](size_t number) -> std::expected<cv::Mat, CameraError> {
-        if (number > m_unheldImages)
-        {
-            WaitWhileHeld(Place::Image);
-        }
-
-        if (number > images.size())
-        {
-            return std::unexpected{CameraError{.kind = CameraErrorKind::TimedOut, .sCause = "no image"}};
-        }
-
-        return images[number - 1];
-    }});
+    const std::vector<cv::Mat> images = DrawCaptures(folder.toStdString(), "SERIAL0", iCount);
+    m_cameraGateway.SetAnswers({.onWait = [this, images](size_t number) { return GetCapture(images, number); }});
 }
 
 QVariantMap CScreenTestSetup::StartProgram(const QUrl& folder, const QString& referenceName, bool bCameraSdk, const QString& liveReferenceName)
 {
     const std::optional<Settings> settings = folder.isEmpty() ? std::nullopt : std::optional{Settings{.mode = Mode::Dataset, .datasetFolder = GetPath(folder), .cameraSerial = std::nullopt, .sensitivity = {}}};
-    const LastReferences references{.dataset = MakeLastReference(referenceName), .live = MakeLastReference(liveReferenceName)};
+    ReplaceProgram(nullptr, settings, referenceName, liveReferenceName, bCameraSdk);
+    return m_pProgram->GetWindowProperties();
+}
 
-    // The program before cannot end while one of its jobs waits.
-    Continue();
-    m_pProgram.reset();
-    m_pProgram = std::make_unique<CTestProgram>(ProgramPorts{.lister = m_normalFolders, .reader = m_normalReader, .clock = m_clock, .gateway = m_cameraGateway, .cameraCalls = m_cameraCalls, .logger = m_logger}, settings, references, bCameraSdk);
-    m_pProgram->StartUp();
+QVariantMap CScreenTestSetup::StartCameraProgram(const QString& state)
+{
+    const std::optional<MockupState> wanted = FindMockupState(state);
+    if (!QTest::qVerify(wanted.has_value(), "the mockup has this state of the camera workspace", qPrintable(state), __FILE__, __LINE__))
+    {
+        return {};
+    }
+
+    const bool bInspecting = wanted == MockupState::Inspecting;
+    const Settings settings{.mode = bInspecting ? Mode::Live : Mode::Dataset, .datasetFolder = std::nullopt, .cameraSerial = std::nullopt, .sensitivity = {}, .workspace = Workspace::Camera};
+
+    std::unique_ptr<CCameraWorkspaceSetup> pCameraWorkspace = std::make_unique<CCameraWorkspaceSetup>(m_clock, m_logger, LOG_FILE);
+    pCameraWorkspace->PrepareState(*wanted);
+    PrepareCameras(pCameraWorkspace->GetNetwork());
+    ReplaceProgram(std::move(pCameraWorkspace), settings, {}, bInspecting ? "금속 너트 (카메라)" : "", true);
+    WaitOnScreen([this] { return m_pProgram->HasOpenedCameraWorkspace(); }, "the program has searched for cameras");
+    m_pCameraWorkspace->EnterState(*wanted);
+
+    if (bInspecting)
+    {
+        constexpr int CAPTURE_COUNT = 4;
+        HoldAfterImages(CAPTURE_COUNT);
+        m_pProgram->StartInspection();
+        WaitOnScreen([this] { return IsWaiting() && m_pProgram->CountCaptures() == CAPTURE_COUNT; }, "the inspection waits for its next image");
+        m_pCameraWorkspace->WaitForImages();
+    }
+
     return m_pProgram->GetWindowProperties();
 }
 
@@ -730,6 +786,62 @@ void CScreenTestSetup::Show(const std::vector<InspectionItem>& items)
     QCoreApplication::sendPostedEvents(m_pList, QEvent::MetaCall);
 }
 
+void CScreenTestSetup::ReplaceProgram(std::unique_ptr<CCameraWorkspaceSetup> pCameraWorkspace, const std::optional<Settings>& settings, const QString& referenceName, const QString& liveReferenceName, bool bCameraSdk)
+{
+    const LastReferences references{.dataset = MakeLastReference(referenceName), .live = MakeLastReference(liveReferenceName)};
+
+    // The program before cannot end while one of its jobs waits.
+    Continue();
+    m_pProgram.reset();
+    m_pCameraWorkspace = std::move(pCameraWorkspace);
+    emit CameraWorkspaceChanged();
+
+    ICameraGateway& gateway = m_pCameraWorkspace ? m_pCameraWorkspace->GetGateway() : m_cameraGateway;
+    m_pProgram = std::make_unique<CTestProgram>(ProgramPorts{.lister = m_normalFolders, .reader = m_normalReader, .clock = m_clock, .gateway = gateway, .cameraCalls = m_cameraCalls, .logger = m_logger, .pCameraWorkspace = m_pCameraWorkspace.get()}, settings, references, bCameraSdk);
+    m_pProgram->StartUp();
+}
+
+void CScreenTestSetup::PrepareCameras(CFakeCameraNetwork& network)
+{
+    network.SetOnFind([this](const std::stop_token&) { WaitWhileHeld(Place::Search); });
+    for (const FoundCamera& found : CFakeCameraNetwork::GetSurvey().cameras)
+    {
+        network.GetCamera(found.camera.sSerialNumber).SetOnOpen([this](const std::stop_token&) { WaitWhileHeld(Place::Connection); });
+    }
+
+    const std::vector<cv::Mat> images = DrawCaptures("/captures/2026-12-27_12-40-00/1MP_1", "SERIAL1", 5);
+    network.GetCamera("SERIAL1").SetAnswer([this, images](size_t number) {
+        return GetCapture(images, number).transform([](const cv::Mat& image) { return CameraFrame{.image = image, .receivedAt = std::chrono::steady_clock::now()}; });
+    });
+}
+
+std::vector<cv::Mat> CScreenTestSetup::DrawCaptures(const std::filesystem::path& folder, const std::string& sSerialNumber, int iCount)
+{
+    std::vector<cv::Mat> images;
+    for (int iNumber = 1; iNumber <= iCount; ++iNumber)
+    {
+        images.push_back(DrawNutImage(DescribeCapturedNut(iNumber)));
+        m_reader.SetImage(folder / std::format("{}-{}.bmp", sSerialNumber, iNumber), images.back()); // To show it
+    }
+
+    return images;
+}
+
+std::expected<cv::Mat, CameraError> CScreenTestSetup::GetCapture(const std::vector<cv::Mat>& images, size_t number)
+{
+    if (number > m_unheldImages)
+    {
+        WaitWhileHeld(Place::Image);
+    }
+
+    if (number > images.size())
+    {
+        return std::unexpected{CameraError{.kind = CameraErrorKind::TimedOut, .sCause = "no image"}};
+    }
+
+    return images[number - 1];
+}
+
 void CScreenTestSetup::HoldAt(Place place)
 {
     m_heldPlace = place;
@@ -738,10 +850,15 @@ void CScreenTestSetup::HoldAt(Place place)
 
 void CScreenTestSetup::WaitWhileHeld(Place place)
 {
-    m_waitingPlace = place;
-    m_heldPlace.wait(place);
-    m_waitingPlace = Place::Nowhere;
-    if (m_bFailing.exchange(false))
+    // Only then, so that a job of another thread that comes to another place does not hide that this one waits.
+    if (m_heldPlace == place)
+    {
+        m_waitingPlace = place;
+        m_heldPlace.wait(place);
+        m_waitingPlace = Place::Nowhere;
+    }
+
+    if (Place failingPlace = place; m_failingPlace.compare_exchange_strong(failingPlace, Place::Nowhere))
     {
         throw std::runtime_error{"broken"};
     }
