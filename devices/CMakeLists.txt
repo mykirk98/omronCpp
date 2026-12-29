@@ -81,12 +81,13 @@ else()
 
     add_library(deviceCamera STATIC
         camera/CameraConnection.cpp
-        camera/CameraFinder.cpp
+        camera/CameraHub.cpp
         camera/GigECamera.cpp
         camera/GigEManager.cpp
         camera/GigEUtil.cpp
         camera/ImageProcess.cpp
         camera/ImageSaverThreadPool.cpp
+        camera/LinkSpeed.cpp
         camera/NodeMapUtil.cpp
     )
     target_include_directories(deviceCamera PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/camera")
@@ -118,7 +119,7 @@ target_link_libraries(unit_tests PRIVATE deviceLight GTest::gmock_main)
 if(TARGET deviceCamera)
     target_sources(unit_tests PRIVATE
         tests/unit/camera/CameraConnection_test.cpp
-        tests/unit/camera/CameraFinder_test.cpp
+        tests/unit/camera/CameraHub_test.cpp
         tests/unit/camera/CapturedLog.cpp
         tests/unit/camera/FakeCamera.cpp
         tests/unit/camera/FakeSystem.cpp
@@ -128,6 +129,7 @@ if(TARGET deviceCamera)
         tests/unit/camera/ImageFolder.cpp
         tests/unit/camera/ImageProcess_test.cpp
         tests/unit/camera/ImageSaverThreadPool_test.cpp
+        tests/unit/camera/LinkSpeed_test.cpp
         tests/unit/camera/NodeMapUtil_test.cpp)
     target_link_libraries(unit_tests PRIVATE deviceCamera)
 endif()

@@ -32,6 +32,7 @@ class CGigECamera
 {
 public:
     using BufferHandler = std::function<void(IStStreamBuffer& buffer)>;
+    using Pause = std::function<IStInterface*(std::chrono::steady_clock::time_point end)>;
 
     /**
      * @param sRootDir Folder for the images of the camera
@@ -60,9 +61,10 @@ public:
      * @param deviceIndex Position of the camera in the list of the interface
      * @param timeout Time after which no further attempt to connect begins
      * @param stopToken Ends the connecting early, once the attempt that is under way has ended
+     * @param pause Waits before each attempt until `end` or until the stop, and returns the same network interface again, or null while the system does not list it; needed only when others use the interface meanwhile
      * @return Nothing, or the failure, which is not logged
      */
-    [[nodiscard]] std::expected<void, CameraFailure> Connect(IStInterface* pInterface, uint32_t deviceIndex, std::chrono::milliseconds timeout, std::stop_token stopToken);
+    [[nodiscard]] std::expected<void, CameraFailure> Connect(IStInterface* pInterface, uint32_t deviceIndex, std::chrono::milliseconds timeout, std::stop_token stopToken, const Pause& pause = {});
     /**
      * @brief Make the connected camera wait for `ExecuteTrigger` before each image.
      * @throws GenICam::GenericException when a setting of the trigger cannot be changed or the camera has no software trigger
@@ -96,12 +98,6 @@ public:
      */
     [[nodiscard]] IStDevice& GetDevice() noexcept;
 
-    /**
-     * @brief Get the stream that brings the images, once connecting has succeeded.
-     * @return Stream, which ends with this object
-     */
-    [[nodiscard]] IStDataStream& GetDataStream() noexcept;
-
     const std::string& GetUserDefinedName();
     const std::string& GetSerialNumber();
 
@@ -109,7 +105,7 @@ protected:
 private:
     static void OnStCallbackMethod(IStCallbackParamBase* pIStCallbackParamBase, void* pContext);
     void OnCallback(IStCallbackParamBase* pCallbackParam);
-    [[nodiscard]] std::expected<void, CameraFailure> ConnectToDevice(std::chrono::steady_clock::time_point deadline, const std::stop_token& stopToken);
+    [[nodiscard]] std::expected<void, CameraFailure> ConnectToDevice(std::chrono::steady_clock::time_point deadline, const std::stop_token& stopToken, const Pause& pause);
     bool StopReceiving();
     void QueueImage(const CIStStreamBufferPtr& pStreamBuffer);
 

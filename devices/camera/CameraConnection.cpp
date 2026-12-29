@@ -12,7 +12,6 @@
 #include <memory>
 #include <mutex>
 #include <optional>
-#include <stop_token>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -25,13 +24,10 @@
 #include "CameraFailure.h"
 #include "CameraValue.h"
 #include "GigECamera.h"
-#include "GigEUtil.h"
 #include "GrabbedFrame.h"
 #include "ImageProcess.h"
 #include "NodeMapUtil.h"
 #include "config.h"
-
-static constexpr std::chrono::milliseconds PAUSE_BEFORE_SEARCH{200};
 
 // Names that the camera gives its settings, beside those in `config.h`.
 static constexpr const char* WIDTH = "Width";
@@ -49,77 +45,6 @@ static constexpr const char* BALANCE_WHITE_AUTO_OFF = "Off";
 
 static constexpr double MICROSECONDS_PER_MILLISECOND = 1000.0;
 static constexpr double GAIN_STEPS_PER_DB = 10.0;
-
-/**
- * @brief Place in the lists of the SDK where a camera is until the next search.
- */
-struct CameraPosition
-{
-    StApi::IStInterface* pInterface = nullptr; ///< Network interface that found the camera
-    uint32_t deviceIndex = 0;                  ///< Position in the list of the interface
-};
-
-/**
- * @brief Look for a camera among those that the last search found.
- * @param system System with the network interfaces
- * @param sSerialNumber Serial number of the camera
- * @return Where the camera is, or nothing when the search did not find it
- * @throws GenICam::GenericException when a camera cannot be read
- */
-static std::optional<CameraPosition> GetPosition(StApi::IStSystem& system, const std::string& sSerialNumber)
-{
-    for (uint32_t interfaceIndex = 0; interfaceIndex < system.GetInterfaceCount(); ++interfaceIndex)
-    {
-        StApi::IStInterface* pInterface = system.GetIStInterface(interfaceIndex);
-        for (uint32_t deviceIndex = 0; deviceIndex < pInterface->GetDeviceCount(); ++deviceIndex)
-        {
-            if (sSerialNumber == pInterface->GetIStDeviceInfo(deviceIndex)->GetSerialNumber().c_str())
-            {
-                return CameraPosition{.pInterface = pInterface, .deviceIndex = deviceIndex};
-            }
-        }
-    }
-    return std::nullopt;
-}
-
-static void SearchNetworks(StApi::IStSystem& system)
-{
-    // A network interface that appeared after the system was opened is not in its list yet.
-    system.UpdateInterfaceList();
-    for (uint32_t interfaceIndex = 0; interfaceIndex < system.GetInterfaceCount(); ++interfaceIndex)
-    {
-        system.GetIStInterface(interfaceIndex)->UpdateDeviceList();
-    }
-}
-
-/**
- * @brief Find a camera, and search the networks again for as long as it is not there.
- * @param system System that has just been opened
- * @param sSerialNumber Serial number of the camera
- * @param deadline Moment after which no further search begins
- * @param stopToken Ends the wait early, once the search that is under way has ended
- * @return Where the camera is, or why it was not found
- * @throws GenICam::GenericException when a function of the SDK fails
- */
-static std::expected<CameraPosition, CameraFailure> WaitForCamera(StApi::IStSystem& system, const std::string& sSerialNumber, std::chrono::steady_clock::time_point deadline, const std::stop_token& stopToken)
-{
-    // Opening the system has already searched every network.
-    std::optional<CameraPosition> position = GetPosition(system, sSerialNumber);
-    while (!position)
-    {
-        if (!CGigEUtil::WaitUntil(std::min(std::chrono::steady_clock::now() + PAUSE_BEFORE_SEARCH, deadline), stopToken))
-        {
-            return std::unexpected(CameraFailure{.kind = CameraFailureKind::Stopped});
-        }
-        SearchNetworks(system);
-        position = GetPosition(system, sSerialNumber);
-        if (!position && std::chrono::steady_clock::now() >= deadline)
-        {
-            return std::unexpected(CameraFailure{.kind = CameraFailureKind::TimedOut, .sCause = std::format("The camera {} could not be found.", sSerialNumber)});
-        }
-    }
-    return *position;
-}
 
 /**
  * @brief Tell whether the SDK got no answer from the camera.
@@ -472,22 +397,13 @@ public:
 
     /**
      * @brief Connect to a camera and read which images it sends.
-     * @param sSerialNumber Serial number of the camera
-     * @param deadline Moment after which no further attempt begins
-     * @param stopToken Ends the connecting early, once the attempt that is under way has ended
+     * @param connect Connects the camera
      * @return Nothing, or the failure, after which the session is of no use
-     * @throws GenICam::GenericException when the networks cannot be searched or the camera cannot be read
+     * @throws GenICam::GenericException when `connect` throws one or the camera cannot be read
      */
-    std::expected<void, CameraFailure> Connect(const std::string& sSerialNumber, std::chrono::steady_clock::time_point deadline, const std::stop_token& stopToken)
+    std::expected<void, CameraFailure> Connect(const Connector& connect)
     {
-        const std::expected<CameraPosition, CameraFailure> position = WaitForCamera(*m_pSystem, sSerialNumber, deadline, stopToken);
-        if (!position)
-        {
-            return std::unexpected(position.error());
-        }
-
-        const std::chrono::milliseconds timeLeft = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
-        if (const std::expected<void, CameraFailure> connected = m_camera.Connect(position->pInterface, position->deviceIndex, timeLeft, stopToken); !connected)
+        if (const std::expected<void, CameraFailure> connected = connect(m_camera); !connected)
         {
             return connected;
         }
@@ -669,9 +585,7 @@ private:
         CNodeMapUtil::SetEnumeration(&nodeMap, TRIGGER_MODE, TRIGGER_MODE_OFF);
     }
 
-    // Destroyed from the last to the first: the camera before the inbox and the counter that get its images and before its system, and everything of the SDK before its end.
-    StApi::CStApiAutoInit m_stApi;
-    StApi::CIStSystemPtr m_pSystem{StApi::CreateIStSystem(StApi::StSystemVendor_Default, StApi::StInterfaceType_GigEVision)};
+    // Destroyed from the last to the first: the camera before the inbox and the counter that get its images.
     CFrameInbox m_inbox;
     CLostFrameCounter m_lostFrames;
     ImageFormat m_format;
@@ -685,34 +599,19 @@ CCameraConnection::CCameraConnection(std::unique_ptr<CSession> pSession) noexcep
 
 CCameraConnection::~CCameraConnection() = default;
 
-std::expected<std::unique_ptr<CCameraConnection>, CameraFailure> CCameraConnection::Open(const std::string& sSerialNumber, std::chrono::milliseconds timeout, std::stop_token stopToken, std::shared_ptr<spdlog::logger> pLogger)
+std::expected<std::unique_ptr<CCameraConnection>, CameraFailure> CCameraConnection::Make(const Connector& connect, std::shared_ptr<spdlog::logger> pLogger)
 {
-    if (stopToken.stop_requested())
-    {
-        return std::unexpected(CameraFailure{.kind = CameraFailureKind::Stopped});
-    }
-
-    const std::chrono::steady_clock::time_point deadline = std::chrono::steady_clock::now() + timeout;
-    std::unique_ptr<CSession> pSession;
-    std::expected<void, CameraFailure> connected;
+    std::unique_ptr<CSession> pSession = std::make_unique<CSession>(std::move(pLogger));
     try
     {
-        pSession = std::make_unique<CSession>(std::move(pLogger));
-        connected = pSession->Connect(sSerialNumber, deadline, stopToken);
+        if (const std::expected<void, CameraFailure> connected = pSession->Connect(connect); !connected)
+        {
+            return std::unexpected(connected.error());
+        }
     }
     catch (const GenICam::GenericException& e)
     {
-        connected = std::unexpected(MakeFailure(e));
-    }
-
-    // For a caller that stopped waiting, it does not matter how the last attempt ended.
-    if (stopToken.stop_requested())
-    {
-        return std::unexpected(CameraFailure{.kind = CameraFailureKind::Stopped});
-    }
-    if (!connected)
-    {
-        return std::unexpected(connected.error());
+        return std::unexpected(MakeFailure(e));
     }
     return std::unique_ptr<CCameraConnection>{new CCameraConnection{std::move(pSession)}};
 }

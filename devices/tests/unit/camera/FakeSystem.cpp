@@ -5,6 +5,7 @@
 #include <functional>
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
 #include <StApi_TL.h>
 #include <gmock/gmock.h>
@@ -25,12 +26,19 @@ StApi::IStSystemReleasable* StApi::CreateIStSystem(EStSystemVendor_t /*vendor*/,
 CFakeSystem::CFakeSystem(std::initializer_list<std::reference_wrapper<CFakeCamera>> cameras)
     : m_cameras(cameras)
 {
-    ON_CALL(m_system, GetInterfaceCount).WillByDefault([this] { return m_listedInterfaces; });
-    ON_CALL(m_system, UpdateInterfaceList).WillByDefault([this] {
-        const uint32_t previousInterfaces = std::exchange(m_listedInterfaces, static_cast<uint32_t>(m_cameras.size()));
-        return m_listedInterfaces != previousInterfaces;
+    ON_CALL(m_system, GetInterfaceCount).WillByDefault([this] {
+        const CPortCall call;
+        return static_cast<uint32_t>(m_listedCameras.size());
     });
-    ON_CALL(m_system, GetIStInterface).WillByDefault([this](size_t index) { return m_cameras.at(index).get().GetInterface(); });
+    ON_CALL(m_system, UpdateInterfaceList).WillByDefault([this] {
+        const CPortCall call;
+        ListInterfaces();
+        return true;
+    });
+    ON_CALL(m_system, GetIStInterface).WillByDefault([this](size_t index) {
+        const CPortCall call;
+        return m_listedCameras.at(index).get().GetInterface();
+    });
     ON_CALL(m_system, Release).WillByDefault([this] {
         for (const CFakeCamera& camera : m_cameras)
         {
@@ -49,12 +57,17 @@ CFakeSystem::~CFakeSystem()
 
 StApi::IStSystemReleasable* CFakeSystem::Open()
 {
+    const CPortCall call;
     EXPECT_FALSE(m_bOpen) << "The system was opened again before it was released.";
     if (m_onOpen)
     {
         m_onOpen();
     }
-    m_listedInterfaces = static_cast<uint32_t>(m_cameras.size());
+    ListInterfaces();
+    for (CFakeCamera& camera : m_listedCameras)
+    {
+        camera.UpdateList();
+    }
     m_bOpen = true;
     return &m_system;
 }
@@ -64,7 +77,30 @@ void CFakeSystem::SetOnOpen(std::function<void()> onOpen)
     m_onOpen = std::move(onOpen);
 }
 
+bool CFakeSystem::IsOpen() const noexcept
+{
+    return m_bOpen;
+}
+
 void CFakeSystem::AddInterface(CFakeCamera& camera)
 {
     m_cameras.emplace_back(camera);
+}
+
+void CFakeSystem::RemoveInterface(const CFakeCamera& camera)
+{
+    std::erase_if(m_cameras, [&camera](const CFakeCamera& other) { return &other == &camera; });
+}
+
+void CFakeSystem::ListInterfaces()
+{
+    for (CFakeCamera& camera : m_listedCameras)
+    {
+        camera.SetInterfaceListed(false);
+    }
+    m_listedCameras = m_cameras;
+    for (CFakeCamera& camera : m_listedCameras)
+    {
+        camera.SetInterfaceListed(true);
+    }
 }

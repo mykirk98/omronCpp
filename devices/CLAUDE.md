@@ -34,8 +34,9 @@ A file is named after its class without the `C` prefix: `CLightManager` is in `L
 |---|---|
 | `CGigEManager` | Top-level coordinator: initializes StApi, discovers cameras, manages `CGigECamera` instances and their threads |
 | `CGigECamera` | Wraps a single camera: `Initialize` connects and makes it wait for software triggers, `Connect` leaves the trigger alone; hands frames to the queue or to a function |
-| `gige::FindCameras` (`CameraFinder.h`) | Lists the cameras of every network as `CameraInfo`, without connecting to them or changing them. For code outside `devices/`, so its headers include none of the SDK |
-| `CCameraConnection` | Connects to one camera by its serial number and changes none of its settings but the IP address. `Start` then makes it capture continuously, handing every image to a function, or on request, one image for each `Trigger`. Also reads and writes exposure time, gain, frame rate and white balance (`CameraValue.h`), reads the trigger and puts it back, and tells how many images got lost on their way. Images come as `GrabbedFrame` with a `cv::Mat`. When the camera does not answer, which the SDK reports as a communication error (`GC_ERR_IO`) or a timeout, the functions that read or write a value, the white balance or the trigger, and `Trigger`, fail with `TimedOut` within a second. Also for code outside `devices/`, without the SDK in its headers |
+| `CCameraHub` | Runs the SDK for all cameras of the program: `Find` lists the cameras of every network, with the ports (network adapters) that found them and whether another program uses them, and `Open` connects to one by its serial number. Any thread may call them. Must outlive its connections. For code outside `devices/`, so its headers include none of the SDK |
+| `net::ReadLinkSpeed` (`LinkSpeed.h`) | Asks macOS how fast the network adapter with an address is, and sends nothing to the network |
+| `CCameraConnection` | One camera that `CCameraHub::Open` connected to, with none of its settings changed but the IP address. `Start` makes it capture continuously, handing every image to a function, or on request, one image for each `Trigger`. Also reads and writes exposure time, gain, frame rate and white balance (`CameraValue.h`), reads the trigger and puts it back, and tells how many images got lost on their way. Images come as `GrabbedFrame` with a `cv::Mat`. When the camera does not answer, which the SDK reports as a communication error (`GC_ERR_IO`) or a timeout, the functions that read or write a value, the white balance or the trigger, and `Trigger`, fail with `TimedOut` within a second. Also for code outside `devices/`, without the SDK in its headers |
 | `CThreadSafeQueue<T>` | Mutex + condition-variable queue used between capture threads and the saver pool |
 | `CImageSaverThreadPool` | Fixed thread pool that dequeues `FrameData` and saves to disk |
 | `CImageProcess` | 프레임 정보 출력, 포맷 변환, 다중 포맷 저장 등 이미지 처리 유틸리티 |
@@ -56,6 +57,13 @@ The thread of the SDK calls each `CGigECamera`, which pushes `FrameData` into `C
 An image that lost packets on its way never reaches this code, because the SDK discards it by default (`StreamIncompleteBufferHandlingMode` is `Discard`).
 `CImageSaverThreadPool` workers pop from the queue and write files asynchronously.
 
+**One SDK for all cameras:**
+`CCameraHub` opens the system of the SDK with the first `Find` or `Open`, and closes it when it is destroyed. Later searches update the lists of that system, which does not interrupt the images of connected cameras.
+Everything that uses the system or a network interface is done by one thread at a time, behind one lock, because connecting selects a camera in the settings of its interface (`DeviceSelector`). `Open` releases the lock during its pauses, then gets the interface again by its ID, because another search may have changed the lists.
+By design a `CCameraConnection` never takes the lock, so that several cameras can be used and disconnected at the same time while another one is being connected. On real cameras this worked for using some while another one was disconnected or connected, and for disconnecting four together; disconnecting one during a search of another thread has not been tried yet.
+Real cameras that another program controlled were `READONLY` for the SDK, so `Find` takes that and `BUSY` for a camera in use. `NOACCESS` only means that the address of the camera belongs to another network.
+`CGigEManager` opens a system of its own.
+
 **Lost images:**
 `CCameraConnection::ReadLostFrameCount` adds up the gaps between the frame numbers (`GetFrameID`) of the images that arrive, from the connection on.
 The camera numbers its images anew with each start, and begins again after its highest number. Images missing right before such a new beginning, or before the first image after it, are not counted.
@@ -65,7 +73,7 @@ The SDK has its own count, `StreamLostFrameCount`, but on real cameras it stayed
 **Logging:**
 The camera code writes to the `spdlog::logger` that it is given. `app/main.cpp` creates one whose messages another
 thread writes to the standard output, so logging never blocks the capture path.
-A function that returns its failure (`CGigECamera::Initialize`, `StartAcquisition`, `gige::FindCameras`, those of `CCameraConnection`) does not log it; the caller does, once.
+A function that returns its failure (`CGigECamera::Initialize`, `StartAcquisition`, those of `CCameraHub` and `CCameraConnection`) does not log it; the caller does, once.
 
 **Save directory:**
 `app/main.cpp` passes `HOME_PC_DIRECTORY` (`camera/config.h`) to `CGigEManager` after `path::ExpandHome`
@@ -77,6 +85,6 @@ The SDK creates the folder of each camera when it saves an image.
 
 **Tests without hardware:**
 `tests/unit/camera/FakeCamera.h` simulates a camera behind the SDK interfaces, and
-`tests/unit/camera/FakeSystem.h` makes `CGigEManager`, `gige::FindCameras` and `CCameraConnection` find it instead of searching the network.
+`tests/unit/camera/FakeSystem.h` makes `CGigEManager` and `CCameraHub` find it instead of searching the network. Both fail the test when two threads use the system or its interfaces at the same time.
 `tests/integration/light/FakeSerialDevice.h` simulates the serial device of a light controller.
 No test looks for real cameras or opens a real port.

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -40,6 +41,21 @@ constexpr const char* CAMERA_IP_ADDRESS = "GevCurrentIPAddress";
 KnownCamera GetKnownCamera();
 
 /**
+ * @brief IPv4 address of the computer that runs the test, with the adapter that has it.
+ */
+struct OwnAddress
+{
+    std::string sAddress;   ///< Address, for `CFakeCamera` too
+    uint32_t bitsPerSecond; ///< Link speed that macOS gives in its short form: at most the highest number of 32 bits, and 0 when it is not known
+};
+
+/**
+ * @brief Read the IPv4 addresses of the computer that runs the test.
+ * @return Addresses of all adapters, with the one that reaches only the computer itself
+ */
+std::vector<OwnAddress> GetOwnAddresses();
+
+/**
  * @brief Command that the camera got, with the settings of the connection at that moment.
  */
 struct SentCommand
@@ -73,6 +89,21 @@ constexpr int64_t FRAME_INTERVAL_NS = 1'000'000;
 std::vector<uint8_t> GetPixels(const StApi::IStImage& image);
 
 /**
+ * @brief Time that the code under test spends in a function of the system or of a network interface. The test fails when two threads are in one at the same time, whichever it is.
+ */
+class CPortCall final
+{
+public:
+    CPortCall();
+    ~CPortCall();
+
+    CPortCall(const CPortCall&) = delete;
+    CPortCall& operator=(const CPortCall&) = delete;
+    CPortCall(CPortCall&&) = delete;
+    CPortCall& operator=(CPortCall&&) = delete;
+};
+
+/**
  * @brief Network interface with one camera, simulated in memory. The camera takes over the IP address that the code under test forces on it.
  */
 class CFakeCamera final
@@ -92,10 +123,16 @@ public:
     CFakeCamera& operator=(CFakeCamera&&) = delete;
 
     /**
-     * @brief Get the network interface that the camera is connected to.
+     * @brief Get the network interface that the camera is connected to, whose name is `Port of ` and the serial number, and whose ID is that name in brackets.
      * @return Interface to hand to the code under test
      */
     StApi::IStInterface* GetInterface() noexcept;
+
+    /**
+     * @brief Tell the network interface whether the system still lists it, after which the code under test must not use it any more.
+     * @param bListed Whether the system lists it
+     */
+    void SetInterfaceListed(bool bListed) noexcept;
 
     /**
      * @brief Plug the camera in or unplug it, which the next search for cameras notices.
@@ -108,6 +145,17 @@ public:
      * @param neighbor Camera that gets the next free IP address; it must outlive this one
      */
     void AddNeighbor(CFakeCamera& neighbor);
+
+    /**
+     * @brief Make the network interface list the cameras that are plugged in now, as a search does.
+     */
+    void UpdateList() noexcept;
+
+    /**
+     * @brief Decide who may use the camera while the code under test is not connected to it, such as nobody else when another program is.
+     * @param status What the network interface tells about the camera
+     */
+    void SetAccessStatus(STGENTL_NAMESPACE::DEVICE_ACCESS_STATUS status) noexcept;
 
     /**
      * @brief Run code in the middle of every search for cameras at the network interface, such as code that requests a stop or plugs the camera in.
@@ -271,7 +319,9 @@ private:
     GenApi::CNodePtr GetNode(const std::string& sName) const;
     void SwitchOn(const std::optional<std::string>& missingNode);
     void Answer();
-    void ConnectMocks();
+    CPortCall UseInterface() const;
+    void ConnectInterfaceMocks();
+    void ConnectDeviceMocks();
     void ConnectStreamMocks();
     void ConnectBufferMocks();
     void Search();
@@ -313,10 +363,13 @@ private:
     std::function<void()> m_onRead;
     std::function<void()> m_onImageRead;
     std::vector<GenApi::CallbackHandleType> m_writeCallbacks;
-    bool m_bPluggedIn{true};
+    std::atomic<bool> m_bInterfaceListed{true};
+    std::atomic<bool> m_bPluggedIn{true};
+    std::atomic<bool> m_bListed{true}; // Whether the last search found the camera
+    std::atomic<STGENTL_NAMESPACE::DEVICE_ACCESS_STATUS> m_accessStatus{STGENTL_NAMESPACE::DEVICE_ACCESS_STATUS_READWRITE};
     bool m_bAnswering{true};
     std::chrono::duration<double> m_timeWaited{0};
-    bool m_bConnected{false};
+    std::atomic<bool> m_bConnected{false};
     int m_iConnectionCount{0};
     bool m_bReceiving{false};
     std::string m_sStopReceivingFailure;

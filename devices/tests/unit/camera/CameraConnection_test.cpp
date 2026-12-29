@@ -26,6 +26,7 @@
 #include <opencv2/core.hpp>
 
 #include "CameraFailure.h"
+#include "CameraHub.h"
 #include "CameraValue.h"
 #include "CapturedLog.h"
 #include "FakeCamera.h"
@@ -74,9 +75,9 @@ protected:
      * @param timeout Time for the connection
      * @return What the connecting returned
      */
-    OpenedConnection Open(const std::string& sSerialNumber, std::chrono::milliseconds timeout = SHORT_TIMEOUT) const
+    OpenedConnection Open(const std::string& sSerialNumber, std::chrono::milliseconds timeout = SHORT_TIMEOUT)
     {
-        return CCameraConnection::Open(sSerialNumber, timeout, m_stopSource.get_token(), m_log.GetLogger());
+        return m_hub.Open(sSerialNumber, timeout, m_stopSource.get_token());
     }
 
     /**
@@ -85,7 +86,7 @@ protected:
      * @param sCause Part of the cause that the caller learns
      * @param timeout Time for the connection
      */
-    void ExpectFailure(CameraFailureKind kind, const std::string& sCause, std::chrono::milliseconds timeout = SHORT_TIMEOUT) const
+    void ExpectFailure(CameraFailureKind kind, const std::string& sCause, std::chrono::milliseconds timeout = SHORT_TIMEOUT)
     {
         const OpenedConnection connection = Open(m_known.sSerialNumber, timeout);
 
@@ -103,6 +104,7 @@ protected:
     CFakeCamera m_firstCamera{"first", m_known.sHostAddress};
     CFakeCamera m_distantCamera{"distant", m_known.sHostAddress};
     CFakeSystem m_system{m_distantCamera, m_firstCamera};
+    CCameraHub m_hub{m_log.GetLogger()};
     std::stop_source m_stopSource;
 };
 
@@ -176,9 +178,10 @@ TEST(CameraConnectionAddressTest, shouldKeepAddressWhenTableNamesAnotherNetwork)
     const KnownCamera known = GetKnownCamera();
     CFakeCamera camera{known.sSerialNumber, "10.0.0.1"};
     CFakeSystem system{camera};
+    CCameraHub hub{log.GetLogger()};
     const std::string sAddressBefore = camera.GetSetting(CAMERA_IP_ADDRESS);
 
-    const OpenedConnection connection = CCameraConnection::Open(known.sSerialNumber, SHORT_TIMEOUT, {}, log.GetLogger());
+    const OpenedConnection connection = hub.Open(known.sSerialNumber, SHORT_TIMEOUT, {});
 
     ASSERT_TRUE(connection);
     EXPECT_EQ(camera.GetSetting(CAMERA_IP_ADDRESS), sAddressBefore);
@@ -204,6 +207,7 @@ TEST(CameraConnectionInterfaceTest, shouldConnectWhenNetworkInterfaceAppearsLate
     CFakeCamera camera{known.sSerialNumber, known.sHostAddress};
     CFakeCamera otherCamera{"other", known.sHostAddress};
     CFakeSystem system{otherCamera};
+    CCameraHub hub{log.GetLogger()};
     int iSearches = 0;
     otherCamera.SetOnSearch([&system, &camera, &iSearches] {
         if (++iSearches == 1)
@@ -212,7 +216,7 @@ TEST(CameraConnectionInterfaceTest, shouldConnectWhenNetworkInterfaceAppearsLate
         }
     });
 
-    const OpenedConnection connection = CCameraConnection::Open(known.sSerialNumber, LONG_TIMEOUT, {}, log.GetLogger());
+    const OpenedConnection connection = hub.Open(known.sSerialNumber, LONG_TIMEOUT, {});
 
     ASSERT_TRUE(connection);
     EXPECT_TRUE(camera.IsConnected());
@@ -340,8 +344,9 @@ TEST(CameraConnectionFormatTest, shouldNotConnectWhenFormatCannotBeRead)
     const KnownCamera known = GetKnownCamera();
     CFakeCamera camera{known.sSerialNumber, known.sHostAddress, "PayloadSize"};
     CFakeSystem system{camera};
+    CCameraHub hub{log.GetLogger()};
 
-    const OpenedConnection connection = CCameraConnection::Open(known.sSerialNumber, SHORT_TIMEOUT, {}, log.GetLogger());
+    const OpenedConnection connection = hub.Open(known.sSerialNumber, SHORT_TIMEOUT, {});
 
     ASSERT_FALSE(connection);
     EXPECT_EQ(connection.error().kind, CameraFailureKind::Failed);
@@ -582,7 +587,8 @@ TEST(MonochromeCameraTest, shouldReportThatThereIsNoWhiteBalance)
     const KnownCamera known = GetKnownCamera();
     CFakeCamera camera{known.sSerialNumber, known.sHostAddress, "BalanceWhiteAuto"};
     CFakeSystem system{camera};
-    const OpenedConnection connection = CCameraConnection::Open(known.sSerialNumber, SHORT_TIMEOUT, {}, log.GetLogger());
+    CCameraHub hub{log.GetLogger()};
+    const OpenedConnection connection = hub.Open(known.sSerialNumber, SHORT_TIMEOUT, {});
     ASSERT_TRUE(connection);
 
     ExpectFailed((*connection)->StartWhiteBalance(), CameraFailureKind::Failed, "BalanceWhiteAuto");
@@ -1307,7 +1313,8 @@ TEST(CameraConnectionTriggerTest, shouldReportCameraWithoutSoftwareTrigger)
     const KnownCamera known = GetKnownCamera();
     CFakeCamera camera{known.sSerialNumber, known.sHostAddress, TRIGGER_SOFTWARE};
     CFakeSystem system{camera};
-    const OpenedConnection connection = CCameraConnection::Open(known.sSerialNumber, SHORT_TIMEOUT, {}, log.GetLogger());
+    CCameraHub hub{log.GetLogger()};
+    const OpenedConnection connection = hub.Open(known.sSerialNumber, SHORT_TIMEOUT, {});
     ASSERT_TRUE(connection);
 
     const std::expected<void, CameraFailure> started = (*connection)->Start(CaptureMode::OnRequest, {});

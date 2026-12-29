@@ -115,6 +115,11 @@ bool CGigEUtil::WaitUntil(std::chrono::steady_clock::time_point end, const std::
 {
     std::mutex mutex;
     std::unique_lock lock{mutex};
+    return WaitUntil(lock, end, stopToken);
+}
+
+bool CGigEUtil::WaitUntil(std::unique_lock<std::mutex>& lock, std::chrono::steady_clock::time_point end, const std::stop_token& stopToken)
+{
     std::condition_variable_any stopped;
     stopped.wait_until(lock, stopToken, end, [] { return false; });
     return !stopToken.stop_requested();
