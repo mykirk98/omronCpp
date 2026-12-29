@@ -154,9 +154,9 @@ Item {
             verify(root.window.workspace.camera);
             verify(find("cameraWorkspaceButton").selected);
             verify(!find("inspectWorkspaceButton").selected);
+            // This program has nothing to show there. See tst_CameraWorkspace.qml for one that does.
             compare(setup.GetTexts(root.window.contentItem), ["카메라", "검사"]);
             waitFor(() => root.window.cameras.names.length === 2);
-            save("camera-workspace");
 
             click("inspectWorkspaceButton");
             verify(!root.window.workspace.camera);
@@ -195,7 +195,6 @@ Item {
 
             root.window.close();
             tryVerify(() => dialog.opened);
-            save("quit-question-elsewhere");
             click("keepButton");
             tryVerify(() => !dialog.visible);
             verify(root.window.inspector.inspecting);
@@ -222,6 +221,7 @@ Item {
             verify(!find("cameraWorkspaceButton").enabled);
             click("cameraWorkspaceButton");
             verify(!root.window.workspace.camera);
+            compare(findChild(root.window, "cameraWorkspace"), null);
         }
 
         function test_shouldNotChangeTheWorkspaceBehindAnotherWindow_data() {
@@ -270,7 +270,6 @@ Item {
 
             click("cameraWorkspaceButton");
             compare(setup.FindItems(root.window.contentItem, "noticeDot").length, 1);
-            save("notice-elsewhere");
         }
 
         function test_shouldShowADotOnlyForANoticeThatIsNotOnTheScreen_data() {
