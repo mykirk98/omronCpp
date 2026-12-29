@@ -8,7 +8,7 @@
 #include "CameraError.h"
 
 /**
- * @brief A camera that is connected and captures an image when it is asked to. Destroying the object disconnects it.
+ * @brief A camera that is connected and captures an image when it is asked to. Destroying the object gives it back to the camera workspace, connected as before, or disconnects it when it did not come from there.
  */
 class IConnectedCamera
 {
