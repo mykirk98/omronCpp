@@ -1,9 +1,13 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 
 // The window of the program. A person who closes it ends the program, which can take until the running work has ended.
 Window {
     id: root
 
+    // A program without the camera SDK has none.
+    property CameraDeskViewModel cameraDesk: null
     required property CameraViewModel cameras
     required property InspectorViewModel inspector
     required property NoticeViewModel notice
@@ -42,13 +46,28 @@ Window {
         visible: !root.workspace.camera
     }
 
+    Loader {
+        id: cameraWorkspace
+
+        active: root.cameraDesk !== null
+        anchors.fill: parent
+        enabled: root.workspace.camera
+        visible: root.workspace.camera
+
+        sourceComponent: CameraWorkspace {
+            cameraDesk: root.cameraDesk
+            cameras: root.cameras
+            objectName: "cameraWorkspace"
+            switchWidth: workspaceSwitch.width
+        }
+    }
+
     // In front of the tool bar of the workspace.
     WorkspaceSwitch {
         id: workspaceSwitch
 
-        // There is nothing in the camera workspace yet.
-        cameraNotice: false
-        enabled: !inspectWorkspace.windowOpen
+        cameraNotice: root.cameraDesk?.notice.visible ?? false
+        enabled: !inspectWorkspace.windowOpen && !(cameraWorkspace.item as CameraWorkspace)?.windowOpen
         inspectNotice: root.notice.visible
         objectName: "workspaceSwitch"
         workspace: root.workspace
