@@ -47,9 +47,6 @@ static constexpr const char* BALANCE_WHITE_AUTO = "BalanceWhiteAuto";
 static constexpr const char* BALANCE_WHITE_AUTO_ONCE = "Once";
 static constexpr const char* BALANCE_WHITE_AUTO_OFF = "Off";
 
-// Name that the SDK gives a number of the stream. It describes it as the frames that it could not acquire because no buffer was free, counted from the opening of the stream until its end.
-static constexpr const char* LOST_FRAME_COUNT = "StreamLostFrameCount";
-
 static constexpr double MICROSECONDS_PER_MILLISECOND = 1000.0;
 static constexpr double GAIN_STEPS_PER_DB = 10.0;
 
@@ -125,13 +122,18 @@ static std::expected<CameraPosition, CameraFailure> WaitForCamera(StApi::IStSyst
 }
 
 /**
- * @brief Tell whether the SDK gave up waiting for the camera.
+ * @brief Tell whether the SDK got no answer from the camera.
  * @param exception What the SDK reported
  */
-static bool IsTimeout(const GenICam::GenericException& exception)
+static bool IsUnanswered(const GenICam::GenericException& exception)
 {
+    if (dynamic_cast<const GenICam::TimeoutException*>(&exception) != nullptr)
+    {
+        return true;
+    }
     const auto* pError = dynamic_cast<const StApi::CStGenTLErrorException*>(&exception);
-    if (dynamic_cast<const GenICam::TimeoutException*>(&exception) != nullptr || (pError != nullptr && pError->GetError() == STGENTL_NAMESPACE::GC_ERR_TIMEOUT))
+    // A camera without a cable makes the SDK report a communication error instead of a timeout.
+    if (pError != nullptr && (pError->GetError() == STGENTL_NAMESPACE::GC_ERR_IO || pError->GetError() == STGENTL_NAMESPACE::GC_ERR_TIMEOUT))
     {
         return true;
     }
@@ -143,14 +145,14 @@ static bool IsTimeout(const GenICam::GenericException& exception)
     }
     catch (const GenICam::GenericException& cause)
     {
-        return IsTimeout(cause);
+        return IsUnanswered(cause);
     }
     return false;
 }
 
 static CameraFailure MakeFailure(const GenICam::GenericException& exception)
 {
-    return CameraFailure{.kind = IsTimeout(exception) ? CameraFailureKind::TimedOut : CameraFailureKind::Failed, .sCause = exception.GetDescription()};
+    return CameraFailure{.kind = IsUnanswered(exception) ? CameraFailureKind::TimedOut : CameraFailureKind::Failed, .sCause = exception.GetDescription()};
 }
 
 /**
@@ -402,6 +404,52 @@ private:
     uint64_t m_changes{0}; // Goes up with each `Open`, `Close` and `DropWaiting`, to tell the images from before and after apart
     std::optional<ReceivedFrame> m_waiting;
 };
+
+/**
+ * @brief Count of the images that did not reach this computer, which it finds as gaps between the numbers of those that came. The SDK has a count too, but it stays at 0 when images get lost on the network.
+ */
+class CLostFrameCounter final
+{
+public:
+    /**
+     * @brief Expect the camera to number its images anew, and keep the count.
+     */
+    void Restart()
+    {
+        const std::scoped_lock lock{m_mutex};
+        m_lastID.reset();
+    }
+
+    /**
+     * @brief Take note of an image that came, whatever happens to it afterwards.
+     * @param frameID Number that the camera gave it
+     */
+    void Add(uint64_t frameID)
+    {
+        const std::scoped_lock lock{m_mutex};
+        // After its highest number the camera begins again with a low one.
+        if (m_lastID && frameID > *m_lastID)
+        {
+            m_count += frameID - *m_lastID - 1;
+        }
+        m_lastID = frameID;
+    }
+
+    /**
+     * @brief Get how many images got lost.
+     * @return Number of images over all starts
+     */
+    uint64_t GetCount() const
+    {
+        const std::scoped_lock lock{m_mutex};
+        return m_count;
+    }
+
+private:
+    mutable std::mutex m_mutex;
+    std::optional<uint64_t> m_lastID;
+    uint64_t m_count{0};
+};
 } // namespace
 
 /**
@@ -416,7 +464,10 @@ public:
     explicit CSession(std::shared_ptr<spdlog::logger> pLogger)
         : m_camera("", std::move(pLogger))
     {
-        m_camera.SetBufferHandler([this](StApi::IStStreamBuffer& buffer) { m_inbox.Accept(buffer); });
+        m_camera.SetBufferHandler([this](StApi::IStStreamBuffer& buffer) {
+            m_lostFrames.Add(buffer.GetIStStreamBufferInfo()->GetFrameID());
+            m_inbox.Accept(buffer);
+        });
     }
 
     /**
@@ -528,13 +579,12 @@ public:
     }
 
     /**
-     * @brief Count the images that the SDK reports as lost since the stream was opened.
-     * @return Number of images
-     * @throws GenICam::GenericException when the SDK cannot tell
+     * @brief Count the images that did not reach this computer.
+     * @return Number of images since the connection
      */
-    uint64_t ReadLostFrameCount()
+    uint64_t GetLostFrameCount() const
     {
-        return static_cast<uint64_t>(ReadInteger(*m_camera.GetDataStream().GetIStPort()->GetINodeMap(), LOST_FRAME_COUNT));
+        return m_lostFrames.GetCount();
     }
 
     /**
@@ -559,6 +609,8 @@ public:
             break;
         }
 
+        // Not earlier, because images of the capture before may come until here.
+        m_lostFrames.Restart();
         if (const std::expected<void, std::string> started = m_camera.StartAcquisition(); !started)
         {
             // Images may still come when this computer could not stop receiving either.
@@ -617,10 +669,11 @@ private:
         CNodeMapUtil::SetEnumeration(&nodeMap, TRIGGER_MODE, TRIGGER_MODE_OFF);
     }
 
-    // Destroyed from the last to the first: the camera before the inbox that gets its images and before its system, and everything of the SDK before its end.
+    // Destroyed from the last to the first: the camera before the inbox and the counter that get its images and before its system, and everything of the SDK before its end.
     StApi::CStApiAutoInit m_stApi;
     StApi::CIStSystemPtr m_pSystem{StApi::CreateIStSystem(StApi::StSystemVendor_Default, StApi::StInterfaceType_GigEVision)};
     CFrameInbox m_inbox;
+    CLostFrameCounter m_lostFrames;
     ImageFormat m_format;
     CGigECamera m_camera;
 };
@@ -726,5 +779,5 @@ std::expected<GrabbedFrame, CameraFailure> CCameraConnection::WaitForImage(std::
 
 std::expected<uint64_t, CameraFailure> CCameraConnection::ReadLostFrameCount()
 {
-    return Attempt([this] { return m_pSession->ReadLostFrameCount(); });
+    return m_pSession->GetLostFrameCount();
 }

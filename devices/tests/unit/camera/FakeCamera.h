@@ -199,7 +199,7 @@ public:
     void ChangeSetting(const std::string& sName, const std::string& sValue);
 
     /**
-     * @brief Leave everything that the camera is asked or told from now on unanswered, as after its cable was pulled out.
+     * @brief Leave everything that the camera is asked or told from now on unanswered, as after its cable was pulled out, which the SDK reports as a communication error.
      */
     void StopAnswering() noexcept;
 
@@ -208,12 +208,6 @@ public:
      * @return Sum over all commands, with their repetitions
      */
     std::chrono::duration<double> GetTimeWaited() const noexcept;
-
-    /**
-     * @brief Set how many images got lost on their way to the computer.
-     * @param count Number of images since the stream was opened
-     */
-    void SetLostFrameCount(int64_t count);
 
     /**
      * @brief Read a setting of the network interface, of the camera or of the connection.
@@ -302,11 +296,9 @@ private:
     GenApi::CNodeMapRef m_cameraNodes;
     GenApi::CNodeMapRef m_ownNodes; // The settings as the camera sees them, without the copies that the computer keeps
     GenApi::CNodeMapRef m_connectionNodes;
-    GenApi::CNodeMapRef m_streamNodes;
     testing::NiceMock<CMockPort> m_interfacePort;
     testing::NiceMock<CMockPort> m_cameraPort;
     testing::NiceMock<CMockPort> m_connectionPort;
-    testing::NiceMock<CMockPort> m_streamPort;
     testing::NiceMock<CMockInterfaceInfo> m_interfaceInfo;
     testing::NiceMock<CMockDeviceInfo> m_deviceInfo;
     testing::NiceMock<CMockInterface> m_interface;

@@ -35,7 +35,7 @@ A file is named after its class without the `C` prefix: `CLightManager` is in `L
 | `CGigEManager` | Top-level coordinator: initializes StApi, discovers cameras, manages `CGigECamera` instances and their threads |
 | `CGigECamera` | Wraps a single camera: `Initialize` connects and makes it wait for software triggers, `Connect` leaves the trigger alone; hands frames to the queue or to a function |
 | `gige::FindCameras` (`CameraFinder.h`) | Lists the cameras of every network as `CameraInfo`, without connecting to them or changing them. For code outside `devices/`, so its headers include none of the SDK |
-| `CCameraConnection` | Connects to one camera by its serial number and changes none of its settings but the IP address. `Start` then makes it capture continuously, handing every image to a function, or on request, one image for each `Trigger`. Also reads and writes exposure time, gain, frame rate and white balance (`CameraValue.h`), reads the trigger and puts it back, and tells how many images the SDK reports as lost. Images come as `GrabbedFrame` with a `cv::Mat`. When the camera does not answer, the functions that read or write a value, the white balance or the trigger fail with `TimedOut` within a second. Also for code outside `devices/`, without the SDK in its headers |
+| `CCameraConnection` | Connects to one camera by its serial number and changes none of its settings but the IP address. `Start` then makes it capture continuously, handing every image to a function, or on request, one image for each `Trigger`. Also reads and writes exposure time, gain, frame rate and white balance (`CameraValue.h`), reads the trigger and puts it back, and tells how many images got lost on their way. Images come as `GrabbedFrame` with a `cv::Mat`. When the camera does not answer, which the SDK reports as a communication error (`GC_ERR_IO`) or a timeout, the functions that read or write a value, the white balance or the trigger, and `Trigger`, fail with `TimedOut` within a second. Also for code outside `devices/`, without the SDK in its headers |
 | `CThreadSafeQueue<T>` | Mutex + condition-variable queue used between capture threads and the saver pool |
 | `CImageSaverThreadPool` | Fixed thread pool that dequeues `FrameData` and saves to disk |
 | `CImageProcess` | 프레임 정보 출력, 포맷 변환, 다중 포맷 저장 등 이미지 처리 유틸리티 |
@@ -55,6 +55,12 @@ A file is named after its class without the `C` prefix: `CLightManager` is in `L
 The thread of the SDK calls each `CGigECamera`, which pushes `FrameData` into `CThreadSafeQueue`, or hands the buffer to the function of `SetBufferHandler` instead. `CCameraConnection` uses the latter, so its images never pile up.
 An image that lost packets on its way never reaches this code, because the SDK discards it by default (`StreamIncompleteBufferHandlingMode` is `Discard`).
 `CImageSaverThreadPool` workers pop from the queue and write files asynchronously.
+
+**Lost images:**
+`CCameraConnection::ReadLostFrameCount` adds up the gaps between the frame numbers (`GetFrameID`) of the images that arrive, from the connection on.
+The camera numbers its images anew with each start, and begins again after its highest number. Images missing right before such a new beginning, or before the first image after it, are not counted.
+An image that arrives but is dropped by our own code is not lost.
+The SDK has its own count, `StreamLostFrameCount`, but on real cameras it stayed at 0 while the network port was overloaded.
 
 **Logging:**
 The camera code writes to the `spdlog::logger` that it is given. `app/main.cpp` creates one whose messages another
