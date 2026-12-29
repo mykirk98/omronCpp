@@ -2,7 +2,10 @@
 
 #include <atomic>
 #include <cstddef>
+#include <expected>
+#include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -16,7 +19,10 @@
 #include <QStringList>
 #include <QUrl>
 #include <QVariantMap>
+#include <opencv2/core.hpp>
 
+#include "CameraError.h"
+#include "CameraWorkspaceSetup.h"
 #include "FakeCameraGateway.h"
 #include "FakeClock.h"
 #include "FakeImageFolder.h"
@@ -30,8 +36,10 @@
 #include "ReferenceViewModel.h"
 #include "SelectionViewModel.h"
 
+class CFakeCameraNetwork;
 class CTestProgram;
 struct InspectionItem;
+struct Settings;
 
 /**
  * @brief What the QML tests know as `setup`: the objects that the program gives to its QML files, and functions that change what they show.
@@ -43,6 +51,7 @@ class CScreenTestSetup final : public QObject
     Q_PROPERTY(CSelectionViewModel* selection READ GetSelection CONSTANT)
     Q_PROPERTY(CReferenceViewModel* reference READ GetReference CONSTANT)
     Q_PROPERTY(QString screenshotFolder READ GetScreenshotFolder CONSTANT)
+    Q_PROPERTY(CCameraWorkspaceSetup* cameraWorkspace READ GetCameraWorkspace NOTIFY CameraWorkspaceChanged)
 
 public:
     CScreenTestSetup();
@@ -76,6 +85,12 @@ public:
      * @return Full path of a folder that exists as soon as an engine is available.
      */
     [[nodiscard]] QString GetScreenshotFolder() const;
+
+    /**
+     * @brief Get what tells the cameras of the last `StartCameraProgram` what to do.
+     * @return Object that lives until the next program starts, or `nullptr` when the last one has no camera workspace.
+     */
+    [[nodiscard]] CCameraWorkspaceSetup* GetCameraWorkspace() const noexcept;
 
     /**
      * @brief Show nine images: NG with seven regions, OK, a defect without a reference, unreadable, not inspected, a missed defect, a false alarm, without a part, and a broken one that is not inspected.
@@ -172,7 +187,7 @@ public:
     Q_INVOKABLE void HoldSearch();
 
     /**
-     * @brief Make the next capture wait while it connects to its camera, until `Continue`, `Fail` or `HoldAfterImages` is called.
+     * @brief Make the next capture wait while it connects to its camera, or the camera workspace while it connects to a checked one, until `Continue`, `Fail` or `HoldAfterImages` is called.
      */
     Q_INVOKABLE void HoldConnection();
 
@@ -226,13 +241,13 @@ public:
     Q_INVOKABLE void AddTestImages(const QUrl& folder);
 
     /**
-     * @brief Choose which cameras every search finds from now on, which are `2MP_1` and `12MP_2` at first.
+     * @brief Choose which cameras every search of a program from `StartProgram` finds from now on, which are `2MP_1` and `12MP_2` at first.
      * @param names Names of the cameras, or none for a network without cameras.
      */
     Q_INVOKABLE void SetCameras(const QStringList& names);
 
     /**
-     * @brief Choose what the cameras see from the next connection on, which is one nut after another, and then no more images.
+     * @brief Choose what the cameras of a program from `StartProgram` see from the next connection on, which is one nut after another, and then no more images.
      * @param folder Full path of the folder that the first capture of a program saves the images of its first camera in.
      * @param iCount Images of a capture before none arrives.
      */
@@ -249,6 +264,13 @@ public:
     Q_INVOKABLE [[nodiscard]] QVariantMap StartProgram(const QUrl& folder, const QString& referenceName, bool bCameraSdk, const QString& liveReferenceName);
 
     /**
+     * @brief Start the whole program without its window as `StartProgram` does, but with a camera workspace over nine cameras, and return when a state of the mockup is reached.
+     * @param state `camera-none`, `camera-found`, `camera-grid`, `camera-single` (which only selects the camera to enlarge), `camera-lost`, `camera-dropped` or `camera-inspecting` (with 4 captured images, waiting for the next one as after `HoldAfterImages`).
+     * @return Objects that the program gives to `Main.qml`, by the names of its properties, with `cameraDesk` among them, or none when the mockup has no such state, which fails the test.
+     */
+    Q_INVOKABLE [[nodiscard]] QVariantMap StartCameraProgram(const QString& state);
+
+    /**
      * @brief Choose where the program saves results from now on.
      * @param folder Full path of the folder.
      * @param bWritable Whether the program may write there.
@@ -260,6 +282,11 @@ signals:
      * @brief Tell that the list of the other mode is on the screen.
      */
     void ListChanged();
+
+    /**
+     * @brief Tell that another program was started, with a camera workspace or without one.
+     */
+    void CameraWorkspaceChanged();
 
 public slots:
     /**
@@ -286,6 +313,18 @@ private:
     /** @brief Show another list and select what the program selects by itself. */
     void Show(const std::vector<InspectionItem>& items);
 
+    /** @brief Start a program in place of the last one, with a camera workspace unless that is null. */
+    void ReplaceProgram(std::unique_ptr<CCameraWorkspaceSetup> pCameraWorkspace, const std::optional<Settings>& settings, const QString& referenceName, const QString& liveReferenceName, bool bCameraSdk);
+
+    /** @brief Let the camera workspace wait where a test wants it to, and give the inspection images from its first camera. */
+    void PrepareCameras(CFakeCameraNetwork& network);
+
+    /** @brief Draw what a camera captures, one nut after another, and keep the images as the files that a program saves in a folder. */
+    [[nodiscard]] std::vector<cv::Mat> DrawCaptures(const std::filesystem::path& folder, const std::string& sSerialNumber, int iCount);
+
+    /** @brief Give a capture its next image after the wait that a test may want, or tell that no image arrives when it has all of them. */
+    [[nodiscard]] std::expected<cv::Mat, CameraError> GetCapture(const std::vector<cv::Mat>& images, size_t number);
+
     /** @brief Make the next job wait that comes to a place, and let one go on that waits at another. */
     void HoldAt(Place place);
 
@@ -302,9 +341,9 @@ private:
 
     std::atomic<Place> m_heldPlace = Place::Nowhere;    ///< Where jobs wait
     std::atomic<Place> m_waitingPlace = Place::Nowhere; ///< Where a job waits
-    std::atomic<bool> m_bFailing = false;
-    std::atomic<size_t> m_unheldReads = 0;  ///< Reads by `m_normalReader` since this object was made that do not wait
-    std::atomic<size_t> m_unheldImages = 0; ///< Images of a capture that do not wait
+    std::atomic<Place> m_failingPlace = Place::Nowhere; ///< Where the next job fails that comes to it or waits there
+    std::atomic<size_t> m_unheldReads = 0;              ///< Reads by `m_normalReader` since this object was made that do not wait
+    std::atomic<size_t> m_unheldImages = 0;             ///< Images of a capture that do not wait
     CFakeImageFolder m_normalFolders;
     CFakeImageReader m_normalReader; ///< Reads what a reference is made from and what a program inspects
     CFakeReferenceRepository m_repository;
@@ -316,5 +355,6 @@ private:
     std::vector<std::string> m_cameraCalls; ///< Nobody reads it, but the network, the light and the disk of a capture need it
     CFakeCameraGateway m_cameraGateway{m_cameraCalls};
 
-    std::unique_ptr<CTestProgram> m_pProgram; ///< The last one, so that it ends before the objects above
+    std::unique_ptr<CCameraWorkspaceSetup> m_pCameraWorkspace; ///< Of the last program, or null when that has none
+    std::unique_ptr<CTestProgram> m_pProgram;                  ///< The last one, so that it ends before the objects above
 };
