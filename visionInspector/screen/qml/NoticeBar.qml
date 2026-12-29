@@ -4,12 +4,17 @@ import QtQuick
 Rectangle {
     id: root
 
-    required property NoticeViewModel notice
-    readonly property color ink: notice.error ? Theme.errorInk : "#684700"
+    required property string buttonText
+    required property bool error
+    required property bool shown
+    required property string text
+    readonly property color ink: error ? Theme.errorInk : "#684700"
 
-    color: notice.error ? Theme.errorBackground : "#fff5d9"
-    implicitHeight: notice.visible ? Math.max(button.height, message.height) + 17 : 0
-    visible: notice.visible
+    signal actionRequested
+
+    color: error ? Theme.errorBackground : "#fff5d9"
+    implicitHeight: shown ? Math.max(button.height, message.height) + 17 : 0
+    visible: shown
 
     Text {
         id: kind
@@ -18,7 +23,7 @@ Rectangle {
         color: root.ink
         font.bold: true
         font.pixelSize: Theme.text
-        text: root.notice.error ? "오류" : "알림"
+        text: root.error ? "오류" : "알림"
         x: 12
     }
 
@@ -39,7 +44,7 @@ Rectangle {
         lineHeight: 1.2
         maximumLineCount: 2
         objectName: "message"
-        text: root.notice.text
+        text: root.text
         textFormat: Text.PlainText
         wrapMode: Text.Wrap
     }
@@ -53,14 +58,14 @@ Rectangle {
             verticalCenter: parent.verticalCenter
         }
         objectName: "noticeButton"
-        text: root.notice.buttonText
+        text: root.buttonText
 
-        onClicked: root.notice.InvokeAction()
+        onClicked: root.actionRequested()
     }
 
     Rectangle {
         anchors.bottom: parent.bottom
-        color: root.notice.error ? Theme.errorLine : "#e3b541"
+        color: root.error ? Theme.errorLine : "#e3b541"
         height: 1
         width: parent.width
     }
