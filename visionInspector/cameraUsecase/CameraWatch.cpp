@@ -80,7 +80,7 @@ void CCameraWatch::Tick(std::chrono::steady_clock::time_point now)
 
         CheckBalance(camera, now);
         const double receivedPerSecond = MeasureRate(camera.GetFeed(), now);
-        cameras.push_back({.sSerialNumber = camera.GetCamera().sSerialNumber, .receivedPerSecond = receivedPerSecond, .lostCount = CheckLostCount(camera)});
+        cameras.push_back({.sSerialNumber = camera.GetCamera().sSerialNumber, .receivedPerSecond = receivedPerSecond, .lostCount = CheckLostCount(camera, connectedAt, now)});
         bitsPerSecond[iPortNumber] += receivedPerSecond * static_cast<double>(camera.GetFormat().bytesPerFrame) * BITS_PER_BYTE;
     });
     m_observer.OnStats(cameras, ListLoads(m_roster.GetPorts(), bitsPerSecond));
@@ -91,7 +91,7 @@ void CCameraWatch::GiveUp(const CameraDescriptor& camera, std::chrono::steady_cl
 {
     m_roster.MarkLost(camera.sSerialNumber, now);
     // The next connection counts from zero.
-    m_lostCounts.erase(camera.sSerialNumber);
+    m_losses.erase(camera.sSerialNumber);
     m_notices.Show(CameraLost{.camera = camera}, std::format("no image for {}", LOST_AFTER));
 }
 
@@ -103,14 +103,41 @@ void CCameraWatch::CheckBalance(CCheckedCamera& camera, std::chrono::steady_cloc
     }
 }
 
-uint64_t CCameraWatch::CheckLostCount(CCheckedCamera& camera)
+uint64_t CCameraWatch::CheckLostCount(CCheckedCamera& camera, std::chrono::steady_clock::time_point connectedAt, std::chrono::steady_clock::time_point now)
 {
     const uint64_t lostCount = camera.ReadLostCount();
-    const uint64_t lastLostCount = std::exchange(m_lostCounts[camera.GetCamera().sSerialNumber], lostCount);
-    // A lower count began at zero again, so all of its images are new.
-    if (lostCount != lastLostCount && lostCount > 0)
+    const ImagesNotReceived notice{.camera = camera.GetCamera(), .lostCount = lostCount};
+    LossHistory& losses = m_losses.try_emplace(camera.GetCamera().sSerialNumber, LossHistory{.connectedAt = connectedAt}).first->second;
+    if (lostCount < losses.count)
     {
-        m_notices.Show(ImagesNotReceived{.camera = camera.GetCamera(), .lostCount = lostCount}, "more images did not arrive whole");
+        // The count began at zero again, so all of its images are new.
+        losses = {.connectedAt = connectedAt};
+    }
+    else if (connectedAt != losses.connectedAt)
+    {
+        // The inspection had the camera, maybe for hours, and nobody saw when its images got lost there. A camera that was
+        // checked again looks the same when it has already lost as many as before, and then those few are not told either.
+        losses = {.connectedAt = connectedAt, .count = lostCount};
+        m_notices.UpdateImagesNotReceived(notice);
+    }
+
+    if (lostCount == losses.count)
+    {
+        return lostCount;
+    }
+
+    losses.growths.push_back({.seenAt = now, .countBefore = std::exchange(losses.count, lostCount)});
+    while (losses.growths.front().seenAt <= now - LOSS_WINDOW)
+    {
+        losses.growths.pop_front();
+    }
+    if (const uint64_t newCount = lostCount - losses.growths.front().countBefore; newCount >= MANY_LOST_IMAGES)
+    {
+        m_notices.Show(notice, std::format("{} images did not arrive within {}", newCount, LOSS_WINDOW));
+    }
+    else
+    {
+        m_notices.UpdateImagesNotReceived(notice);
     }
 
     return lostCount;
