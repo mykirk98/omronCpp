@@ -60,7 +60,7 @@ An image that lost packets on its way never reaches this code, because the SDK d
 **One SDK for all cameras:**
 `CCameraHub` opens the system of the SDK with the first `Find` or `Open`, and closes it when it is destroyed. Later searches update the lists of that system, which does not interrupt the images of connected cameras.
 Everything that uses the system or a network interface is done by one thread at a time, behind one lock, because connecting selects a camera in the settings of its interface (`DeviceSelector`). `Open` releases the lock during its pauses, then gets the interface again by its ID, because another search may have changed the lists.
-By design a `CCameraConnection` never takes the lock, so that several cameras can be used and disconnected at the same time while another one is being connected. On real cameras this worked for using some while another one was disconnected or connected, and for disconnecting four together; disconnecting one during a search of another thread has not been tried yet.
+By design a `CCameraConnection` never takes the lock, so that several cameras can be used and disconnected at the same time while another one is being connected. On real cameras this worked for using some while another one was disconnected or connected, also during searches of another thread, and for disconnecting four together. Connecting has to wait for a search that runs, so it takes longer then.
 Real cameras that another program controlled were `READONLY` for the SDK, so `Find` takes that and `BUSY` for a camera in use. `NOACCESS` only means that the address of the camera belongs to another network.
 `CGigEManager` opens a system of its own.
 
