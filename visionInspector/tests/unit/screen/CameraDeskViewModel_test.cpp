@@ -54,6 +54,7 @@
 #include "ICameraWatchObserver.h"
 #include "JobThread.h"
 #include "LocalTime.h"
+#include "LostImages.h"
 #include "NetworkSurvey.h"
 #include "NoticeViewModel.h"
 #include "PresetShelf.h"
@@ -619,8 +620,10 @@ TEST_F(CCameraDeskViewModelTest, shouldHalveTheFrameRateOfTheCameraWhenThatButto
     ASSERT_DOUBLE_EQ(m_network.GetCamera(FIRST).GetValue(CameraSetting::FrameRate).value, 12.0);
     Show(ImagesNotReceived{.camera = GetDescriptor(FIRST), .lostCount = 3});
 
+    const steady_clock::time_point before = steady_clock::now();
     m_notice.InvokeAction();
     FinishJobs(m_cameraThread);
+    ExpectCountedAnew(m_roster, m_network.GetCamera(FIRST), 0, before, steady_clock::now());
 
     EXPECT_DOUBLE_EQ(m_network.GetCamera(FIRST).GetValue(CameraSetting::FrameRate).value, 6.0);
     EXPECT_DOUBLE_EQ(m_network.GetCamera(SECOND).GetValue(CameraSetting::FrameRate).value, 12.0);

@@ -411,7 +411,7 @@ void CCameraWorkspaceSetup::Check(const QStringList& serials)
 void CCameraWorkspaceSetup::ChangeFrameRate(const QString& serial, int iFramesPerSecond)
 {
     const std::string sSerialNumber = serial.toStdString();
-    m_cameraThread.Post([this, sSerialNumber, iFramesPerSecond](const std::stop_token&) { m_tuning.Set(sSerialNumber, CameraSetting::FrameRate, iFramesPerSecond); }, [] {});
+    m_cameraThread.Post([this, sSerialNumber, iFramesPerSecond](const std::stop_token&) { m_tuning.Set(sSerialNumber, CameraSetting::FrameRate, iFramesPerSecond, std::chrono::steady_clock::now()); }, [] {});
     WaitOnScreen([this, sSerialNumber, iFramesPerSecond] { return GetFrameRate(sSerialNumber) == iFramesPerSecond; }, "the camera has its frame rate");
 }
 

@@ -233,12 +233,13 @@ TEST_F(CCameraWatchTest, shouldTellAPersonAboutFewerImagesThanBeforeWhenTheyAreC
     m_connected.Connect("SERIAL1", START);
     m_connected.GetCamera("SERIAL1").SetLostFrameCount(5);
     m_watch.Tick(START);
-    ASSERT_TRUE(m_roster.Use("SERIAL1", [](CCheckedCamera& camera) { camera.ResetLostCount(); }));
+    ASSERT_TRUE(m_roster.Use("SERIAL1", [](CCheckedCamera& camera) { camera.ResetLostCount(START); }));
     m_notices.ResolveImagesNotReceived("SERIAL1");
 
     m_connected.GetCamera("SERIAL1").SetLostFrameCount(7);
+    SendImage("SERIAL1", START + CCheckedCamera::LATE_LOSS_TIME);
 
-    EXPECT_THAT(Look(START).cameras, ElementsAre(FieldsAre("SERIAL1", 0.0, 2)));
+    EXPECT_THAT(Look(START + CCheckedCamera::LATE_LOSS_TIME).cameras, ElementsAre(FieldsAre("SERIAL1", 0.5, 2)));
     EXPECT_THAT(m_noticeObserver.GetVisible(), IsNotReceived("SERIAL1", 2));
 }
 
@@ -247,7 +248,7 @@ TEST_F(CCameraWatchTest, shouldNotTellAPersonThatImagesAreCountedFromZeroAgain)
     m_connected.Connect("SERIAL1", START);
     m_connected.GetCamera("SERIAL1").SetLostFrameCount(5);
     m_watch.Tick(START);
-    ASSERT_TRUE(m_roster.Use("SERIAL1", [](CCheckedCamera& camera) { camera.ResetLostCount(); }));
+    ASSERT_TRUE(m_roster.Use("SERIAL1", [](CCheckedCamera& camera) { camera.ResetLostCount(START); }));
     m_notices.ResolveImagesNotReceived("SERIAL1");
 
     EXPECT_THAT(Look(START).cameras, ElementsAre(FieldsAre("SERIAL1", 0.0, 0)));

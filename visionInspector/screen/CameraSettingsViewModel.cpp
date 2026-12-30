@@ -158,7 +158,7 @@ void CCameraSettingsViewModel::LoadPreset(int iIndex)
     }
 
     SendAllWaiting(*m_selected);
-    PostJob([this, sSerialNumber = *m_selected, sName = m_presetNames[static_cast<size_t>(iIndex)]] { m_tuning.LoadPreset(sSerialNumber, sName); }, [] {});
+    PostJob([this, sSerialNumber = *m_selected, sName = m_presetNames[static_cast<size_t>(iIndex)]] { m_tuning.LoadPreset(sSerialNumber, sName, std::chrono::steady_clock::now()); }, [] {});
 }
 
 bool CCameraSettingsViewModel::HasPreset(const QString& name) const
@@ -436,7 +436,7 @@ void CCameraSettingsViewModel::SendWaiting(const Slider& slider)
     outbox.bWaiting = false;
     outbox.pause.stop();
     ++outbox.iRunning;
-    PostJob([this, slider, value = outbox.newest] { m_tuning.Set(slider.sSerialNumber, slider.setting, value); }, [this, slider] { FinishSending(slider); });
+    PostJob([this, slider, value = outbox.newest] { m_tuning.Set(slider.sSerialNumber, slider.setting, value, std::chrono::steady_clock::now()); }, [this, slider] { FinishSending(slider); });
 }
 
 void CCameraSettingsViewModel::SendAllWaiting(const std::string& sSerialNumber)

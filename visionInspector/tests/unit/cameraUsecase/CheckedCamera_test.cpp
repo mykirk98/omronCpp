@@ -97,6 +97,13 @@ protected:
         return calls.empty() ? std::string{} : calls.front();
     }
 
+    /** @brief Let the camera, which shoots `Continuous`, send an image that shows how many others got lost. */
+    void ShowLoss(uint64_t lostCount, steady_clock::time_point receivedAt)
+    {
+        m_fake.SetLostFrameCount(lostCount);
+        ASSERT_TRUE(m_fake.SendFrame({.image = cv::Mat(2, 2, CV_8UC3), .receivedAt = receivedAt}));
+    }
+
     CFakeLiveCamera m_fake{CAMERA, COLOR_FORMAT};
     CFakeCameraSettingsObserver m_settingsObserver;
     CFakeFrameObserver m_frameObserver;
@@ -286,15 +293,32 @@ TEST_F(CCheckedCameraTest, shouldShootAlsoWhenTheCameraDoesNotTellHow)
 TEST_F(CCheckedCameraTest, shouldCountLostImagesFromTheLastReset)
 {
     const std::unique_ptr<CCheckedCamera> pCamera = Check();
+    ASSERT_TRUE(pCamera->Shoot(ShootingMode::Continuous));
 
     m_fake.SetLostFrameCount(5);
     EXPECT_EQ(pCamera->ReadLostCount(), 5);
     // Two more are lost before the reset, and they belong to the time before it.
     m_fake.SetLostFrameCount(7);
-    pCamera->ResetLostCount();
+    pCamera->ResetLostCount(START);
     EXPECT_EQ(pCamera->ReadLostCount(), 0);
-    m_fake.SetLostFrameCount(10);
+    ShowLoss(10, START + CCheckedCamera::LATE_LOSS_TIME);
     EXPECT_EQ(pCamera->ReadLostCount(), 3);
+}
+
+TEST_F(CCheckedCameraTest, shouldNotCountImagesThatShowAsLostWithinTwoSecondsAfterAReset)
+{
+    const std::unique_ptr<CCheckedCamera> pCamera = Check();
+    ASSERT_TRUE(pCamera->Shoot(ShootingMode::Continuous));
+    m_fake.SetLostFrameCount(7);
+    pCamera->ResetLostCount(START);
+
+    ShowLoss(8, START + milliseconds{400});
+    EXPECT_EQ(pCamera->ReadLostCount(), 0);
+    ShowLoss(10, START + milliseconds{1999});
+    EXPECT_EQ(pCamera->ReadLostCount(), 0);
+
+    ShowLoss(11, START + milliseconds{2000});
+    EXPECT_EQ(pCamera->ReadLostCount(), 1);
 }
 
 TEST_F(CCheckedCameraTest, shouldKeepTheLastLostCountWhenItCannotBeRead)
@@ -305,7 +329,7 @@ TEST_F(CCheckedCameraTest, shouldKeepTheLastLostCountWhenItCannotBeRead)
 
     m_fake.SetTaskResult(CameraTask::ReadLostFrameCount, std::unexpected{REFUSED});
     EXPECT_EQ(pCamera->ReadLostCount(), 5);
-    pCamera->ResetLostCount();
+    pCamera->ResetLostCount(START);
     EXPECT_EQ(pCamera->ReadLostCount(), 0);
 }
 
@@ -892,9 +916,10 @@ TEST_F(CLostCameraTest, shouldTellTheFormatThatTheCameraCameBackWith)
 TEST_F(CCheckedCameraTest, shouldCountLostImagesFromZeroAfterAReconnection)
 {
     const std::unique_ptr<CCheckedCamera> pCamera = Check();
+    ASSERT_TRUE(pCamera->Shoot(ShootingMode::Continuous));
     m_fake.SetLostFrameCount(7);
-    pCamera->ResetLostCount();
-    m_fake.SetLostFrameCount(9);
+    pCamera->ResetLostCount(START);
+    ShowLoss(9, START + CCheckedCamera::LATE_LOSS_TIME);
     ASSERT_EQ(pCamera->ReadLostCount(), 2);
     pCamera->Detach().reset();
 

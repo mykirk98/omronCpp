@@ -29,6 +29,7 @@
 #include "CameraStatus.h"
 #include "CameraTuning.h"
 #include "CameraWatch.h"
+#include "CheckedCamera.h"
 #include "CurrentBasis.h"
 #include "FakeCameraNetwork.h"
 #include "FakeCameraNoticeObserver.h"
@@ -157,6 +158,15 @@ public:
             m_watch.Tick(m_now);
             Settle();
         }
+    }
+
+    /**
+     * @brief Read the time that the test has let go by.
+     * @return Time of the program.
+     */
+    [[nodiscard]] steady_clock::time_point GetNow() const noexcept
+    {
+        return m_now;
     }
 
     /** @brief Go to the time that the clock of the computer shows, which is always later. */
@@ -418,9 +428,9 @@ TEST_F(CCameraWorkspaceTest, shouldGoOnWithALostCameraAsBeforeTheLoss)
     const std::vector<std::string> others = ListOthers("SERIAL3");
     m_program->Connect(CHECKED);
     m_program->PassTime(A_WHILE, CHECKED);
-    m_program->GetTuning().Set("SERIAL3", CameraSetting::Exposure, 12.5);
-    m_program->GetTuning().Set("SERIAL3", CameraSetting::Gain, 6.0);
-    m_program->GetTuning().Set("SERIAL3", CameraSetting::BalanceRed, 40.0);
+    m_program->GetTuning().Set("SERIAL3", CameraSetting::Exposure, 12.5, m_program->GetNow());
+    m_program->GetTuning().Set("SERIAL3", CameraSetting::Gain, 6.0, m_program->GetNow());
+    m_program->GetTuning().Set("SERIAL3", CameraSetting::BalanceRed, 40.0, m_program->GetNow());
     const std::string sBefore = Describe("SERIAL3");
 
     m_network.GetCamera("SERIAL3").SetResponding(false);
@@ -457,9 +467,9 @@ TEST_F(CCameraWorkspaceTest, shouldLeaveTheCamerasAsTheyWereExceptForWhatAPerson
         EXPECT_NE(Describe(sSerialNumber), expected.at(sSerialNumber));
     }
 
-    m_program->GetTuning().Set("SERIAL1", CameraSetting::Gain, 6.0);
-    m_program->GetTuning().Set("SERIAL3", CameraSetting::Exposure, 12.5);
-    m_program->GetTuning().Set("SERIAL3", CameraSetting::FrameRate, 5.0);
+    m_program->GetTuning().Set("SERIAL1", CameraSetting::Gain, 6.0, m_program->GetNow());
+    m_program->GetTuning().Set("SERIAL3", CameraSetting::Exposure, 12.5, m_program->GetNow());
+    m_program->GetTuning().Set("SERIAL3", CameraSetting::FrameRate, 5.0, m_program->GetNow());
     m_program->Disconnect(CHECKED);
 
     expected["SERIAL1"] = "On Line0, 10 ms, 6 dB, 70.78 per second, red 24, blue 94";
@@ -478,11 +488,11 @@ TEST_F(CCameraWorkspaceTest, shouldLoadAPresetAfterARestart)
     m_network.GetCamera("SERIAL3").SetFollower(CameraSetting::FrameRate, CameraSetting::FrameRate, [](double frameRate) { return SettingValue{.value = frameRate * 0.99998, .minimum = 0.06, .maximum = 21.95}; });
     m_program->Connect({"SERIAL3"});
     // Values with more digits than a person sees.
-    m_program->GetTuning().Set("SERIAL3", CameraSetting::Exposure, 100.0 / 3.0);
-    m_program->GetTuning().Set("SERIAL3", CameraSetting::Gain, 6.04);
-    m_program->GetTuning().Set("SERIAL3", CameraSetting::FrameRate, 7.0);
-    m_program->GetTuning().Set("SERIAL3", CameraSetting::BalanceRed, 31.7);
-    m_program->GetTuning().Set("SERIAL3", CameraSetting::BalanceBlue, 88.8);
+    m_program->GetTuning().Set("SERIAL3", CameraSetting::Exposure, 100.0 / 3.0, m_program->GetNow());
+    m_program->GetTuning().Set("SERIAL3", CameraSetting::Gain, 6.04, m_program->GetNow());
+    m_program->GetTuning().Set("SERIAL3", CameraSetting::FrameRate, 7.0, m_program->GetNow());
+    m_program->GetTuning().Set("SERIAL3", CameraSetting::BalanceRed, 31.7, m_program->GetNow());
+    m_program->GetTuning().Set("SERIAL3", CameraSetting::BalanceBlue, 88.8, m_program->GetNow());
     const std::string sWhenSaved = Describe("SERIAL3");
     EXPECT_THAT(m_program->GetTuning().SavePreset("SERIAL3", "금속 부품 · 기본"), Optional(SizeIs(1)));
 
@@ -492,7 +502,7 @@ TEST_F(CCameraWorkspaceTest, shouldLoadAPresetAfterARestart)
     m_program->Connect({"SERIAL3"});
     EXPECT_NE(Describe("SERIAL3"), sWhenSaved);
 
-    m_program->GetTuning().LoadPreset("SERIAL3", "금속 부품 · 기본");
+    m_program->GetTuning().LoadPreset("SERIAL3", "금속 부품 · 기본", m_program->GetNow());
     EXPECT_EQ(Describe("SERIAL3"), sWhenSaved);
     EXPECT_EQ(m_program->GetNotice(), std::nullopt);
 }
@@ -538,15 +548,37 @@ TEST_F(CCameraWorkspaceTest, shouldShowTheOtherCamerasWhileTheInspectionCaptures
     EXPECT_EQ(Describe("SERIAL3"), sFirst);
 }
 
+TEST_F(CCameraWorkspaceTest, shouldNotTellAgainAboutImagesFromBeforeTheFrameRateWasHalved)
+{
+    const auto isNotReceived = [](uint64_t lostCount) { return Optional(VariantWith<ImagesNotReceived>(Field(&ImagesNotReceived::lostCount, lostCount))); };
+    CFakeLiveCamera& camera = m_network.GetCamera("SERIAL6");
+    m_program->Connect({"SERIAL6"});
+    m_program->GetTuning().Set("SERIAL6", CameraSetting::FrameRate, 8.0, m_program->GetNow());
+    camera.SetLostFrameCount(37);
+    m_program->PassTime(STEP, {"SERIAL6"});
+    ASSERT_THAT(m_program->GetNotice(), isNotReceived(37));
+
+    m_program->GetTuning().HalveFrameRate("SERIAL6", m_program->GetNow());
+    EXPECT_EQ(m_program->GetNotice(), std::nullopt);
+    // Sent before, but only the next image shows that it is missing.
+    camera.SetLostFrameCount(38);
+    m_program->PassTime(CCheckedCamera::LATE_LOSS_TIME - STEP, {"SERIAL6"});
+    EXPECT_EQ(m_program->GetNotice(), std::nullopt);
+
+    camera.SetLostFrameCount(39);
+    m_program->PassTime(STEP, {"SERIAL6"});
+    EXPECT_THAT(m_program->GetNotice(), isNotReceived(1));
+}
+
 TEST_F(CCameraWorkspaceTest, shouldLogWhatHappensWithACameraInItsOrder)
 {
     m_program->Connect({"SERIAL3"});
     m_program->PassTime(A_WHILE, {"SERIAL3"});
     LoseForAMoment("SERIAL3", {});
-    m_program->GetTuning().Set("SERIAL3", CameraSetting::Exposure, 12.5);
+    m_program->GetTuning().Set("SERIAL3", CameraSetting::Exposure, 12.5, m_program->GetNow());
     ASSERT_TRUE(m_program->GetTuning().SavePreset("SERIAL3", "bright").has_value());
-    m_program->GetTuning().Set("SERIAL3", CameraSetting::Exposure, 20.0);
-    m_program->GetTuning().LoadPreset("SERIAL3", "bright");
+    m_program->GetTuning().Set("SERIAL3", CameraSetting::Exposure, 20.0, m_program->GetNow());
+    m_program->GetTuning().LoadPreset("SERIAL3", "bright", m_program->GetNow());
     m_program->Disconnect({"SERIAL3"});
 
     EXPECT_THAT(m_program->GetLogLines(), ElementsAre("[info] cameras_found count=9",

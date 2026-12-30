@@ -259,14 +259,22 @@ std::expected<void, CameraError> CCheckedCamera::StopBalance()
 
 uint64_t CCheckedCamera::ReadLostCount()
 {
+    // A lost image shows when the next one arrives, so the time of that one counts and not the time of this call.
+    const bool bShownLate = m_lostCountResetAt && m_pFeed->GetLastArrival() < *m_lostCountResetAt + LATE_LOSS_TIME;
     m_lostCount = m_pCamera->ReadLostFrameCount().value_or(m_lostCount);
+    if (bShownLate)
+    {
+        m_lostCountAtReset = m_lostCount;
+    }
+
     return m_lostCount - m_lostCountAtReset;
 }
 
-void CCheckedCamera::ResetLostCount()
+void CCheckedCamera::ResetLostCount(std::chrono::steady_clock::time_point now)
 {
     static_cast<void>(ReadLostCount());
     m_lostCountAtReset = m_lostCount;
+    m_lostCountResetAt = now;
 }
 
 bool CCheckedCamera::Restore()
