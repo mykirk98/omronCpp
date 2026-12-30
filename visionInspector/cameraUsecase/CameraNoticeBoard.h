@@ -36,6 +36,12 @@ public:
      */
     void ShowLogged(const CameraNotice& notice);
 
+    /**
+     * @brief Change the number in a visible `ImagesNotReceived` of a camera without logging it, and do nothing while another notice or none is visible.
+     * @param notice Notice with the camera and the new number.
+     */
+    void UpdateImagesNotReceived(const ImagesNotReceived& notice);
+
     /** @brief Remove the notice because a person pressed its button. */
     void Dismiss();
 

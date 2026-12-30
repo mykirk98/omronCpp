@@ -56,6 +56,15 @@ void CCameraNoticeBoard::ShowLogged(const CameraNotice& notice)
     Replace(notice);
 }
 
+void CCameraNoticeBoard::UpdateImagesNotReceived(const ImagesNotReceived& notice)
+{
+    const std::scoped_lock lock{m_mutex};
+    if (IsAbout<ImagesNotReceived>(m_notice, notice.camera.sSerialNumber))
+    {
+        Update(notice);
+    }
+}
+
 void CCameraNoticeBoard::Dismiss()
 {
     const std::scoped_lock lock{m_mutex};

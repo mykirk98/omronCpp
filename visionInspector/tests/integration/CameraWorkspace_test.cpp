@@ -565,9 +565,12 @@ TEST_F(CCameraWorkspaceTest, shouldNotTellAgainAboutImagesFromBeforeTheFrameRate
     m_program->PassTime(CCheckedCamera::LATE_LOSS_TIME - STEP, {"SERIAL6"});
     EXPECT_EQ(m_program->GetNotice(), std::nullopt);
 
-    camera.SetLostFrameCount(39);
+    camera.SetLostFrameCount(40);
     m_program->PassTime(STEP, {"SERIAL6"});
-    EXPECT_THAT(m_program->GetNotice(), isNotReceived(1));
+    EXPECT_EQ(m_program->GetNotice(), std::nullopt);
+    camera.SetLostFrameCount(41);
+    m_program->PassTime(STEP, {"SERIAL6"});
+    EXPECT_THAT(m_program->GetNotice(), isNotReceived(3));
 }
 
 TEST_F(CCameraWorkspaceTest, shouldLogWhatHappensWithACameraInItsOrder)

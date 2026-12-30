@@ -16,6 +16,7 @@
 
 #include "CameraDescriptor.h"
 #include "CameraNotice.h"
+#include "CameraSettings.h"
 #include "FakeCameraNoticeObserver.h"
 #include "FakeLogger.h"
 #include "ICameraNoticeObserver.h"
@@ -227,6 +228,29 @@ TEST_F(CCameraNoticeBoardTest, shouldOnlyRaiseTheNumberWhenTheSameCameraMissesMo
 
     EXPECT_THAT(m_observer.GetCalls(), ElementsAre(IsNotReceived(CAMERA, 37), IsNotReceived(CAMERA, 41)));
     EXPECT_THAT(m_logger.GetLines(), ElementsAre("[warning] images_not_received camera=12MP_2 lost_count=37 cause=count_rose"));
+}
+
+TEST_F(CCameraNoticeBoardTest, shouldChangeTheNumberOfAVisibleNoticeWithoutLoggingIt)
+{
+    m_board.Show(ImagesNotReceived{.camera = CAMERA, .lostCount = 37}, "count_rose");
+
+    m_board.UpdateImagesNotReceived({.camera = OTHER_CAMERA, .lostCount = 1});
+    m_board.UpdateImagesNotReceived({.camera = CAMERA, .lostCount = 38});
+
+    EXPECT_THAT(m_observer.GetCalls(), ElementsAre(IsNotReceived(CAMERA, 37), IsNotReceived(CAMERA, 38)));
+    EXPECT_THAT(m_logger.GetLines(), SizeIs(1));
+}
+
+TEST_F(CCameraNoticeBoardTest, shouldNotShowANumberWithoutItsNotice)
+{
+    m_board.UpdateImagesNotReceived({.camera = CAMERA, .lostCount = 1});
+    EXPECT_THAT(m_observer.GetCalls(), IsEmpty());
+
+    m_board.Show(CameraValueNotChanged{.camera = CAMERA, .setting = CameraSetting::Gain, .usedValue = 6.0}, "refused");
+    m_board.UpdateImagesNotReceived({.camera = CAMERA, .lostCount = 2});
+
+    EXPECT_THAT(m_observer.GetCalls(), ElementsAre(Is<CameraValueNotChanged>()));
+    EXPECT_THAT(m_logger.GetLines(), SizeIs(1));
 }
 
 TEST_F(CCameraNoticeBoardTest, shouldLogMissingImagesAgainAfterTheirNoticeWasGone)
