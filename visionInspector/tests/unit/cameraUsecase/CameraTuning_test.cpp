@@ -11,6 +11,7 @@
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include <opencv2/core.hpp>
 
 #include "CameraDescriptor.h"
 #include "CameraError.h"
@@ -31,6 +32,7 @@
 #include "LocalTime.h"
 #include "PresetShelf.h"
 
+using std::chrono::milliseconds;
 using std::chrono::seconds;
 using std::chrono::steady_clock;
 using testing::_;
@@ -46,6 +48,7 @@ using testing::VariantWith;
 
 static constexpr steady_clock::time_point START{std::chrono::hours{1}};
 static constexpr LocalTime NOW{.iYear = 2026, .iMonth = 12, .iDay = 29, .iHour = 14, .iMinute = 3, .iSecond = 11, .iUtcOffsetMinutes = 540};
+static constexpr uint64_t LOST_COUNT = 7;
 static const CameraError REFUSED{.kind = CameraErrorKind::Failed, .sCause = "refused"};
 
 static const std::string COLOR = "SERIAL3"; // 5MP_1, a MODEL-5C
@@ -95,6 +98,13 @@ protected:
         return m_connected.GetCamera(sSerialNumber).GetCamera();
     }
 
+    /** @brief Let images of `COLOR` get lost and tell a person about them. */
+    void LoseImages()
+    {
+        m_connected.GetCamera(COLOR).SetLostFrameCount(LOST_COUNT);
+        m_notices.Show(ImagesNotReceived{.camera = GetCamera(COLOR), .lostCount = LOST_COUNT}, "gaps");
+    }
+
     [[nodiscard]] uint64_t ReadLostCount(const std::string& sSerialNumber)
     {
         uint64_t count = 0;
@@ -120,7 +130,7 @@ protected:
 
 TEST_F(CCameraTuningTest, shouldSendAValueForAPerson)
 {
-    m_tuning.Set(COLOR, CameraSetting::Exposure, 12.5);
+    m_tuning.Set(COLOR, CameraSetting::Exposure, 12.5, START);
 
     EXPECT_THAT(GetWrites(COLOR), ElementsAre("Write Exposure 12.5"));
     EXPECT_THAT(GetWrites(GREY), IsEmpty());
@@ -134,7 +144,7 @@ TEST_F(CCameraTuningTest, shouldTellTheValueOnTheScreenWhenTheCameraRefusesAnoth
     camera.SetValue(CameraSetting::FrameRate, {.value = 2.99994, .minimum = 0.06, .maximum = 21.95});
     camera.SetWriteResult(CameraSetting::FrameRate, std::unexpected{REFUSED});
 
-    m_tuning.Set(COLOR, CameraSetting::FrameRate, 5.0);
+    m_tuning.Set(COLOR, CameraSetting::FrameRate, 5.0, START);
 
     EXPECT_THAT(m_noticeObserver.GetVisible(), Optional(VariantWith<CameraValueNotChanged>(FieldsAre(GetCamera(COLOR), CameraSetting::FrameRate, 3.0))));
     EXPECT_THAT(m_logger.GetLines(), ElementsAre("[error] camera_value_not_changed camera=5MP_1 name=frames_per_second used_value=3 cause=refused"));
@@ -144,7 +154,7 @@ TEST_F(CCameraTuningTest, shouldTellTheLastKnownValueWhenTheCameraDoesNotAnswer)
 {
     m_connected.GetCamera(COLOR).SetResponding(false);
 
-    m_tuning.Set(COLOR, CameraSetting::Gain, 5.0);
+    m_tuning.Set(COLOR, CameraSetting::Gain, 5.0, START);
 
     EXPECT_THAT(m_noticeObserver.GetVisible(), Optional(VariantWith<CameraValueNotChanged>(FieldsAre(GetCamera(COLOR), CameraSetting::Gain, 0.0))));
 }
@@ -153,9 +163,9 @@ TEST_F(CCameraTuningTest, shouldAcceptOneImagePerSecondFromTheScreenWhenTheExpos
 {
     // The camera sends 0.9998 images per second now, which the screen shows as 1, and would refuse 1.
     LimitFrameRate(m_connected.GetCamera(COLOR));
-    m_tuning.Set(COLOR, CameraSetting::Exposure, 1000.0);
+    m_tuning.Set(COLOR, CameraSetting::Exposure, 1000.0, START);
 
-    m_tuning.Set(COLOR, CameraSetting::FrameRate, 1.0);
+    m_tuning.Set(COLOR, CameraSetting::FrameRate, 1.0, START);
 
     EXPECT_THAT(GetWrites(COLOR), ElementsAre("Write Exposure 1000"));
     EXPECT_THAT(m_noticeObserver.GetCalls(), IsEmpty());
@@ -163,14 +173,12 @@ TEST_F(CCameraTuningTest, shouldAcceptOneImagePerSecondFromTheScreenWhenTheExpos
 
 TEST_F(CCameraTuningTest, shouldHalveTheFrameRateAndForgetTheLostImages)
 {
-    CFakeLiveCamera& camera = m_connected.GetCamera(COLOR);
-    m_tuning.Set(COLOR, CameraSetting::FrameRate, 11.9996);
-    camera.SetLostFrameCount(7);
-    m_notices.Show(ImagesNotReceived{.camera = GetCamera(COLOR), .lostCount = 7}, "gaps");
+    m_tuning.Set(COLOR, CameraSetting::FrameRate, 11.9996, START);
+    LoseImages();
 
-    m_tuning.HalveFrameRate(COLOR);
+    m_tuning.HalveFrameRate(COLOR, START);
 
-    EXPECT_EQ(camera.GetValue(CameraSetting::FrameRate).value, 6.0);
+    EXPECT_EQ(m_connected.GetCamera(COLOR).GetValue(CameraSetting::FrameRate).value, 6.0);
     EXPECT_THAT(m_connected.GetLogger().GetLines(), Contains("[info] camera_value_changed camera=5MP_1 name=frames_per_second from=11.9996 to=6 by=user"));
     EXPECT_EQ(ReadLostCount(COLOR), 0);
     EXPECT_EQ(m_noticeObserver.GetVisible(), std::nullopt);
@@ -179,13 +187,11 @@ TEST_F(CCameraTuningTest, shouldHalveTheFrameRateAndForgetTheLostImages)
 TEST_F(CCameraTuningTest, shouldForgetTheLostImagesAlsoWhenTheFrameRateCannotBeLower)
 {
     // The camera would refuse one image per second during this exposure time.
-    CFakeLiveCamera& camera = m_connected.GetCamera(COLOR);
-    LimitFrameRate(camera);
-    m_tuning.Set(COLOR, CameraSetting::Exposure, 1000.0);
-    camera.SetLostFrameCount(7);
-    m_notices.Show(ImagesNotReceived{.camera = GetCamera(COLOR), .lostCount = 7}, "gaps");
+    LimitFrameRate(m_connected.GetCamera(COLOR));
+    m_tuning.Set(COLOR, CameraSetting::Exposure, 1000.0, START);
+    LoseImages();
 
-    m_tuning.HalveFrameRate(COLOR);
+    m_tuning.HalveFrameRate(COLOR, START);
 
     EXPECT_THAT(GetWrites(COLOR), ElementsAre("Write Exposure 1000"));
     EXPECT_EQ(ReadLostCount(COLOR), 0);
@@ -197,24 +203,132 @@ TEST_F(CCameraTuningTest, shouldSendTheHalvedFrameRateAlsoWhenTheExposureTimeAlr
     // Otherwise the camera would go back to the frame rate from before as soon as the exposure time is short again.
     CFakeLiveCamera& camera = m_connected.GetCamera(COLOR);
     LimitFrameRate(camera);
-    m_tuning.Set(COLOR, CameraSetting::Exposure, 714.0);
+    m_tuning.Set(COLOR, CameraSetting::Exposure, 714.0, START);
     ASSERT_NEAR(camera.GetValue(CameraSetting::FrameRate).value, 1.4, 0.01);
 
-    m_tuning.HalveFrameRate(COLOR);
+    m_tuning.HalveFrameRate(COLOR, START);
 
     EXPECT_THAT(GetWrites(COLOR), ElementsAre("Write Exposure 714", "Write FrameRate 1"));
 }
 
 TEST_F(CCameraTuningTest, shouldKeepTheNumberOfLostImagesWhenTheCameraKeepsItsFrameRate)
 {
-    CFakeLiveCamera& camera = m_connected.GetCamera(COLOR);
-    camera.SetLostFrameCount(7);
-    camera.SetWriteResult(CameraSetting::FrameRate, std::unexpected{REFUSED});
+    LoseImages();
+    m_connected.GetCamera(COLOR).SetWriteResult(CameraSetting::FrameRate, std::unexpected{REFUSED});
 
-    m_tuning.HalveFrameRate(COLOR);
-
-    EXPECT_EQ(ReadLostCount(COLOR), 7);
+    m_tuning.HalveFrameRate(COLOR, START);
     EXPECT_THAT(m_noticeObserver.GetVisible(), Optional(VariantWith<CameraValueNotChanged>(FieldsAre(GetCamera(COLOR), CameraSetting::FrameRate, 21.0))));
+    m_tuning.Set(COLOR, CameraSetting::FrameRate, 3.0, START);
+
+    EXPECT_EQ(ReadLostCount(COLOR), LOST_COUNT);
+}
+
+TEST_F(CCameraTuningTest, shouldForgetTheLostImagesWhenAPersonLowersTheFrameRate)
+{
+    LoseImages();
+
+    m_tuning.Set(COLOR, CameraSetting::FrameRate, 5.0, START);
+
+    EXPECT_EQ(ReadLostCount(COLOR), 0);
+    EXPECT_EQ(m_noticeObserver.GetVisible(), std::nullopt);
+}
+
+TEST_F(CCameraTuningTest, shouldKeepTheLostImagesWhenAPersonSendsTheSameFrameRateOrAHigherOne)
+{
+    CFakeLiveCamera& camera = m_connected.GetCamera(COLOR);
+    m_tuning.Set(COLOR, CameraSetting::FrameRate, 3.0, START - seconds{10});
+    ASSERT_TRUE(camera.SendFrame({.image = cv::Mat(2, 2, CV_8UC3), .receivedAt = START}));
+    // As a real camera does, which then uses less than before although nobody lowered it.
+    camera.SetFollower(CameraSetting::FrameRate, CameraSetting::FrameRate, [](double frameRate) { return SettingValue{.value = frameRate * 0.99998, .minimum = 0.06, .maximum = 21.95}; });
+    LoseImages();
+
+    m_tuning.Set(COLOR, CameraSetting::FrameRate, 3.0, START);
+    m_tuning.Set(COLOR, CameraSetting::FrameRate, 5.0, START);
+
+    EXPECT_EQ(ReadLostCount(COLOR), LOST_COUNT);
+    EXPECT_THAT(m_noticeObserver.GetVisible(), Optional(VariantWith<ImagesNotReceived>(_)));
+}
+
+TEST_F(CCameraTuningTest, shouldKeepTheLostImagesWhenOnlyALongerExposureTimeLowersTheFrameRate)
+{
+    LimitFrameRate(m_connected.GetCamera(COLOR));
+    LoseImages();
+
+    m_tuning.Set(COLOR, CameraSetting::Exposure, 500.0, START);
+
+    EXPECT_EQ(ReadLostCount(COLOR), LOST_COUNT);
+    EXPECT_THAT(m_noticeObserver.GetVisible(), Optional(VariantWith<ImagesNotReceived>(_)));
+}
+
+TEST_F(CCameraTuningTest, shouldForgetTheLostImagesWhenAPresetLowersTheFrameRate)
+{
+    // The exposure time alone lowers it, before the frame rate of the preset is looked at.
+    PresetData slow = GetNut();
+    slow.exposureMs = 1000.0;
+    slow.iFramesPerSecond = 1;
+    LoadFile(slow);
+    LimitFrameRate(m_connected.GetCamera(COLOR));
+    LoseImages();
+
+    m_tuning.LoadPreset(COLOR, "metal nut", START);
+
+    EXPECT_EQ(ReadLostCount(COLOR), 0);
+    EXPECT_EQ(m_noticeObserver.GetVisible(), std::nullopt);
+}
+
+TEST_F(CCameraTuningTest, shouldKeepTheLostImagesWhenAPresetRaisesTheFrameRate)
+{
+    // Its exposure time lets the camera go up to 21 images per second for a moment, before it gets the 12 of the preset.
+    PresetData fast = GetNut();
+    fast.iFramesPerSecond = 12;
+    LoadFile(fast);
+    LimitFrameRate(m_connected.GetCamera(COLOR));
+    m_tuning.Set(COLOR, CameraSetting::Exposure, 500.0, START);
+    LoseImages();
+
+    m_tuning.LoadPreset(COLOR, "metal nut", START);
+
+    EXPECT_EQ(ReadLostCount(COLOR), LOST_COUNT);
+    EXPECT_THAT(m_noticeObserver.GetVisible(), Optional(VariantWith<ImagesNotReceived>(_)));
+}
+
+TEST_F(CCameraTuningTest, shouldNotCountAnImageThatShowsAsLostOnlyWithTheNextOneOfACameraWithOneImagePerSecond)
+{
+    PresetData slow = GetNut();
+    slow.iFramesPerSecond = 1;
+    LoadFile(slow);
+    CFakeLiveCamera& camera = m_connected.GetCamera(COLOR);
+
+    m_tuning.LoadPreset(COLOR, "metal nut", START);
+    // The values take a moment to be sent and the next image comes a second after the lost one, which was sent just before the frame rate changed.
+    camera.SetLostFrameCount(1);
+    ASSERT_TRUE(camera.SendFrame({.image = cv::Mat(2, 2, CV_8UC3), .receivedAt = START + milliseconds{1300}}));
+
+    EXPECT_EQ(ReadLostCount(COLOR), 0);
+}
+
+TEST_F(CCameraTuningTest, shouldNotCountImagesThatGotLostBeforeTheFrameRateWasLowered)
+{
+    LoadFile(GetNut());
+    CFakeLiveCamera& camera = m_connected.GetCamera(COLOR);
+    uint64_t lostCount = 0;
+    const auto loseOne = [&](steady_clock::time_point shownAt) {
+        camera.SetLostFrameCount(++lostCount);
+        ASSERT_TRUE(camera.SendFrame({.image = cv::Mat(2, 2, CV_8UC3), .receivedAt = shownAt}));
+    };
+    const auto expectCountedAnew = [&](steady_clock::time_point loweredAt) {
+        loseOne(loweredAt + milliseconds{400});
+        EXPECT_EQ(ReadLostCount(COLOR), 0);
+        loseOne(loweredAt + CCheckedCamera::LATE_LOSS_TIME);
+        EXPECT_EQ(ReadLostCount(COLOR), 1);
+    };
+
+    m_tuning.Set(COLOR, CameraSetting::FrameRate, 12.0, START + seconds{10});
+    expectCountedAnew(START + seconds{10});
+    m_tuning.HalveFrameRate(COLOR, START + seconds{20});
+    expectCountedAnew(START + seconds{20});
+    m_tuning.LoadPreset(COLOR, "metal nut", START + seconds{30});
+    expectCountedAnew(START + seconds{30});
 }
 
 TEST_F(CCameraTuningTest, shouldStartTheWhiteBalanceWithoutWaitingForItsEnd)
@@ -269,8 +383,8 @@ TEST_F(CCameraTuningTest, shouldLeaveTheWhiteBalanceRunningWithoutANoticeWhenThe
 TEST_F(CCameraTuningTest, shouldSaveWhatTheCameraUsesUnderTheNameOfItsModel)
 {
     LoadFile(GetNut());
-    m_tuning.Set(COLOR, CameraSetting::Exposure, 45.345);
-    m_tuning.Set(COLOR, CameraSetting::FrameRate, 2.99994);
+    m_tuning.Set(COLOR, CameraSetting::Exposure, 45.345, START);
+    m_tuning.Set(COLOR, CameraSetting::FrameRate, 2.99994, START);
 
     const std::optional<std::vector<CCameraPreset>> presets = m_tuning.SavePreset(COLOR, " cable ");
 
@@ -291,7 +405,7 @@ TEST_F(CCameraTuningTest, shouldSaveNoWhiteBalanceOfAGreyCamera)
 TEST_F(CCameraTuningTest, shouldSaveOneImagePerSecondWhenALongExposureTimeAllowsLess)
 {
     LimitFrameRate(m_connected.GetCamera(COLOR));
-    m_tuning.Set(COLOR, CameraSetting::Exposure, 2000.0);
+    m_tuning.Set(COLOR, CameraSetting::Exposure, 2000.0, START);
 
     const std::optional<std::vector<CCameraPreset>> presets = m_tuning.SavePreset(COLOR, "dark");
 
@@ -324,7 +438,7 @@ TEST_F(CCameraTuningTest, shouldSendEveryValueOfAPreset)
 {
     LoadFile(GetNut());
 
-    m_tuning.LoadPreset(COLOR, "metal nut");
+    m_tuning.LoadPreset(COLOR, "metal nut", START);
 
     EXPECT_THAT(GetWrites(COLOR), ElementsAre("Write Exposure 9.5", "Write Gain 6", "Write FrameRate 3", "Write BalanceRed 30", "Write BalanceBlue 80"));
     EXPECT_THAT(m_connected.GetLogger().GetLines(), Contains("[info] camera_value_changed camera=5MP_1 name=gain_db from=0 to=6 by=user"));
@@ -340,7 +454,7 @@ TEST_F(CCameraTuningTest, shouldLoadThePresetOfTheModelOfTheCamera)
     m_repository.SetLoadResult(std::vector{CCameraPreset::Create(other).value(), CCameraPreset::Create(GetNut()).value()});
     static_cast<void>(m_tuning.StartUp());
 
-    m_tuning.LoadPreset(COLOR, "metal nut");
+    m_tuning.LoadPreset(COLOR, "metal nut", START);
 
     EXPECT_EQ(m_connected.GetCamera(COLOR).GetValue(CameraSetting::Exposure).value, 9.5);
 }
@@ -353,9 +467,9 @@ TEST_F(CCameraTuningTest, shouldSendAFrameRateThatOnlyTheExposureTimeOfThePreset
     LoadFile(fast);
     CFakeLiveCamera& camera = m_connected.GetCamera(COLOR);
     LimitFrameRate(camera);
-    m_tuning.Set(COLOR, CameraSetting::Exposure, 500.0);
+    m_tuning.Set(COLOR, CameraSetting::Exposure, 500.0, START);
 
-    m_tuning.LoadPreset(COLOR, "metal nut");
+    m_tuning.LoadPreset(COLOR, "metal nut", START);
 
     EXPECT_EQ(camera.GetValue(CameraSetting::Exposure).value, 10.0);
     EXPECT_EQ(camera.GetValue(CameraSetting::FrameRate).value, 12.0);
@@ -371,7 +485,7 @@ TEST_F(CCameraTuningTest, shouldSendTheFrameRateOfThePresetAlsoWhenItsExposureTi
     LoadFile(dark);
     LimitFrameRate(m_connected.GetCamera(COLOR));
 
-    m_tuning.LoadPreset(COLOR, "metal nut");
+    m_tuning.LoadPreset(COLOR, "metal nut", START);
 
     EXPECT_THAT(GetWrites(COLOR), Contains("Write FrameRate 3"));
     EXPECT_THAT(m_noticeObserver.GetCalls(), IsEmpty());
@@ -386,7 +500,7 @@ TEST_F(CCameraTuningTest, shouldNotSendAFrameRateThatTheCameraUsesButWouldRefuse
     LoadFile(slow);
     LimitFrameRate(m_connected.GetCamera(COLOR));
 
-    m_tuning.LoadPreset(COLOR, "metal nut");
+    m_tuning.LoadPreset(COLOR, "metal nut", START);
 
     EXPECT_THAT(GetWrites(COLOR), ElementsAre("Write Exposure 1000", "Write Gain 6", "Write BalanceRed 30", "Write BalanceBlue 80"));
     EXPECT_THAT(m_noticeObserver.GetCalls(), IsEmpty());
@@ -399,7 +513,7 @@ TEST_F(CCameraTuningTest, shouldSendTheOtherValuesWhenSomeAreOutOfRange)
     strange.balance = PresetBalance{.red = 1000.0, .blue = 80.0};
     LoadFile(strange);
 
-    m_tuning.LoadPreset(COLOR, "metal nut");
+    m_tuning.LoadPreset(COLOR, "metal nut", START);
 
     EXPECT_THAT(GetWrites(COLOR), ElementsAre("Write Exposure 9.5", "Write FrameRate 3", "Write BalanceBlue 80"));
     EXPECT_THAT(m_noticeObserver.GetVisible(), Optional(VariantWith<PresetValueOutOfRange>(FieldsAre("metal nut", CameraSetting::BalanceRed, GetCamera(COLOR)))));
@@ -413,7 +527,7 @@ TEST_F(CCameraTuningTest, shouldSendTheOtherValuesWhenTheCameraRefusesOne)
     LoadFile(GetNut());
     m_connected.GetCamera(COLOR).SetWriteResult(CameraSetting::Gain, std::unexpected{REFUSED});
 
-    m_tuning.LoadPreset(COLOR, "metal nut");
+    m_tuning.LoadPreset(COLOR, "metal nut", START);
 
     EXPECT_THAT(GetWrites(COLOR), Contains("Write BalanceBlue 80"));
     EXPECT_THAT(m_noticeObserver.GetVisible(), Optional(VariantWith<CameraValueNotChanged>(FieldsAre(GetCamera(COLOR), CameraSetting::Gain, 0.0))));
@@ -421,10 +535,14 @@ TEST_F(CCameraTuningTest, shouldSendTheOtherValuesWhenTheCameraRefusesOne)
 
 TEST_F(CCameraTuningTest, shouldSendNothingMoreWhenTheCameraStopsAnswering)
 {
-    LoadFile(GetNut());
+    // Its exposure time lowers the frame rate, but the lost images are not looked at either.
+    PresetData dark = GetNut();
+    dark.exposureMs = 330.0;
+    LoadFile(dark);
+    LimitFrameRate(m_connected.GetCamera(COLOR));
     m_connected.GetCamera(COLOR).SetOnWrite([this](CameraSetting setting, double /*value*/) { m_connected.GetCamera(COLOR).SetResponding(setting != CameraSetting::Gain); });
 
-    m_tuning.LoadPreset(COLOR, "metal nut");
+    m_tuning.LoadPreset(COLOR, "metal nut", START);
 
     EXPECT_EQ(m_connected.GetCamera(COLOR).GetCalls().back(), "Write Gain 6");
     EXPECT_THAT(m_noticeObserver.GetCalls(), ElementsAre(Optional(VariantWith<CameraValueNotChanged>(FieldsAre(GetCamera(COLOR), CameraSetting::Gain, 0.0)))));
@@ -438,7 +556,7 @@ TEST_F(CCameraTuningTest, shouldLeaveOutTheWhiteBalanceWhenAColorCameraWasSetToS
     m_connected.Connect(sSerialNumber, START);
     LoadFile(GetNut());
 
-    m_tuning.LoadPreset(sSerialNumber, "metal nut");
+    m_tuning.LoadPreset(sSerialNumber, "metal nut", START);
 
     EXPECT_THAT(GetWrites(sSerialNumber), ElementsAre("Write Exposure 9.5", "Write Gain 6", "Write FrameRate 3"));
     EXPECT_THAT(m_noticeObserver.GetCalls(), IsEmpty());
@@ -468,11 +586,11 @@ TEST_F(CCameraTuningTest, shouldDoNothingWithACameraThatIsNotConnected)
     const std::vector<std::string> callsBefore = m_connected.GetCamera(COLOR).GetCalls();
     m_notices.ShowLogged(ImagesNotReceived{.camera = GetCamera(COLOR), .lostCount = 7});
 
-    m_tuning.Set(COLOR, CameraSetting::Exposure, 12.5);
-    m_tuning.HalveFrameRate(COLOR);
+    m_tuning.Set(COLOR, CameraSetting::Exposure, 12.5, START);
+    m_tuning.HalveFrameRate(COLOR, START);
     m_tuning.BalanceOnce(COLOR, START);
     m_tuning.StopBalance(COLOR);
-    m_tuning.LoadPreset(COLOR, "metal nut");
+    m_tuning.LoadPreset(COLOR, "metal nut", START);
     EXPECT_EQ(m_tuning.SavePreset(COLOR, "cable"), std::nullopt);
 
     EXPECT_EQ(m_connected.GetCamera(COLOR).GetCalls(), callsBefore);

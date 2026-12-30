@@ -48,6 +48,7 @@ class CCheckedCamera final
 {
 public:
     static constexpr std::chrono::seconds BALANCE_TIMEOUT{120}; ///< Longest time that the camera may take to adjust its white balance
+    static constexpr std::chrono::seconds LATE_LOSS_TIME{2};    ///< Time in which an image that arrives can still show that one from before a lower frame rate got lost, because the next one comes after more than a second when there is one per second
 
     /**
      * @brief Take over a camera that was just connected and remember its values, without changing any.
@@ -138,8 +139,11 @@ public:
      */
     [[nodiscard]] uint64_t ReadLostCount();
 
-    /** @brief Let `ReadLostCount` count from zero again. */
-    void ResetLostCount();
+    /**
+     * @brief Let `ReadLostCount` count from zero again, without the images that only turn out to be lost within `LATE_LOSS_TIME`.
+     * @param now Time from which `LATE_LOSS_TIME` counts, which is when the caller began to lower the frame rate and not when the camera had taken it.
+     */
+    void ResetLostCount(std::chrono::steady_clock::time_point now);
 
     /**
      * @brief Give the camera back what the program changed before it is disconnected: when it captures, and the frame rate unless a person changed that too. A camera that stops answering gets nothing more.
@@ -217,5 +221,7 @@ private:
     bool m_bMayAdjustBalance = false;              // The camera itself, until it answers that it does not. True also when nobody waits any more.
     uint64_t m_lostCount = 0;                      // Since the camera was connected, as read last.
     uint64_t m_lostCountAtReset = 0;
+    // Nothing before the first reset. What shows within LATE_LOSS_TIME after it is part of m_lostCountAtReset.
+    std::optional<std::chrono::steady_clock::time_point> m_lostCountResetAt;
     std::unique_ptr<ILiveCamera> m_pCamera; // Null while the connection is lost.
 };

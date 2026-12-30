@@ -269,7 +269,7 @@ void CCameraDeskViewModel::FinishNotice(const CameraNotice& notice)
     }
     else if (const auto* const pNotReceived = std::get_if<ImagesNotReceived>(&notice))
     {
-        PostJob([this, sSerialNumber = pNotReceived->camera.sSerialNumber] { m_useCases.tuning.HalveFrameRate(sSerialNumber); }, [] {});
+        PostJob([this, sSerialNumber = pNotReceived->camera.sSerialNumber] { m_useCases.tuning.HalveFrameRate(sSerialNumber, std::chrono::steady_clock::now()); }, [] {});
     }
 }
 

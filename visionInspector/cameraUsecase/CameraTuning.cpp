@@ -58,6 +58,12 @@ static bool IsRefusedButUsed(CameraSetting setting, const SettingValue& current,
     return setting == CameraSetting::FrameRate && !tuning::IsAccepted(current, value) && tuning::GetWholeFrameRate(current.value) == value;
 }
 
+/** @brief Get the frame rate that a camera was given, without the small difference to the one that it uses. */
+static int GetFrameRate(const CCheckedCamera& camera) noexcept
+{
+    return tuning::GetWholeFrameRate(camera.GetSettings().frameRate.value);
+}
+
 /** @brief Put the values that a camera uses under a name. */
 static PresetData MakePresetData(const CCheckedCamera& camera, const std::string& sName, const LocalTime& savedAt)
 {
@@ -90,21 +96,26 @@ std::vector<CCameraPreset> CCameraTuning::StartUp()
     return m_presets.GetAll();
 }
 
-void CCameraTuning::Set(const std::string& sSerialNumber, CameraSetting setting, double value)
-{
-    m_roster.Use(sSerialNumber, [&](CCheckedCamera& camera) { static_cast<void>(Change(camera, setting, value)); });
-}
-
-void CCameraTuning::HalveFrameRate(const std::string& sSerialNumber)
+void CCameraTuning::Set(const std::string& sSerialNumber, CameraSetting setting, double value, std::chrono::steady_clock::time_point now)
 {
     m_roster.Use(sSerialNumber, [&](CCheckedCamera& camera) {
-        if (!Change(camera, CameraSetting::FrameRate, tuning::HalveFrameRate(camera.GetSettings().frameRate.value)))
+        const int iFrameRateBefore = GetFrameRate(camera);
+        // A long exposure time lowers the frame rate too, but only until it is short again.
+        if (Change(camera, setting, value) && setting == CameraSetting::FrameRate && GetFrameRate(camera) < iFrameRateBefore)
         {
-            return;
+            CountLostImagesAnew(camera, now);
         }
+    });
+}
 
-        camera.ResetLostCount();
-        m_notices.ResolveImagesNotReceived(sSerialNumber);
+void CCameraTuning::HalveFrameRate(const std::string& sSerialNumber, std::chrono::steady_clock::time_point now)
+{
+    m_roster.Use(sSerialNumber, [&](CCheckedCamera& camera) {
+        // Also when it was 1 before and stays so, because a person has answered the notice.
+        if (Change(camera, CameraSetting::FrameRate, tuning::HalveFrameRate(camera.GetSettings().frameRate.value)))
+        {
+            CountLostImagesAnew(camera, now);
+        }
     });
 }
 
@@ -124,9 +135,10 @@ void CCameraTuning::StopBalance(const std::string& sSerialNumber)
     m_roster.Use(sSerialNumber, [](CCheckedCamera& camera) { static_cast<void>(camera.StopBalance()); });
 }
 
-void CCameraTuning::LoadPreset(const std::string& sSerialNumber, const std::string& sPresetName)
+void CCameraTuning::LoadPreset(const std::string& sSerialNumber, const std::string& sPresetName, std::chrono::steady_clock::time_point now)
 {
     m_roster.Use(sSerialNumber, [&](CCheckedCamera& camera) {
+        const int iFrameRateBefore = GetFrameRate(camera);
         const PresetData& data = m_presets.Find(camera.GetCamera().sModelName, sPresetName)->GetData();
         for (const WantedValue& wanted : ListValues(data, camera.GetSettings()))
         {
@@ -136,6 +148,12 @@ void CCameraTuning::LoadPreset(const std::string& sSerialNumber, const std::stri
                 // Every further value would cost the time that a person waits.
                 return;
             }
+        }
+
+        // Seen over the whole preset, because its exposure time can lower or raise the frame rate before that is sent.
+        if (GetFrameRate(camera) < iFrameRateBefore)
+        {
+            CountLostImagesAnew(camera, now);
         }
 
         LogEvent(m_logger, LogLevel::Info, "preset_loaded", {{.key = "preset", .sValue = sPresetName}, {.key = "camera", .sValue = GetCameraName(camera.GetCamera())}});
@@ -200,6 +218,12 @@ std::expected<void, CameraError> CCameraTuning::LoadValue(CCheckedCamera& camera
     }
 
     return Change(camera, setting, value);
+}
+
+void CCameraTuning::CountLostImagesAnew(CCheckedCamera& camera, std::chrono::steady_clock::time_point now)
+{
+    camera.ResetLostCount(now);
+    m_notices.ResolveImagesNotReceived(camera.GetCamera().sSerialNumber);
 }
 
 void CCameraTuning::ShowNotChanged(const CCheckedCamera& camera, CameraSetting setting, const CameraError& error)

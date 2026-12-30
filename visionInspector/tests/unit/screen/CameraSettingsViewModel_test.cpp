@@ -52,6 +52,7 @@
 #include "ILiveCamera.h"
 #include "JobThread.h"
 #include "LocalTime.h"
+#include "LostImages.h"
 #include "NetworkSurvey.h"
 #include "Notice.h"
 #include "PresetShelf.h"
@@ -925,6 +926,22 @@ TEST_F(CCameraSettingsViewModelTest, shouldSendTheValuesOfThePresetAtAPositionOf
     EXPECT_THAT(GetWrites(COLOR), ElementsAre("Write Exposure 9.5", "Write Gain 6", "Write FrameRate 3"));
     EXPECT_EQ(GetTexts(), "9.5 ms | 6.0 dB | 3장 | 빨강 24 · 파랑 94");
     EXPECT_THAT(m_logger.GetLines(), Contains("[info] preset_loaded preset=\"nut 10\" camera=5MP_1"));
+}
+
+TEST_F(CCameraSettingsViewModelTest, shouldCountLostImagesAnewFromTheTimeAtWhichTheFrameRateIsLowered)
+{
+    StartUpWith({MakePreset("MODEL-5C", "nut")});
+    ConnectAndSelect(COLOR);
+
+    const steady_clock::time_point beforeSlider = steady_clock::now();
+    m_viewModel.SetFrameRate(12, true);
+    FinishJobs();
+    ExpectCountedAnew(m_roster, GetCamera(COLOR), 0, beforeSlider, steady_clock::now());
+
+    const steady_clock::time_point beforePreset = steady_clock::now();
+    m_viewModel.LoadPreset(0);
+    FinishJobs();
+    ExpectCountedAnew(m_roster, GetCamera(COLOR), 2, beforePreset, steady_clock::now());
 }
 
 TEST_F(CCameraSettingsViewModelTest, shouldLoadAndSaveAPresetAfterTheLastValueOfASlider)
