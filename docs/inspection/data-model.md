@@ -2,7 +2,7 @@
 
 Status: approved
 
-[동작 명세](spec.md)가 다시 켜도 남아야 한다고 한 것을 어떤 파일에 어떻게 저장하는지 정한다. 데이터베이스는 쓰지 않는다. 촬영한 이미지(명세 5.4)와 결과 CSV(명세 7절)의 위치와 형식은 명세가 정하므로 여기에 다시 적지 않는다.
+[동작 명세](spec.md)가 다시 켜도 남아야 한다고 한 것을 어떤 파일에 어떻게 저장하는지 정한다. 같은 프로그램의 카메라 작업 공간이 저장하는 것은 [카메라 작업 공간 데이터 모델](../camera/data-model.md)이 정한다. 데이터베이스는 쓰지 않는다. 촬영한 이미지(명세 5.4)와 결과 CSV(명세 7절)의 위치와 형식은 명세가 정하므로 여기에 다시 적지 않는다.
 
 ## 1. 파일
 
@@ -10,7 +10,8 @@ Status: approved
 
 ```
 ~/Documents/VisionInspector/
-├── settings.json          마지막에 쓴 모드, 이미지 폴더, 카메라, 민감도 (2절)
+├── settings.json          마지막에 쓴 작업 공간과 모드, 이미지 폴더, 카메라, 민감도 (2절)
+├── camera-presets.json    저장한 카메라 설정 (카메라 작업 공간 데이터 모델 3절)
 ├── references/            검사 기준 (3절)
 │   ├── dataset.yml.gz
 │   └── live.yml.gz
@@ -23,6 +24,7 @@ Status: approved
 | 파일 | 언제 쓰는가 |
 |---|---|
 | `settings.json` | 값이 바뀔 때마다 |
+| `camera-presets.json` | 카메라 설정에 이름을 붙여 저장할 때마다 ([카메라 작업 공간 데이터 모델](../camera/data-model.md) 3절) |
 | `references/dataset.yml.gz`, `references/live.yml.gz` | 그 모드의 검사 기준을 다 만들었을 때 |
 | `logs/<날짜>-<번호>.log` | 실행하는 동안 |
 
@@ -50,6 +52,7 @@ Status: approved
 | 이름 | 형식 | 값 |
 |---|---|---|
 | `format` | 정수 | 1 |
+| `workspace` | 문자열 | `inspect` 또는 `camera`. 마지막에 쓴 작업 공간. 없으면 `inspect`로 읽는다 ([카메라 작업 공간 데이터 모델](../camera/data-model.md) 2절) |
 | `mode` | 문자열 | `dataset` 또는 `live` |
 | `dataset_folder` | 문자열 또는 null | 데이터셋 모드의 이미지 폴더의 전체 경로. 고르지 않았으면 null |
 | `camera_serial` | 문자열 또는 null | 마지막에 쓴 카메라의 시리얼 번호. 쓴 적이 없으면 null |
@@ -58,6 +61,7 @@ Status: approved
 ```json
 {
   "format": 1,
+  "workspace": "inspect",
   "mode": "dataset",
   "dataset_folder": "/Users/name/Datasets/mvtec_ad/metal_nut/test",
   "camera_serial": null,
@@ -145,6 +149,7 @@ Status: approved
 | 설정을 저장하지 못했을 때 (명세 8.1의 5) | warning | `settings_not_saved` |
 | 읽지 못한 아래 폴더를 건너뛰었을 때 (명세 4.1의 1) | warning | `folders_skipped`. 건너뛴 수, 첫 폴더, 그 까닭 |
 | 로그 파일을 만들지 못했을 때 (4.1) | warning | `log_file_not_created`. 파일이 없으므로 표준 오류에 남는다 |
+| 카메라 작업 공간의 일 | | [카메라 작업 공간 데이터 모델](../camera/data-model.md) 5절의 표 |
 
 - 시작한 것에는 끝이 있다. 정지하거나 문제가 생겨 멈춰도 끝을 남긴다.
 - 문제에는 원인(`cause`)을 함께 남기고, 같은 문제를 두 번 남기지 않는다.
@@ -154,6 +159,7 @@ Status: approved
 
 | 명세가 남기라고 한 것 (8.1의 1) | 저장하는 곳 |
 |---|---|
+| 작업 공간 | `settings.json`의 `workspace` |
 | 모드 | `settings.json`의 `mode` |
 | 데이터셋 모드의 이미지 폴더 | `settings.json`의 `dataset_folder` |
 | 카메라 | `settings.json`의 `camera_serial` |

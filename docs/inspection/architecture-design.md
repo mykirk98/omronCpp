@@ -5,6 +5,7 @@ Status: approved
 코드 구조(모듈, 층, 공개 인터페이스)만 적는다. 동작은 동작 명세에 있다.
 
 - 근거 문서: [동작 명세](spec.md), [데이터 모델](data-model.md), [검사 방법](inspection-method.md). "명세 5.2의 5"는 `spec.md` 5.2절의 5번 항목이다.
+- 이 문서는 프로그램의 「검사」 작업 공간을 다룬다. 「카메라」 작업 공간의 구조는 [카메라 작업 공간 아키텍처 설계](../camera/architecture-design.md)(아래에서 "카메라 설계")가 정하고, 그것을 승인하면서(2026-12-29) 이 문서에서 바뀐 곳은 카메라 설계의 「배치 > 검사 아키텍처 설계에서 바뀌는 곳」에 모여 있다. "카메라 명세"는 [카메라 작업 공간 동작 명세](../camera/spec.md)다.
 - 코드 블록의 주석은 그 인터페이스가 지킬 약속을 한국어로 적은 것이다. 실제 코드의 주석은 `cpp-code-style.md`대로 영어 Doxygen으로 쓴다.
 - **가정**이라고 적은 것은 확인하지 못하고 둔 전제다. 기존 코드에 대한 사실은 `파일:줄`로 근거를 적었다.
 
@@ -42,7 +43,7 @@ visionInspector/
 │   ├── Judge.h/.cpp            이미지 한 장의 판정 (검사 방법 5절, 명세 2.1의 2)
 │   └── ReferenceBuilder.h/.cpp 검사 기준 만들기의 계산 (검사 방법 6절)
 ├── usecase/                  명세의 흐름과, 흐름이 바깥을 만나는 포트
-│   ├── Mode.h/.cpp, InspectionItem.h/.cpp, Summary.h/.cpp, VerdictBasis.h, Notice.h/.cpp,
+│   ├── Mode.h/.cpp, Workspace.h/.cpp, InspectionItem.h/.cpp, Summary.h/.cpp, VerdictBasis.h, Notice.h/.cpp,
 │   │   CameraDescriptor.h/.cpp, CameraError.h, Settings.h, ReferenceInfo.h, StorageFailure.h, Progress.h
 │   │                           여러 모듈이 주고받는 값
 │   ├── Overloaded.h            std::variant의 형식마다 함수 하나를 부르게 하는 템플릿
@@ -64,11 +65,14 @@ visionInspector/
 │   ├── ReferenceCreation.h/.cpp 검사 기준 만들기 (명세 3.1)
 │   ├── CameraSearch.h/.cpp     카메라 찾기 (명세 5.1)
 │   └── ResultExport.h/.cpp     결과 저장 (명세 7절)
+├── cameraUsecase/            카메라 작업 공간의 흐름과, 흐름이 바깥을 만나는 포트. 파일은 카메라 설계의 「배치」에 있다
 ├── storage/                  형식이 정해진 파일을 읽고 쓴다
 │   ├── ImageFiles.h/.cpp       이미지 파일 읽기, 폴더의 파일 목록
-│   ├── CaptureStore.h/.cpp     찍은 이미지의 폴더와 파일 (명세 5.4)
+│   ├── CaptureStore.h/.cpp     찍은 이미지의 폴더와 파일 (명세 5.4), 묶음의 폴더 (카메라 명세 6.2)
 │   ├── ReferenceFiles.h/.cpp   검사 기준 파일 (데이터 모델 3절)
 │   ├── SettingsFile.h/.cpp     settings.json (데이터 모델 2절)
+│   ├── PresetFile.h/.cpp       camera-presets.json (카메라 설계)
+│   ├── SetRecordFile.h/.cpp    sets.csv (카메라 설계)
 │   ├── CsvResultWriter.h/.cpp  결과 CSV (명세 7절)
 │   ├── FileNames.h/.cpp        시각 이름, 겹치지 않는 이름
 │   └── AtomicWrite.h/.cpp      다 쓴 뒤 이름을 바꿔 넣기 (데이터 모델 1.1)
@@ -80,7 +84,7 @@ visionInspector/
 ├── light/
 │   └── VirtualLight.h/.cpp     가상 조명 (명세 5.5)
 ├── camera/                   카메라 SDK가 있을 때만 빌드한다
-│   └── GigECameraGateway.h/.cpp  devices/camera의 카메라를 포트에 맞춘다
+│   └── GigECameraNetwork.h/.cpp  devices/camera의 카메라를 포트에 맞춘다 (카메라 설계)
 ├── screen/                   Qt Quick 화면
 │   ├── .qmllint.ini            qmllint가 경고에서도 실패하게 하는 설정
 │   ├── JobThread.h/.cpp        작업을 차례로 돌리는 스레드
@@ -92,12 +96,17 @@ visionInspector/
 │   ├── NoticeViewModel.h/.cpp      알림 하나 (명세 6.2)
 │   ├── CameraViewModel.h/.cpp      카메라 찾기와 고르기
 │   ├── ReferenceViewModel.h/.cpp   검사 기준 정보와 만들기 창
-│   └── qml/                    Main.qml과, 기획서 「화면」 표의 영역마다 한 파일:
+│   ├── CameraEvents, FrameRouter, VideoItem, WorkspaceViewModel, CameraDeskViewModel, CameraListModel,
+│   │   VideoCellModel, CameraSettingsViewModel, SetListModel, CameraNoticeViewModel (.h/.cpp)
+│   │                           작업 공간의 전환과 카메라 작업 공간의 화면 (카메라 설계)
+│   └── qml/                    Main.qml(두 작업 공간 가운데 하나를 보여준다), WorkspaceSwitch,
+│                               InspectWorkspace(검사 화면 전체)와, 기획서 「화면」 표의 영역마다 한 파일:
 │                               TopBar, NoticeBar, ImageView, VerdictPanel, SensitivityPanel,
 │                               ReferencePanel, SummaryBar, ImageStrip, StatusLine, ReferenceDialog, QuitDialog
 │                               SummaryBar는 「요약」이다. 시안에서는 이미지 목록의 머리 줄이다
 │                               함께 쓰는 것: Theme(시안의 색과 글자 크기, 싱글턴), Card(오른쪽 칸의 상자),
 │                               ActionButton(시안의 단추), ModalWindow(두 창의 틀)
+│                               카메라 작업 공간의 파일은 카메라 설계의 「배치」에 있다
 ├── app/                      프로그램을 조립하는 곳
 │   ├── main.cpp
 │   ├── CameraWiring.h
@@ -116,7 +125,7 @@ visionInspector/
 
 소스 파일의 목록을 손으로 적지 않는다. 새 파일을 만드는 스텝이 `CMakeLists.txt`를 고치지 않아도 되게 하기 위해서다. 손으로 적으면 모든 스텝이 같은 `CMakeLists.txt`를 고치게 되어 동시에 돌 수 없다.
 
-- 위 트리의 디렉터리마다 `CMakeLists.txt`를 하나씩 둔다: `inspection/`, `usecase/`, `storage/`, `system/`, `light/`, `camera/`, `screen/`, `app/`, `tests/support/`, `tests/unit/`, `tests/unit/screen/`, `tests/integration/`, `tests/integration/screen/`. `visionInspector/CMakeLists.txt`는 패키지를 찾고 이것들을 `add_subdirectory`로 넣기만 한다.
+- 위 트리의 디렉터리마다 `CMakeLists.txt`를 하나씩 둔다: `inspection/`, `usecase/`, `cameraUsecase/`, `storage/`, `system/`, `light/`, `camera/`, `screen/`, `app/`, `tests/support/`, `tests/unit/`, `tests/unit/screen/`, `tests/integration/`, `tests/integration/screen/`. `visionInspector/CMakeLists.txt`는 패키지를 찾고 이것들을 `add_subdirectory`로 넣기만 한다.
 - 각 `CMakeLists.txt`는 `file(GLOB … CONFIGURE_DEPENDS)`로 그 디렉터리의 `.h`와 `.cpp`를 모은다. `screen/`은 `qml/*.qml`도 같은 방법으로 모아 `qt_add_qml_module`에 넘긴다. 파일을 더하면 다음 빌드 때 다시 설정되어 빌드에 들어간다(작은 프로그램으로 확인했다).
 - `tests/unit/`과 `tests/integration/`은 아래 디렉터리까지 `*_test.cpp`를 모으되 `screen/` 아래는 뺀다. `screen/` 아래는 그 디렉터리의 `CMakeLists.txt`가 모은다.
 - `app/`만 손으로 적는다. 두 조립 파일 가운데 하나를 골라야 하기 때문이다.
@@ -128,13 +137,14 @@ visionInspector/
 |---|---|---|---|
 | `visionInspection` | 정적 라이브러리 | `inspection/` | OpenCV `core`, `imgproc` |
 | `visionUsecase` | 정적 라이브러리 | `usecase/` | `visionInspection` |
-| `visionStorage` | 정적 라이브러리 | `storage/` | `visionUsecase`, OpenCV `imgcodecs`, `Qt6::Core`(JSON만) |
+| `visionCameraUsecase` | 정적 라이브러리 | `cameraUsecase/` | `visionUsecase` |
+| `visionStorage` | 정적 라이브러리 | `storage/` | `visionUsecase`, `visionCameraUsecase`, OpenCV `imgcodecs`, `Qt6::Core`(JSON만) |
 | `visionSystem` | 정적 라이브러리 | `system/` | `visionUsecase`, `spdlog::spdlog` |
 | `visionLight` | 정적 라이브러리 | `light/` | `visionUsecase` |
-| `visionCamera` | 정적 라이브러리 | `camera/` | `visionUsecase`, `deviceCamera`. `deviceCamera` 타깃이 있을 때만 만든다 |
-| `visionScreen` | 정적 QML 모듈(`qt_add_qml_module`, URI `VisionInspector`). Qt가 `visionScreenplugin` 타깃도 함께 만든다 | `screen/` | `visionUsecase`, `Qt6::Quick` |
+| `visionCamera` | 정적 라이브러리 | `camera/` | `visionCameraUsecase`, `deviceCamera`. `deviceCamera` 타깃이 있을 때만 만든다 |
+| `visionScreen` | 정적 QML 모듈(`qt_add_qml_module`, URI `VisionInspector`). Qt가 `visionScreenplugin` 타깃도 함께 만든다 | `screen/` | `visionUsecase`, `visionCameraUsecase`, `Qt6::Quick` |
 | `VisionInspector` | 실행 파일. macOS에서는 앱 번들(`MACOSX_BUNDLE`) | `app/` | 위의 전부와 `visionScreenplugin` |
-| `visionTestSupport` | 정적 라이브러리 | `tests/support/` | `visionUsecase`, GoogleTest |
+| `visionTestSupport` | 정적 라이브러리 | `tests/support/` | `visionUsecase`, `visionCameraUsecase`, GoogleTest |
 | `vision_unit_tests` | GoogleTest 실행 파일 | `tests/unit/` 가운데 `screen/`을 뺀 것 | `visionStorage`, `visionSystem`, `visionLight`, `visionTestSupport` |
 | `vision_screen_tests` | GoogleTest 실행 파일. `QGuiApplication`을 offscreen으로 띄운다 | `tests/unit/screen/` | `visionScreen`, `visionScreenplugin`(QML의 형식 등록), `visionTestSupport` |
 | `vision_integration_tests` | GoogleTest 실행 파일. `app/Launch_test.cpp`가 `VisionInspector`를 켜므로 그 뒤에 빌드한다 | `tests/integration/` 가운데 `screen/`을 뺀 것 | `visionStorage`, `visionLight`, `visionTestSupport` |
@@ -179,8 +189,8 @@ SDK가 있는지는 CMake를 설정할 때 정해진다. 명세 1.2의 "카메�
 | `deviceCamera`, `captureConsole` | 만든다 | 만들지 않는다. 설정할 때 건너뛴 것을 알린다 |
 
 2. `visionInspector/CMakeLists.txt`는 `deviceCamera` 타깃이 있을 때만 `camera/`를 넣는다(`visionCamera`). `app/CMakeLists.txt`는 그때 `CameraWiring.cpp`를, 아니면 `NoCameraWiring.cpp`를 `VisionInspector`에 넣는다.
-3. 두 파일은 같은 함수 `wiring::CreateCameraGateway`를 정의한다. 앞의 것은 `CGigECameraGateway`를, 뒤의 것은 `nullptr`을 돌려준다. **프로그램은 이 값이 `nullptr`인 것으로 SDK가 없다는 것을 안다.** 매크로는 쓰지 않는다.
-4. `main.cpp`는 SDK가 있는지를 `CStartup`(명세 8.2의 6)과 `CInspectorViewModel`(명세 6.1, 6.3의 4)에 넘긴다. 없으면 `CCameraSearch`와 `CLiveCapture`를 만들지 않는다.
+3. 두 파일은 같은 함수 `wiring::CreateCameraNetwork`를 정의한다. 앞의 것은 `CGigECameraNetwork`를, 뒤의 것은 `nullptr`을 돌려준다. **프로그램은 이 값이 `nullptr`인 것으로 SDK가 없다는 것을 안다.** 매크로는 쓰지 않는다.
+4. `main.cpp`는 SDK가 있는지를 `CStartup`(명세 8.2의 6)과 `CInspectorViewModel`(명세 6.1, 6.3의 4)에 넘긴다. 없으면 `CCameraSearch`와 `CLiveCapture`를 만들지 않는다. `cameraUsecase/`의 객체와 카메라 작업 공간의 뷰모델도 만들지 않는다(카메라 설계 「배치」의 카메라 SDK가 없을 때).
 5. SDK가 있는 컴퓨터에서 SDK 없는 빌드를 확인하려면(명세 9.1의 4) `-DWITHOUT_CAMERA_SDK=ON`으로 설정한다. 이때 `devices/CMakeLists.txt`는 SDK가 없을 때와 똑같이 한다.
 
 SDK와 함께 빌드한 실행 파일은 SDK가 없는 컴퓨터에서 켜지지 않는다(SDK의 동적 라이브러리를 찾지 못한다). SDK가 없는 컴퓨터에서는 그 컴퓨터에서 빌드한다(명세 1.2).
@@ -212,6 +222,8 @@ SDK와 함께 빌드한 실행 파일은 SDK가 없는 컴퓨터에서 켜지지
 
 `light/`의 파일, `camera/config.h`, `camera/ThreadSafeQueue.h`는 바꾸지 않는다. VisionInspector는 `CGigEManager`, `CImageSaverThreadPool`, `deviceLight`를 쓰지 않는다.
 
+카메라 작업 공간을 더하면서 바뀌는 파일은 카메라 설계의 「배치 > devices/에서 바뀌는 파일」에 있다. 위 표의 `camera/CameraFinder`는 거기서 없어지고, `camera/CameraConnection`과 `camera/CameraInfo.h`는 거기서 바뀐다.
+
 ## 계층
 
 ### 층과 의존 방향
@@ -220,6 +232,7 @@ SDK와 함께 빌드한 실행 파일은 SDK가 없는 컴퓨터에서 켜지지
 |---|---|---|
 | `inspection/` | 엔티티 | 이 프로그램이 없어도 있는 규칙: 판정, 민감도, 검사 기준과 그 계산 |
 | `usecase/` | 유스케이스 | 명세의 흐름, 흐름이 쓰는 상태, 포트의 선언 |
+| `cameraUsecase/` | 유스케이스 | 카메라 작업 공간의 흐름과 상태, 포트의 선언 (카메라 설계) |
 | `storage/`, `system/`, `light/`, `camera/` | 인터페이스 어댑터 | 포트의 구현. 파일 형식, SDK, 운영체제의 말을 안쪽의 값으로 바꾼다 |
 | `screen/` | 인터페이스 어댑터 | QML(뷰), 뷰모델과 목록 모델(컨트롤러와 화면에 보이는 데이터). 스레드를 넘기는 일 |
 | `app/` | 프레임워크와 드라이버 | composition root. 어댑터를 골라 잇는다 |
@@ -227,16 +240,17 @@ SDK와 함께 빌드한 실행 파일은 SDK가 없는 컴퓨터에서 켜지지
 
 ```
         ┌──▶ screen ───┐
-        ├──▶ storage ──┤
-app ────┼──▶ system ───┼──▶ usecase ──▶ inspection ──▶ OpenCV core, imgproc
-        ├──▶ light ────┤
-        └──▶ camera ───┘
-               └──▶ deviceCamera ──▶ 카메라 SDK, spdlog
+        ├──▶ storage ──┼──▶ cameraUsecase ──┐
+app ────┼──▶ camera ───┘                    ├──▶ usecase ──▶ inspection ──▶ OpenCV core, imgproc
+        ├──▶ system ────────────────────────┤
+        └──▶ light ─────────────────────────┘
 
+camera ──▶ deviceCamera ──▶ 카메라 SDK, spdlog
 screen ──▶ Qt Quick        storage ──▶ OpenCV imgcodecs, Qt Core        system ──▶ spdlog
 ```
 
 - 모든 화살표는 안쪽을 향한다. `inspection/`은 `usecase/`를 모르고, `usecase/`는 어댑터와 Qt와 SDK와 spdlog를 모른다. 어댑터끼리는 서로를 모른다.
+- `screen`, `storage`, `camera`는 `cameraUsecase/`를 향하고, `screen`과 `storage`는 `usecase/`도 바로 향한다. `usecase/`는 `cameraUsecase/`를 모른다(카메라 설계 「계층」).
 - `cv::Mat`은 안쪽 두 층에서도 쓴다. 계산에 쓰는 배열이고, 검사 방법이 OpenCV의 연산으로 적혀 있기 때문이다. 파일을 읽고 쓰는 OpenCV 함수(`imread`, `imwrite`, `FileStorage`)는 `storage/`에서만 부른다.
 - 안쪽 두 층이 주고받는 이미지는 언제나 8비트 1채널(흑백) 또는 8비트 3채널(BGR)의 `cv::Mat`이다. 어댑터가 이 형식으로 맞춰서 넘긴다.
 - 포트는 예상한 실패를 예외로 던지지 않는다. 어댑터가 `cv::Exception`, `std::filesystem::filesystem_error`, SDK의 `GenICam::GenericException`을 잡아 결과 값으로 바꾼다.
@@ -252,11 +266,11 @@ screen ──▶ Qt Quick        storage ──▶ OpenCV imgcodecs, Qt Core    
 |---|---|---|---|
 | `IImageReader` | 이미지 파일 | `storage/CImageFiles` | `CDatasetInspection`, `CReinspection`, `CReferenceCreation`, `screen/CImageProvider` |
 | `IImageFolder` | 폴더의 파일 목록 | `storage/CImageFiles` | `CStartup`, `CFolderSelection`, `CReferenceCreation` (`images::Find`, `images::MakeDatasetItems`를 거쳐) |
-| `ICaptureStore` | 찍은 이미지의 저장, 남은 공간 | `storage/CCaptureStore` | `CLiveCapture` |
+| `ICaptureStore` | 찍은 이미지의 저장, 남은 공간 | `storage/CCaptureStore` | `CLiveCapture`, `cameraUsecase/CSetCapture` |
 | `IReferenceRepository` | 검사 기준 파일 | `storage/CReferenceFiles` | `CReferenceShelf` |
 | `ISettingsRepository` | 설정 파일 | `storage/CSettingsFile` | `CSettingsKeeper` |
 | `IResultWriter` | 결과 CSV | `storage/CCsvResultWriter` | `CResultExport` |
-| `ICameraGateway`, `IConnectedCamera` | 카메라 | `camera/CGigECameraGateway` | `CCameraSearch`, `CLiveCapture` |
+| `ICameraGateway`, `IConnectedCamera` | 카메라. 카메라 작업 공간과 함께 쓴다 | `cameraUsecase/CSharedCameraGateway` | `CCameraSearch`, `CLiveCapture` |
 | `ILight` | 조명 | `light/CVirtualLight` | `CLiveCapture` |
 | `IClock` | 시각 | `system/CSystemClock` | `CLiveCapture`, `CReferenceCreation`, `CResultExport` |
 | `ILogger` | 로그 | `system/CSpdLogger` | 유스케이스 전부, `screen/CJobThread` |
@@ -265,27 +279,30 @@ screen ──▶ Qt Quick        storage ──▶ OpenCV imgcodecs, Qt Core    
 
 남은 공간은 포트를 따로 두지 않고 `ICaptureStore`가 답한다. 어느 디스크인지는 저장하는 쪽이 안다.
 
+카메라 작업 공간의 포트는 `cameraUsecase/`가 선언한다. 카메라 설계의 「계층 > 포트」에 있다. 카메라 SDK를 만나는 포트(`ICameraNetwork`, `ILiveCamera`)도 거기에 있고, `camera/CGigECameraNetwork`가 구현한다.
+
 ### 스레드
 
 | 스레드 | 만드는 것 | 여기서 도는 것 |
 |---|---|---|
 | 화면 스레드 | Qt | QML, 뷰모델, 목록 모델. 파일도 장치도 건드리지 않는다 |
-| 작업 스레드 | `CJobThread` 하나 | 켜기, 폴더 고르기, 데이터셋 검사, 다시 검사, 실시간 캡처(연결, 촬영, 저장, 검사), 검사 기준 만들기, 결과 저장, 설정 저장 |
-| 카메라 찾기 스레드 | `CJobThread` 또 하나 | `CCameraSearch::Run`만 |
-| SDK 콜백 스레드 | 카메라 SDK | `devices/camera` 안에서 받은 이미지를 큐에 넣는 데까지 |
+| 작업 스레드 | `CJobThread` 하나 | 켜기, 폴더 고르기, 데이터셋 검사, 다시 검사, 실시간 캡처(연결, 촬영, 저장, 검사), 검사 기준 만들기, 결과 저장, 설정 저장. 실시간 캡처의 연결은 `CSharedCameraGateway::Connect`이고, 카메라를 넘겨받고 돌려주는 일이 여기서 돈다 |
+| 카메라 찾기 스레드 | `CJobThread` 또 하나 | `CCameraSearch::Run`만. 그 안에서 `CSharedCameraGateway::Find`가 돈다 |
+| 카메라 스레드, 연결 스레드 | `CJobThread` 둘. 카메라 SDK가 있을 때만 | 카메라 작업 공간의 일 (카메라 설계 「스레드」) |
+| SDK 콜백 스레드 | 카메라 SDK | `devices/camera` 안에서 받은 이미지를 큐에 넣는 데까지. 카메라 작업 공간의 영상은 카메라 설계 「스레드」를 따른다 |
 | 이미지 읽기 스레드 | Qt Quick | `CImageProvider::requestImage` → `IImageReader::Read` |
 | 로그 스레드 | `CLogFile`이 만드는 spdlog의 스레드 풀(스레드 하나) | 로그 파일 쓰기 |
 
 - `CJobThread`는 넣은 작업을 넣은 순서대로 하나씩 돌린다. 그래서 `usecase/`의 상태(`CSettingsKeeper`, `CReferenceShelf`, `CInspectionSession`)와 `CCameraSearch`를 뺀 유스케이스는 작업 스레드에서만 불리고, 잠금 없이 쓴다.
 - 카메라 찾기를 다른 스레드에 둔 이유: 찾는 동안에도 데이터셋 모드로 돌아가 검사를 시작할 수 있어야 한다(명세 5.1의 1). `CCameraSearch`는 상태를 갖지 않고, 마지막에 쓴 카메라의 시리얼 번호를 인자로 받는다.
-- 여러 스레드에서 불리는 것은 `IImageReader`(작업, 이미지 읽기), `ILogger`(전부), `IClock`의 구현뿐이다. 이 셋은 어느 스레드에서 함께 불러도 된다.
-- 카메라 찾기와 실시간 캡처는 동시에 돌지 않는다(명세 6.1). 카메라 SDK는 서로 다른 스레드에서 차례로 불러도 된다. 실제 카메라 두 대로 확인했다(2026-12-28).
+- 여러 스레드에서 불리는 것은 `IImageReader`(작업, 이미지 읽기), `ILogger`(전부), `IClock`의 구현뿐이다. 이 셋은 어느 스레드에서 함께 불러도 된다. 카메라 작업 공간이 생기면서 `ICaptureStore`의 구현도 두 스레드(작업, 연결)에서 불린다. `CCaptureStore`는 바뀌는 상태를 갖지 않으므로 함께 불러도 된다.
+- 검사 작업 공간의 단추만으로는 카메라 찾기와 실시간 캡처가 동시에 돌지 않는다(명세 6.1). 카메라 작업 공간의 「다시 찾기」는 검사 중에도 누를 수 있으므로 둘이 함께 돌 수 있다. 그때 SDK를 부르는 차례는 카메라 설계의 「스레드」가 정한다. 카메라 SDK는 서로 다른 스레드에서 차례로 불러도 된다. 실제 카메라 두 대로 확인했다(2026-12-28).
 
 **화면 스레드로 넘기는 방법**
 
 1. 뷰모델이 `CJobThread::Post`로 작업을 넣는다. 작업은 유스케이스의 `Run`을 부르고, 돌려받은 값을 `QMetaObject::invokeMethod(뷰모델, 람다, Qt::QueuedConnection)`으로 자기 뷰모델에 넘긴다.
 2. 도는 중에 생기는 일(`ISessionObserver`, `ICaptureObserver`, `ProgressCallback`)은 작업 스레드에서 불린다. 구현은 받은 값을 복사해 같은 방법으로 화면 스레드에 넘기고 바로 돌아온다.
-3. 넘기는 것은 값뿐이다. 포인터, 참조, `cv::Mat`은 넘기지 않는다.
+3. 넘기는 것은 값뿐이다. 포인터, 참조, `cv::Mat`은 넘기지 않는다. 카메라 작업 공간의 영상만은 `cv::Mat`을 넘긴다. 넘긴 뒤에는 아무도 고치지 않는다(카메라 설계 「스레드」).
 4. "검사 중"(명세 1.2)은 화면 스레드의 `CInspectorViewModel`이 안다. 작업을 넣을 때 켜고, 끝났다는 값을 받을 때 끈다.
 
 **예상하지 못한 오류 (명세 6.2의 3, 4, 6)**
@@ -326,7 +343,7 @@ screen ──▶ Qt Quick        storage ──▶ OpenCV imgcodecs, Qt Core    
 
 - 명세 6.3의 1: 목록을 누르면 `CSelectionViewModel`이 화면 스레드에서 고른 이미지를 바꾸고, 이미지는 이미지 읽기 스레드가 파일에서 읽는다. 작업 스레드를 기다리지 않는다. 그 스레드는 하나이고 나중에 요청한 것부터 읽는다. 그래서 `ImageView`는 읽는 중에 주소를 바꾸지 않고 끝난 뒤 그때 고른 이미지를 읽으며, 그동안 목록의 칸은 새 그림을 요청하지 않는다. 그러지 않으면 검사가 읽기보다 빠를 때 큰 그림이 끝내 바뀌지 않는다.
 - 명세 5.1의 5, 5.2의 4, 5.3의 6의 시간(30초, 30초, 5초)은 유스케이스의 상수이고, 포트의 `timeout` 인자로 내려간다. 포트의 구현은 그 시간 안에 돌아와야 한다.
-- 끝낼 때 `main.cpp`는 `app.exec()`가 돌아온 뒤 두 `CJobThread`의 `Shutdown()`을 먼저 부르고, 그다음에 뷰모델을 없앤다. 작업이 뷰모델을 가리키기 때문이다. `Shutdown()`은 도는 작업과 기다리는 작업 모두에 정지를 걸고, 남은 작업을 차례로 돌린 뒤 스레드를 끝낸다. 기다리던 설정 저장이 사라지지 않는다(명세 8.1의 2).
+- 끝낼 때 `main.cpp`는 `app.exec()`가 돌아온 뒤 두 `CJobThread`의 `Shutdown()`을 먼저 부르고, 그다음에 뷰모델을 없앤다. 작업이 뷰모델을 가리키기 때문이다. 카메라 SDK가 있는 프로그램은 `CJobThread`가 넷이다. 넷에 `RequestStop()`으로 정지를 먼저 모두 건 뒤에 차례로 `Shutdown()`을 부른다(카메라 설계 「스레드」의 끄기). `Shutdown()`은 도는 작업과 기다리는 작업 모두에 정지를 걸고, 남은 작업을 차례로 돌린 뒤 스레드를 끝낸다. 기다리던 설정 저장이 사라지지 않는다(명세 8.1의 2).
 - 검사 중이 아닐 때 끄면 창은 바로 닫힌다(명세 8.3의 1). 이때 돌고 있을 수 있는 작업 가운데 카메라 찾기는 30초까지 걸린다. 그래서 `CCameraSearch::Run`, `ICameraGateway::Find`, `gige::FindCameras`가 토큰을 받고, 정지가 걸리면 3초 안에 돌아온다. SDK의 함수를 부르는 동안에는 토큰을 볼 수 없고, 가장 오래 걸리는 것은 `CreateIStSystem`이다. 실제 카메라가 있는 이 컴퓨터에서 세 번 재니 1.72~1.73초였다(2026-12-26). 이 함수가 네트워크마다 카메라를 찾아 두어서, 돌아온 뒤에는 카메라가 이미 목록에 있었다. 30초의 제한도 SDK의 함수를 부르는 사이에만 볼 수 있다.
 - 폴더를 훑는 일도 토큰을 받는다. 파일이 아주 많은 폴더를 고른 직후에 꺼도 바로 꺼져야 하기 때문이다(명세 8.3의 1). `IImageFolder::ListFiles`, `images::Find`, `images::MakeDatasetItems`, `CStartup::Run`, `CFolderSelection::Run`, `CReferenceCreation::CountImages`가 받는다.
 - 정지로 멈춘 것을 "폴더가 없다"나 "이미지가 없다"로 다루지 않는다. 그렇게 다루면 끌 때 저장된 이미지 폴더가 지워진다. 그래서 `ListFiles`의 실패는 `FolderUnreadable`과 `ListStopped`로 나뉘고, 정지로 멈춘 유스케이스는 목록도 설정도 바꾸지 않고 돌아온다.
@@ -365,6 +382,7 @@ struct LocalTime
     int iMinute = 0;           // 0~59
     int iSecond = 0;           // 0~59
     int iUtcOffsetMinutes = 0; // 현지 시각 - UTC, 분
+    int iMillisecond = 0;      // 0~999. 시각 이름과 초까지 적는 파일은 이 값을 쓰지 않는다. 카메라 작업 공간의 묶음 기록이 쓴다
     bool operator==(const LocalTime&) const = default;
 };
 ```
@@ -500,6 +518,10 @@ public:
 enum class Mode { Dataset, Live };
 [[nodiscard]] std::string_view GetModeName(Mode mode) noexcept; // "dataset", "live". 설정 파일(데이터 모델 2절)과 로그가 함께 쓴다
 
+// usecase/Workspace.h — 카메라 명세 2절
+enum class Workspace { Inspect, Camera };
+[[nodiscard]] std::string_view GetWorkspaceName(Workspace workspace) noexcept; // "inspect", "camera". 설정 파일(데이터 모델 2절)이 쓴다
+
 // usecase/InspectionItem.h — 목록의 한 줄. 번호는 자리 + 1
 enum class Truth { Good, Defect };          // 명세 2.4의 1
 enum class Mismatch { Missed, FalseAlarm }; // 놓침, 잘못 봄
@@ -575,6 +597,7 @@ struct Settings
     std::optional<std::filesystem::path> datasetFolder;
     std::optional<std::string> cameraSerial;
     CSensitivity sensitivity;
+    Workspace workspace = Workspace::Inspect; // 마지막에 쓴 작업 공간 (명세 8.1의 1)
 };
 
 // usecase/ReferenceInfo.h — 화면에 보여주는 검사 기준 정보 (명세 3.2의 2)
@@ -712,6 +735,10 @@ class ICaptureStore
     [[nodiscard]] virtual uint64_t GetAvailableBytes() const = 0;
     // <저장 위치>/<시각 이름>[-2, -3, …]/<카메라 이름>을 만들어 그 경로를 돌려준다 (5.4의 2~4)
     [[nodiscard]] virtual std::expected<std::filesystem::path, StorageFailure> CreateFolder(const LocalTime& startedAt, const std::string& sCameraName) = 0;
+    // 카메라 작업 공간의 묶음이 쓴다 (카메라 명세 6.2의 2~3, 7).
+    // <저장 위치>/<시각 이름>[-2, -3, …]을 만들고 그 아래에 카메라 이름마다 폴더를 만든다. 돌려주는 값: 시각 폴더.
+    // 카메라의 이미지는 Save(시각 폴더 / 카메라 이름, 시리얼 번호, 묶음 번호, 이미지)로 저장한다
+    [[nodiscard]] virtual std::expected<std::filesystem::path, StorageFailure> CreateSetFolder(const LocalTime& startedAt, std::span<const std::string> cameraNames) = 0;
     // folder/<시리얼 번호>-<번호>.bmp로 저장하고 그 경로를 돌려준다. 실패하면 파일을 남기지 않는다 (5.4의 5)
     [[nodiscard]] virtual std::expected<std::filesystem::path, StorageFailure> Save(const std::filesystem::path& folder, const std::string& sSerialNumber, size_t number, const cv::Mat& image) = 0;
 };
@@ -755,14 +782,18 @@ class ICameraGateway
 {
     // 어떤 카메라에도 연결하지 않고, 설정도 IP 주소도 바꾸지 않는다. 한 대도 없으면 빈 목록.
     // timeout 안에 돌아온다. 그 안에 끝내지 못하면 TimedOut.
-    // stopToken에 정지가 걸리면 3초 안에 Stopped로 돌아온다 (명세 8.3의 1)
+    // stopToken에 정지가 걸리면 3초 안에 Stopped로 돌아온다 (명세 8.3의 1).
+    // 찾은 결과는 카메라 작업 공간의 목록에도 함께 들어간다 (5.1의 1). 카메라 작업 공간에서 연결됨인 카메라의 영상을 끊지 않는다
     [[nodiscard]] virtual std::expected<std::vector<CameraDescriptor>, CameraError> Find(std::chrono::milliseconds timeout, std::stop_token stopToken) = 0;
     // camera에만 연결하고 소프트웨어 트리거로 바꾼다 (5.2의 1~3). timeout 안에 연결하지 못하면 TimedOut.
-    // 연결 시도 사이에 stopToken을 확인하고, 정지가 걸렸으면 Stopped
+    // 연결 시도 사이에 stopToken을 확인하고, 정지가 걸렸으면 Stopped.
+    // 그 카메라가 카메라 작업 공간에서 연결됨이면 새로 연결하지 않고 넘겨받는다. 연결하는 중이거나 묶음을 찍는 중이면
+    // 그 일이 끝날 때까지 timeout 안에서 기다린다. 어느 쪽이든 그 뒤로는 요청할 때만 찍는다 (5.2의 1).
+    // 카메라 작업 공간에서 연결 끊김이면 기다리지 않고 Failed다 (5.2의 4)
     [[nodiscard]] virtual std::expected<std::unique_ptr<IConnectedCamera>, CameraError> Connect(const CameraDescriptor& camera, std::chrono::milliseconds timeout, std::stop_token stopToken) = 0;
 };
 
-// usecase/IConnectedCamera.h — 연결된 카메라 한 대. 없애면 연결을 끊는다 (5.2의 6)
+// usecase/IConnectedCamera.h — 연결된 카메라 한 대. 없애면 연결을 끊는다. 넘겨받은 카메라는 끊지 않고 돌려준다 (5.2의 6)
 class IConnectedCamera
 {
     // 촬영을 요청한다. 그 전에 와 있던 이미지는 버린다
@@ -842,6 +873,8 @@ public:
     // 사람이 카메라를 골랐을 때와 「시작」을 눌렀을 때만 부른다. 프로그램이 골라 둔 카메라로는 부르지 않는다 (명세 8.1의 4)
     void SetCameraSerial(const std::string& sSerialNumber);
     void SetSensitivity(CSensitivity sensitivity);
+    // 작업 스레드에 넣는 작업이므로, 검사가 도는 중에 바꾼 작업 공간은 그 검사가 끝난 뒤에 저장된다 (명세 8.1의 2, 카메라 명세 9.1의 3)
+    void SetWorkspace(Workspace workspace);
 };
 
 // usecase/ReferenceShelf.h — 명세 3.2
@@ -905,6 +938,9 @@ struct StartupOutcome
     std::vector<Notice> notices;
     // 다른 모드의 검사 기준을 읽지 못했다. CInspectorViewModel이 그 모드로 처음 바꿨을 때 알린다 (8.2의 4)
     bool bOtherReferenceUnreadable = false;
+    // 켤 작업 공간 (8.2의 2, 카메라 명세 9.2). 저장된 값이 Camera여도 SDK가 없는 프로그램이면 Inspect이고,
+    // 이때 저장된 값은 바꾸지 않는다
+    Workspace workspace = Workspace::Inspect;
 };
 struct StartupPorts
 {
@@ -1084,7 +1120,7 @@ public:
 | `settings_not_saved` | `CSettingsKeeper`의 `Set…` |
 | `log_file_not_created` | `system/CLogFile`. 표준 오류로 간다 |
 | `folders_skipped` | `CStartup::Run`, `CFolderSelection::Run`, `CReferenceCreation::Run`이 `images::LogSkippedFolders`로 |
-| `unexpected_error` | `screen/CJobThread`. Qt의 이미지 읽기 스레드에서 난 것은 `screen/CImageProvider`, 창을 만들지 못했거나 화면 스레드에서 빠져나온 것은 `app/main.cpp` |
+| `unexpected_error` | `screen/CJobThread`. Qt의 이미지 읽기 스레드에서 난 것은 `screen/CImageProvider`, 창을 만들지 못했거나 `app/main.cpp`까지 나온 것은 `app/main.cpp`. 화면 스레드가 이벤트를 처리하다가 난 것은 Qt가 그 자리에서 프로그램을 끝내므로 남지 않는다 |
 | 그 밖의 알린 문제 (명세 6.2의 3) | 그 알림을 만든 곳이 `LogNotice`로 남긴다. `SettingsUnreadable`은 `CSettingsKeeper::Load`, `ReferenceUnreadable`은 `CReferenceShelf::Load`, `LastFolderMissing`은 `CStartup::Run`, `FolderHasNoImages`는 `CFolderSelection::Run`, `ImagesUnreadable`은 `CDatasetInspection::Run`, `CameraNotFound`는 `CCameraSearch::Run`, `ResultNotSaved`는 `CResultExport::Run`, 나머지 다섯은 `CLiveCapture::Run` |
 | 만들기 창의 문제 (명세 6.2의 4의 앞 세 줄) | `CReferenceCreation::Run`이 `LogEvent`로 남긴다. 이름은 형식의 이름을 같은 방법으로 바꾼 것이다. `too_few_images`와 `image_size_differs`는 Warn, `reference_not_saved`는 Error다 |
 
@@ -1107,7 +1143,9 @@ public:
 | `CSystemClock` | `IClock` | 없음 |
 | `CSpdLogger` | `ILogger` | `CLogFile`이 만든 로거 |
 | `CVirtualLight` | `ILight` | 없음. 켜짐과 꺼짐만 기억하고(`IsOn()`), 어디로도 보내지 않는다 |
-| `CGigECameraGateway` | `ICameraGateway` | `CLogFile`이 만든 로거. `gige::FindCameras`와 `CCameraConnection`을 부르면서 그 로거를 넘기고, `CameraInfo`와 `CameraFailure`를 `CameraDescriptor`와 `CameraError`로 옮긴다. 실패를 스스로 남기지 않는다 |
+| `CPresetFile` | `IPresetRepository` (카메라 설계) | 프로그램 폴더(`AppFolders::program`) |
+| `CSetRecordFile` | `ISetRecordWriter` (카메라 설계) | 없음 |
+| `CGigECameraNetwork` | `ICameraNetwork` (카메라 설계). `ILiveCamera`를 구현한 것을 만들어 준다 | `CLogFile`이 만든 로거. `devices/camera`의 `CCameraHub` 하나를 갖고, `devices/camera`의 값을 `cameraUsecase/`의 값으로 이름만 옮긴다. 실패를 스스로 남기지 않는다 |
 
 `storage/` 안의 여러 클래스가 함께 쓰는 함수:
 
@@ -1201,6 +1239,9 @@ public:
     // 도는 작업과 기다리는 작업 모두에 정지를 걸고, 남은 작업을 차례로 돌린 뒤 스레드가 끝나기를 기다린다.
     // 그 뒤에 넣는 작업은 돌지 않는다. 두 번 불러도 된다
     void Shutdown();
+    // 도는 작업과 기다리는 작업 모두에 정지를 걸고 바로 돌아온다. 기다리지 않는다. 그 뒤에 넣는 작업은 돌지 않는다.
+    // 끌 때 여러 CJobThread에 정지를 먼저 모두 거는 데 쓴다 (카메라 설계 「스레드」의 끄기)
+    void RequestStop() noexcept;
 };
 
 // screen/ImageProvider.h — QML의 `image://inspection/…`
@@ -1264,7 +1305,7 @@ public:
     void SelectFirstUnreadable();              // 「목록에서 보기」
 };
 
-// screen/CameraViewModel.h — 명세 5.1
+// screen/CameraViewModel.h — 명세 5.1. 찾기는 두 작업 공간이 함께 쓴다. 카메라 작업 공간의 「다시 찾기」도 이것의 Find()다 (5.1의 1)
 class CCameraViewModel final : public QObject
 {
 public:
@@ -1272,10 +1313,15 @@ public:
     // 모드가 바뀌었다. 실시간 캡처 모드가 되면 찾기를 시작하고, 이미 찾는 중이면 그 결과를 기다린다 (5.1의 1).
     // 데이터셋 모드인 동안 끝난 찾기는 알리지 않는다 (5.1의 6)
     void SetLiveMode(bool bLive);
+    // 검사가 시작되고 끝날 때 CInspectorViewModel이 부른다. 검사하는 동안 끝난 찾기는 알리지 않는다 (5.1의 7)
+    void SetInspecting(bool bInspecting);
+    // 프로그램을 켠 뒤 한 번도 찾지 않았을 때만 Find()를 부른다. 카메라 작업 공간을 보여줄 때 CWorkspaceViewModel이 부른다 (카메라 명세 3.1의 1)
+    void FindOnce();
     [[nodiscard]] std::optional<CameraDescriptor> GetSelected() const;
     [[nodiscard]] bool IsSearching() const noexcept;
 signals:
     void Changed(); // 찾는 중인지, 목록, 고른 카메라가 바뀌었다
+    void SearchFailed(); // 찾기 작업이 예상하지 못한 오류로 끝났다. 카메라 작업 공간의 CCameraDeskViewModel이 받는다 (카메라 명세 3.1의 10)
 };
 
 // screen/ReferenceViewModel.h — 명세 3.1, 3.2
@@ -1304,12 +1350,13 @@ public:
 
 | 뷰모델 | 쓰는 것 |
 |---|---|
-| `CInspectorViewModel` | 작업 스레드, 유스케이스(`CStartup`, `CFolderSelection`, `CDatasetInspection`, 모드마다의 `CReinspection`과 `CResultExport`, `CLiveCapture`), `CSettingsKeeper`, 두 목록 모델, 나머지 네 뷰모델, SDK가 있는지, 로그 파일의 경로 |
+| `CInspectorViewModel` | 작업 스레드, 유스케이스(`CStartup`, `CFolderSelection`, `CDatasetInspection`, 모드마다의 `CReinspection`과 `CResultExport`, `CLiveCapture`), `CSettingsKeeper`, 두 목록 모델, 나머지 네 뷰모델, `CWorkspaceViewModel`(카메라 설계), SDK가 있는지, 로그 파일의 경로 |
 | `CSelectionViewModel` | 목록 모델 |
 | `CNoticeViewModel` | 없음 |
 | `CCameraViewModel` | 작업 스레드, 카메라 찾기 스레드, `CCameraSearch`, `CSettingsKeeper`, `CNoticeViewModel`, 로그 파일의 경로 |
 | `CReferenceViewModel` | 작업 스레드, `CReferenceCreation`, 로그 파일의 경로 |
 
+- `CInspectorViewModel`은 켠 뒤에 `StartupOutcome::workspace`를 `CWorkspaceViewModel::ShowAtStart`에 넘겨, 보여줄 작업 공간을 알린다.
 - `CInspectorViewModel`은 다른 네 뷰모델의 함수를 부르고, `CCameraViewModel`은 `CNoticeViewModel`의 `Show`와, 카메라를 찾았을 때 `ClearCameraNotFound`를 부른다. 그 반대 방향은 Qt 시그널이다(`ActionRequested`, `Changed`, `InfoChanged`, `Created`, `CreatingChanged`). 그래서 뷰모델 사이에 서로를 부르는 고리가 없다.
 - `CInspectorViewModel`과 `CReferenceViewModel`은 자기가 넣은 긴 작업의 `std::stop_source`를 갖고 있는다(「정지와 취소」). 작업이 끝났다는 값을 받으면 버린다.
 - 작업을 넣는 세 뷰모델은 `Post`에 넘기는 `onFailure`에서 화면 스레드로 넘어가, 하던 일의 표시를 풀고 예상하지 못한 오류를 알린다. `CInspectorViewModel`과 `CCameraViewModel`은 `CNoticeViewModel::Show(UnexpectedError{로그 파일의 경로})`를 부른다. `CReferenceViewModel`의 작업은 모두 만들기 창의 일이므로 창 안의 `errorText`에 명세 6.2의 4의 넷째 문구를 넣는다. 끄려고 작업이 끝나기를 기다리던 중이었으면(명세 8.3의 2, 3) 프로그램을 끝낸다.
@@ -1321,6 +1368,12 @@ public:
 ### QML이 보는 것
 
 `main.cpp`가 뷰모델 다섯 개를 `setInitialProperties`로 `Main.qml`의 `required property`에 넣고, `loadFromModule("VisionInspector", "Main")`으로 띄운다: `inspector`, `selection`, `notice`, `cameras`, `reference`. 속성은 모두 읽기 전용이고 바뀌면 알린다. 바꾸는 일은 함수로 한다.
+
+카메라 작업 공간이 생기면서 달라진 것(카메라 설계 「QML이 보는 것」):
+
+- `Main.qml`이 받는 것에 `workspace`(`WorkspaceViewModel`)와 `cameraDesk`(`CameraDeskViewModel`, SDK가 없으면 `null`)가 더해진다.
+- 검사 화면은 `Main.qml`이 아니라 `InspectWorkspace.qml`에 있다. 위의 다섯을 그대로 받는다. `Main.qml`은 `WorkspaceSwitch`와 두 작업 공간 가운데 하나를 보여준다. 항목의 `objectName`은 옮겨도 그대로다.
+- `NoticeBar.qml`은 `NoticeViewModel` 대신 값(`shown`, `error`, `text`, `buttonText`)과 시그널 `actionRequested`를 받는다. 두 작업 공간이 저마다 하나씩 쓴다.
 
 **QML이 뷰모델을 형식으로 아는 방법**
 
@@ -1452,14 +1505,16 @@ public:
 namespace wiring
 {
 // 카메라 SDK와 함께 빌드했으면 카메라 어댑터, 아니면 nullptr. pLogger는 카메라 코드가 쓸 로거다.
-// 만드는 것만으로는 SDK를 켜지 않는다. SDK는 카메라를 찾거나 연결할 때 처음 켠다. 데이터셋 모드로 켠 프로그램은 네트워크를 건드리지 않는다
-[[nodiscard]] std::unique_ptr<ICameraGateway> CreateCameraGateway(std::shared_ptr<spdlog::logger> pLogger);
+// 만드는 것만으로는 SDK를 켜지 않는다. SDK는 카메라를 찾거나 연결할 때 처음 켠다. 데이터셋 모드로 켠 프로그램은 네트워크를 건드리지 않는다.
+// ICameraNetwork는 cameraUsecase/의 포트다 (카메라 설계)
+[[nodiscard]] std::unique_ptr<ICameraNetwork> CreateCameraNetwork(std::shared_ptr<spdlog::logger> pLogger);
 }
 ```
 
 - `main.cpp`만 구체 어댑터의 이름을 부른다. 목록 모델을 먼저 만들고 그것을 `CInspectionSession`에 넘긴다.
-- `main.cpp`는 `CSystemClock` 다음에 `CLogFile`을 만들고 가장 나중에 없앤다. 받는 것은 `AppFolders::logs`와 `CSystemClock`이 준 지금 시각이다. 그 로거 하나를 `CSpdLogger`와 `wiring::CreateCameraGateway`에 넘기고, 로그 파일의 경로를 작업을 넣는 세 뷰모델에 넘긴다.
-- `main.cpp`는 `CSpdLogger`에 `LogEvent`로 `app_started`와 `app_stopped`를 남긴다(데이터 모델 4.3). `app_started`는 로거를 만든 바로 뒤에 `camera_sdk=<SDK가 있는지>`와 함께, `app_stopped`는 두 `CJobThread`의 `Shutdown()`이 끝난 뒤에 남긴다.
+- `main.cpp`는 `ICameraNetwork`가 있을 때 카메라 작업 공간의 객체를 만들고(카메라 설계 「storage/, camera/, app/」), `CCameraSearch`와 `CLiveCapture`에는 `ICameraGateway`로 `cameraUsecase/CSharedCameraGateway`를 넘긴다.
+- `main.cpp`는 `CSystemClock` 다음에 `CLogFile`을 만들고 가장 나중에 없앤다. 받는 것은 `AppFolders::logs`와 `CSystemClock`이 준 지금 시각이다. 그 로거 하나를 `CSpdLogger`와 `wiring::CreateCameraNetwork`에 넘기고, 로그 파일의 경로를 작업을 넣는 세 뷰모델에 넘긴다.
+- `main.cpp`는 `CSpdLogger`에 `LogEvent`로 `app_started`와 `app_stopped`를 남긴다(데이터 모델 4.3). `app_started`는 로거를 만든 바로 뒤에 `camera_sdk=<SDK가 있는지>`와 함께, `app_stopped`는 모든 `CJobThread`의 `Shutdown()`이 끝난 뒤에 남긴다.
 - 창을 만들지 못하면 QML 엔진이 알려 준 까닭을 `unexpected_error`의 원인으로 남기고 0이 아닌 코드로 끝낸다. 화면 스레드에서 빠져나온 예외도 같다. 홈 폴더를 알 수 없으면 표준 오류에 까닭을 쓰고 끝낸다(데이터 모델 1절).
 - macOS에서는 글꼴 목록에 "Apple SD Gothic Neo"를 더한다. Qt의 기본 글꼴만으로는 한글의 굵은 글씨가 보통 굵기로 나온다.
 - 창을 닫는 길은 하나다. 닫기 단추, macOS의 Cmd+Q와 Dock의 「종료」가 모두 창의 `closing`을 지나 `RequestClose()`를 부른다. `ReadyToQuit`은 창을 다시 닫고, 그때는 `RequestClose()`가 언제나 true다.
@@ -1485,6 +1540,8 @@ namespace wiring
 | 헤더에 SDK 형식과 `using namespace`가 있다 | 새 헤더 넷은 SDK 헤더를 포함하지 않는다. `visionCamera`는 이 넷과 spdlog의 헤더만 포함한다 |
 
 새로 생기는 것. `visionInspector/camera/`가 쓴다.
+
+카메라 작업 공간을 더하면서 이 가운데 둘이 바뀌었다(카메라 설계 「공개 인터페이스」의 `devices/`). `gige::FindCameras`는 없어지고 하던 일은 `CCameraHub::Find`가 한다. `CCameraConnection`은 카메라 설계의 것으로 바뀌고, 만드는 곳이 `CCameraHub::Open`이 된다. `CameraInfo`에는 값이 더해진다. 아래의 두 선언은 그 전의 것이고, 이 문서의 다른 곳이 그 이름으로 적은 약속(찾는 동안 바꾸지 않는 것, 정지에 돌아오는 시간, 로그의 규칙)은 `CCameraHub`의 같은 일에 그대로 남는다.
 
 ```cpp
 // CameraInfo.h
@@ -1630,7 +1687,7 @@ CMake:
 | SDK가 없을 때의 `devices/` | 조명과 그 테스트는 만들고, 카메라와 `captureConsole`은 건너뛴다 | **아무것도 만들지 않는다**: SDK가 필요 없는 조명의 테스트가 SDK 없는 컴퓨터에서 돌지 않는다. **지금처럼 멈춘다**: 최상위 빌드가 통째로 멈춰 VisionInspector도 빌드되지 않는다 |
 | 층을 지키는 방법 | 층마다 CMake 타깃 | **타깃 하나에 디렉터리만 나눈다**: 안쪽 코드가 Qt나 SDK의 헤더를 포함해도 빌드된다. 사람이 리뷰로만 막아야 한다 |
 | SDK가 없을 때 | 빌드할 때 정하고, CMake가 조립하는 파일을 고른다 | **실행할 때 카메라 어댑터를 플러그인으로 읽는다**: 한 실행 파일이 양쪽에서 돌지만, 플러그인의 진입점과 놓는 위치와 그 테스트가 더 생긴다. 명세 1.2는 빌드한 실행 파일을 SDK가 없는 컴퓨터로 옮겨 켜는 것을 보장하지 않으므로 필요하지 않다. **약한 링크**: macOS에서만 되는 방법이다. **`#ifdef`**: 분기가 여러 파일에 흩어지고, 매크로를 피하라는 규칙과 어긋난다 |
-| 카메라의 차이를 메우는 곳 | `devices/camera`에 SDK 형식이 없는 새 창구(`gige::FindCameras`, `CCameraConnection`)를 두고 `CGigECamera`를 조금 고친다 | **`CGigEManager`를 고친다**: 전부 연결해 저장하는 일과 한 대를 골라 밖으로 내주는 일이 한 클래스에 섞이고, `captureConsole`의 동작을 건드린다. **`visionInspector/camera/`가 SDK와 `CGigECamera`를 직접 쓴다**: SDK를 다루는 순서(시스템이 카메라보다 오래 산다 등)를 두 프로젝트가 따로 알게 되고, 가짜 카메라를 `devices/` 밖으로 내보내야 테스트할 수 있다. **`CGigECamera` 없이 새로 쓴다**: 연결과 콜백 코드가 둘이 된다. 고른 안의 값: `CGigECameraGateway`가 값의 이름만 옮기는 얇은 어댑터가 된다. `devices/`가 `usecase/`의 포트를 알 수 없어서 치르는 값이다 |
+| 카메라의 차이를 메우는 곳 | `devices/camera`에 SDK 형식이 없는 새 창구(`gige::FindCameras`, `CCameraConnection`)를 두고 `CGigECamera`를 조금 고친다 | **`CGigEManager`를 고친다**: 전부 연결해 저장하는 일과 한 대를 골라 밖으로 내주는 일이 한 클래스에 섞이고, `captureConsole`의 동작을 건드린다. **`visionInspector/camera/`가 SDK와 `CGigECamera`를 직접 쓴다**: SDK를 다루는 순서(시스템이 카메라보다 오래 산다 등)를 두 프로젝트가 따로 알게 되고, 가짜 카메라를 `devices/` 밖으로 내보내야 테스트할 수 있다. **`CGigECamera` 없이 새로 쓴다**: 연결과 콜백 코드가 둘이 된다. 고른 안의 값: `visionInspector/camera/`의 어댑터(지금은 `CGigECameraNetwork`)가 값의 이름만 옮기는 얇은 어댑터가 된다. `devices/`가 `usecase/`의 포트를 알 수 없어서 치르는 값이다 |
 | 찍은 이미지의 저장 | `ICaptureStore`가 작업 스레드에서 한 장씩 저장한다 | **`CImageSaverThreadPool`을 쓴다**: 따로 도는 스레드가 저장하므로 어느 장이 실패했는지 돌려받지 못하고(명세 5.3의 8), 저장이 끝난 뒤 다음 장을 찍는 순서(5.3의 3)를 지키려면 기다리는 장치가 더 필요하다. 경로 규칙도 다르다(5.4의 2~3) |
 | 조명 | `usecase/`의 `ILight`와 `light/CVirtualLight` | **`ILightController`에 켜기와 끄기를 더한다**: 스트로브 컨트롤러(`CLCP24100SSAdapter`)는 켜 둘 수 없어서 "지원하지 않음"을 돌려주는 구현이 생긴다. `Open(포트, 속도)`와 채널과 밝기처럼 검사의 흐름이 알 필요 없는 것도 따라온다. **`TriggerMs`를 쓴다**: 켜고 기다리고 끄는 것이 한 번의 호출이라 그 사이에 촬영을 넣지 못한다(5.3의 2). 나중에 실제 조명은 `ILight`를 구현하는 어댑터 하나(`CLCP100DC::TurnOn`, `TurnOff`를 부른다)를 더하고 `main.cpp`에서 바꾼다. 1차 버전에서는 만들지 않는다 |
 | 조명과 촬영의 기록 | `CLiveCapture`가 네 가지 일을 한 곳에서 남긴다 | **가상 조명이 스스로 남긴다**: 실제 조명으로 바꾸면 기록이 사라지고, 조명과 촬영의 기록이 다른 곳에서 나와 순서를 믿기 어렵다 |
