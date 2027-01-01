@@ -5,6 +5,7 @@
 <p align="center">
   <a href="#결과"><b>결과</b></a> &nbsp;·&nbsp;
   <a href="#기능"><b>기능</b></a> &nbsp;·&nbsp;
+  <a href="#카메라-맞추기"><b>카메라</b></a> &nbsp;·&nbsp;
   <a href="#검사-방법"><b>검사 방법</b></a> &nbsp;·&nbsp;
   <a href="#구조"><b>구조</b></a> &nbsp;·&nbsp;
   <a href="#풀어낸-문제"><b>풀어낸 문제</b></a> &nbsp;·&nbsp;
@@ -14,6 +15,8 @@
 <br>
 
 정상 부품의 사진 20장이면 검사 기준이 만들어집니다. 그다음부터는 폴더에 있는 이미지든 카메라로 찍은 이미지든 기준과 비교해 **OK**와 **NG**를 가르고, 다른 곳을 테두리와 번호로 짚어 줍니다.
+
+카메라 여러 대의 영상을 한 화면에서 보며 밝기를 맞추고, 그 카메라로 바로 검사할 수도 있습니다.
 
 <p align="center">
   <img src="docs/images/demo.webp" alt="실시간 캡처 모드에서 부품을 한 장씩 찍어 판정하고, 불량이 있는 이미지를 골라 위치와 넓이를 보는 화면" width="100%">
@@ -25,7 +28,7 @@
 <p align="center">
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/stats-dark.svg">
-  <img src="docs/images/stats-light.svg" alt="불량 93장 중 92장을 잡음, 정상 22장 중 잘못 본 것 0장, 한 장을 판정하는 데 0.03초, 자동 테스트 1,187개" width="100%">
+  <img src="docs/images/stats-light.svg" alt="불량 93장 중 92장을 잡음, 정상 22장 중 잘못 본 것 0장, 한 장을 판정하는 데 0.03초, 자동 테스트 2,008개" width="100%">
 </picture>
 </p>
 
@@ -46,6 +49,8 @@
 > 규칙은 시험 이미지를 보면서 다듬었으니, 처음 보는 이미지에서는 이보다 나쁠 수 있습니다. 정상 이미지만 나눠 교차로 쟀을 때 정상을 불량으로 잘못 본 비율은 약 9%였습니다.
 
 ## 기능
+
+### 검사하기
 
 <table>
   <tr>
@@ -70,6 +75,42 @@
       <img src="docs/images/feature-notice.webp" alt="카메라에서 이미지가 오지 않았다는 알림과 다시 시작 단추, 그때까지 찍은 이미지" width="100%">
       <br><b>문제가 생기면 다음 할 일까지 알립니다</b><br>
       케이블이 빠지거나 디스크가 모자라면 멈추고 알립니다. 그때까지 찍은 이미지와 판정은 남습니다.
+    </td>
+  </tr>
+</table>
+
+### 카메라 맞추기
+
+검사는 카메라를 맞추는 일에서 시작합니다. 창 위의 「카메라」를 누르고 목록에서 카메라를 체크하면, 그 카메라들의 영상이 한 화면에 나옵니다.
+
+<p align="center">
+  <img src="docs/images/cameras.webp" alt="카메라 네 대의 영상이 한 화면에 나온다. 어두운 카메라의 노출 시간을 늘려 밝게 하고, 이미지가 빠진다는 알림에서 초당 장수를 낮추고, 케이블이 빠졌던 카메라가 다시 이어지고, 검사가 카메라 한 대를 빌려 쓴다" width="100%">
+</p>
+<p align="center"><sub>이것도 프로그램의 실제 화면입니다. 카메라는 가짜이고, 영상에 보이는 부품은 코드로 그린 그림입니다.</sub></p>
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/feature-tune.webp" alt="어두운 영상이 노출 시간을 늘린 뒤 밝아진 모습과, 노출 시간 슬라이더, 밝기 분포" width="100%">
+      <br><b>밝기를 보면서 맞춥니다</b><br>
+      노출 시간, 게인, 화이트 밸런스, 초당 장수를 바꾸면 영상이 바로 따라옵니다. 맞춘 값은 이름을 붙여 저장해 두고 다시 불러옵니다.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/feature-port.webp" alt="한계에 가까워 주황색이 된 네트워크 막대, 이미지 7장을 받지 못했다는 알림, 초당 장수 반으로 낮추기 단추" width="100%">
+      <br><b>네트워크가 넘치면 알립니다</b><br>
+      네트워크 포트마다 받는 양이 보이고, 이미지가 빠지기 시작하면 몇 초 안에 알립니다. 단추 하나로 초당 장수를 반으로 낮춥니다.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/feature-lost.webp" alt="연결이 끊겨 어두워진 영상과, 목록에서 연결 끊김이 연결됨으로 바뀌는 모습" width="100%">
+      <br><b>케이블이 빠져도 이어집니다</b><br>
+      그 카메라만 「연결 끊김」이 되고 나머지 영상은 계속 나옵니다. 다시 꽂으면 맞춰 둔 설정까지 스스로 되돌립니다.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/feature-share.webp" alt="검사 작업 공간이 쓰는 중이라고 적힌 영상, 카메라와 검사를 바꾸는 단추, 그 카메라로 찍은 이미지의 NG 판정" width="100%">
+      <br><b>보던 카메라로 바로 검사합니다</b><br>
+      「검사」로 넘어가 시작하면 보던 카메라를 빌려 찍고, 멈추면 영상으로 돌려줍니다. 카메라를 끊었다 다시 연결하지 않습니다.
     </td>
   </tr>
 </table>
@@ -100,6 +141,11 @@
 
 | 확인한 것 | 결과 |
 |:--|:--|
+| 카메라 네 대의 영상을 17분 동안 함께 보기 | 빠진 이미지 0장. 더 오래 켜 두면 몇 분에 한 장쯤 빠짐 |
+| 보는 중에 케이블을 뽑음 | 5초 뒤 그 카메라만 「연결 끊김」. 다시 꽂으면 설정까지 스스로 이어짐 |
+| 스위치의 케이블을 뽑아 네 대가 함께 끊김 | 다시 꽂으면 네 대가 모두 스스로 돌아옴 |
+| 네트워크를 일부러 넘치게 함 | 1.5~3초 안에 알림 |
+| 네 대를 연결한 채 프로그램을 끔 | 0.7초 만에 카메라의 값을 되돌리고 끝남 |
 | 카메라 두 대(2MP 흑백, 12MP 컬러)로 628장 촬영 | 저장된 파일과 목록의 수가 모두 같음 |
 | 한 장을 찍고 저장하는 시간 | 2MP 0.035초, 12MP 0.28초 |
 | 찍는 중에 케이블을 뽑음 | 7.4초 만에 멈추고 알림. 다시 꽂으면 이어서 찍음 |
@@ -110,15 +156,19 @@
 ## 구조
 
 <p align="center">
-  <img src="docs/images/architecture.webp" alt="안쪽의 usecase와 inspection은 Qt도 카메라도 모른다. 바깥의 screen은 usecase를 부르고, storage, light, camera는 usecase가 정한 인터페이스를 구현한다" width="100%">
+  <img src="docs/images/architecture.webp" alt="안쪽의 cameraUsecase, usecase, inspection은 Qt도 카메라 SDK도 모른다. 바깥의 screen은 안쪽을 부르고, camera, storage, light는 안쪽이 정한 인터페이스를 구현한다" width="100%">
 </p>
 
 판정하는 코드가 화면이나 장비에 기대지 않아서, 카메라 SDK가 없는 컴퓨터에서도 빌드하고 쓸 수 있습니다.
 
-- **테스트 1,187개.** SDK의 인터페이스를 흉내 낸 가짜 카메라로 케이블 빠짐, 응답 없음, 도중의 정지까지 시험합니다.
+- **테스트 2,008개.** SDK의 인터페이스를 흉내 낸 가짜 카메라로 케이블 빠짐, 응답 없음, 도중의 정지까지 시험합니다.
 - **경고 0개.** 컴파일러와 clang-tidy, qmllint를 커밋마다 통과시키고, 메모리와 스레드도 AddressSanitizer와 ThreadSanitizer로 확인합니다.
 
 ## 풀어낸 문제
+
+### 0장 → 95장
+
+**네트워크가 넘쳐 빠진 이미지를 센 수.** 카메라 네 대로 네트워크를 일부러 넘치게 해 보니, 이미지가 빠지는데도 카메라 SDK가 세는 수는 0이었습니다. 버려진 이미지는 컴퓨터에 시작조차 오지 않아서 SDK는 알 길이 없었기 때문입니다. 카메라가 이미지마다 적는 번호의 빈 곳을 세도록 바꾸자, 보내라고 한 장수와 맞았습니다.
 
 ### 18초 → 7.4초
 
@@ -152,11 +202,13 @@ open build/visionInspector/app/VisionInspector.app
 > MVTec AD의 [`metal_nut`](https://www.mvtec.com/research-teaching/datasets/mvtec-ad)을 내려받아 `train/good`으로 기준을 만들고 `test`를 검사하면, 위의 결과를 그대로 볼 수 있습니다.
 
 <details>
-<summary><b>카메라로 찍으려면</b></summary>
+<summary><b>카메라를 쓰려면</b></summary>
 <br>
 
-- Omron Sentech SDK 2.0.1을 설치한 뒤 다시 빌드하면 「실시간 캡처」를 누를 수 있습니다. SDK가 없으면 데이터셋 모드만 있는 프로그램이 됩니다.
+- Omron Sentech SDK 2.0.1을 설치한 뒤 다시 빌드하면 「카메라」와 「실시간 캡처」를 누를 수 있습니다. SDK가 없으면 데이터셋 모드만 있는 프로그램이 됩니다.
 - 처음 켤 때 macOS가 로컬 네트워크를 써도 되는지 묻습니다. 허용한 뒤 「다시 찾기」를 누릅니다.
+- 「카메라」에서 쓸 카메라를 체크하고, 영상을 보면서 밝기를 맞춥니다.
+- 「검사」로 넘어가 「실시간 캡처」를 고르고 「시작」을 누르면, 한 장씩 찍어 판정합니다.
 - 찍은 이미지는 `~/Pictures/SentechExperiments/`에 저장됩니다. 디스크에 100GB 이상 남아 있어야 찍습니다.
 
 </details>
@@ -177,13 +229,13 @@ ctest --test-dir build --output-on-failure
 
 기획부터 설계까지 결정과 그 까닭을 문서로 남겼습니다.
 
-| 문서 | 담은 것 |
-|:--|:--|
-| [기획서](docs/inspection/brief.md) | 무엇을 왜 만드는가, 화면과 흐름 |
-| [동작 명세](docs/inspection/spec.md) | 정상일 때와 문제가 생겼을 때 프로그램이 하는 일 |
-| [검사 방법](docs/inspection/inspection-method.md) | 판정하는 계산과 잰 결과 |
-| [데이터 모델](docs/inspection/data-model.md) | 검사 기준, 설정, 결과, 로그 파일의 형식 |
-| [아키텍처 설계](docs/inspection/architecture-design.md) | 모듈, 인터페이스, 스레드, 그리고 다른 방법을 고르지 않은 까닭 |
+| 담은 것 | 검사 | 카메라 |
+|:--|:-:|:-:|
+| 무엇을 왜 만드는가, 화면과 흐름 | [기획서](docs/inspection/brief.md) | [기획서](docs/camera/brief.md) |
+| 정상일 때와 문제가 생겼을 때 프로그램이 하는 일 | [동작 명세](docs/inspection/spec.md) | [동작 명세](docs/camera/spec.md) |
+| 판정하는 계산과 잰 결과 | [검사 방법](docs/inspection/inspection-method.md) | |
+| 프로그램이 남기는 파일의 형식 | [데이터 모델](docs/inspection/data-model.md) | [데이터 모델](docs/camera/data-model.md) |
+| 모듈, 인터페이스, 스레드, 다른 방법을 고르지 않은 까닭 | [설계](docs/inspection/architecture-design.md) | [설계](docs/camera/architecture-design.md) |
 
 `devices/`에는 카메라 여러 대를 콘솔에서 제어하는 `captureConsole`도 있습니다.
 
