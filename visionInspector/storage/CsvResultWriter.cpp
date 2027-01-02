@@ -12,6 +12,7 @@
 #include <system_error>
 
 #include "AtomicWrite.h"
+#include "CsvText.h"
 #include "FileNames.h"
 #include "IResultWriter.h"
 #include "InspectionItem.h"
@@ -20,7 +21,6 @@
 #include "StorageFailure.h"
 
 // The names and the values are those of docs/inspection/spec.md, section 7.
-static constexpr std::string_view BYTE_ORDER_MARK{"\xEF\xBB\xBF"};
 static constexpr std::string_view COLUMN_NAMES{"number,image,verdict,reason,defect_count,truth,sensitivity,reference\n"};
 
 static std::string_view GetVerdictText(Verdict verdict) noexcept
@@ -60,40 +60,22 @@ static std::string_view GetTruthText(Truth truth) noexcept
     return truth == Truth::Good ? "good" : "defect";
 }
 
-/** @brief Write a value so that all of it stays in one cell. */
-static std::string FormatText(const std::string& sValue)
-{
-    if (sValue.find_first_of(",\"\r\n") == std::string::npos)
-    {
-        return sValue;
-    }
-
-    std::string sQuoted = "\"";
-    for (const char c : sValue)
-    {
-        // Two quotes stand for one inside a value.
-        sQuoted.append(c == '"' ? 2 : 1, c);
-    }
-
-    return sQuoted + '"';
-}
-
 static std::string FormatRow(const ResultRow& row)
 {
     return std::format("{},{},{},{},{},{},{},{}\n",
                        row.number,
-                       FormatText(row.image.string()),
+                       csv::FormatCell(row.image.string()),
                        GetVerdictText(row.verdict),
                        row.reason.transform(GetReasonText).value_or(""),
                        row.defectCount,
                        row.truth.transform(GetTruthText).value_or(""),
                        row.iSensitivity,
-                       FormatText(row.sReferenceName));
+                       csv::FormatCell(row.sReferenceName));
 }
 
 static std::string FormatFile(std::span<const ResultRow> rows)
 {
-    std::string sText{BYTE_ORDER_MARK};
+    std::string sText{csv::BYTE_ORDER_MARK};
     sText += COLUMN_NAMES;
     for (const ResultRow& row : rows)
     {
