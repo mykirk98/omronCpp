@@ -12,6 +12,7 @@ struct LocalTime
     int iMinute = 0;           ///< Minute, from 0 to 59
     int iSecond = 0;           ///< Second, from 0 to 59
     int iUtcOffsetMinutes = 0; ///< Local time minus UTC, in minutes
+    int iMillisecond = 0;      ///< Millisecond, from 0 to 999
 
     bool operator==(const LocalTime&) const = default;
 };

@@ -19,18 +19,20 @@ using testing::Each;
 using testing::Ge;
 using testing::Le;
 
-/** @brief Read the time of the computer in UTC, without the part of a second that `LocalTime` does not have. */
-static std::chrono::sys_seconds ReadUtc()
+using UtcTime = std::chrono::sys_time<std::chrono::milliseconds>;
+
+/** @brief Read the time of the computer in UTC, without the part of a millisecond that `LocalTime` does not have. */
+static UtcTime ReadUtc()
 {
-    return std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
+    return std::chrono::floor<std::chrono::milliseconds>(std::chrono::system_clock::now());
 }
 
 /** @brief Turn a local time back into UTC, or into nothing when a clock on the wall cannot show it. */
-static std::optional<std::chrono::sys_seconds> ToUtc(const LocalTime& time)
+static std::optional<UtcTime> ToUtc(const LocalTime& time)
 {
     const std::chrono::year_month_day day{std::chrono::year{time.iYear}, std::chrono::month{static_cast<unsigned int>(time.iMonth)}, std::chrono::day{static_cast<unsigned int>(time.iDay)}};
-    const std::chrono::hh_mm_ss<std::chrono::seconds> clock{std::chrono::hours{time.iHour} + std::chrono::minutes{time.iMinute} + std::chrono::seconds{time.iSecond}};
-    if (!day.ok() || clock.hours().count() != time.iHour || clock.minutes().count() != time.iMinute || clock.hours() >= std::chrono::days{1})
+    const std::chrono::hh_mm_ss<std::chrono::milliseconds> clock{std::chrono::hours{time.iHour} + std::chrono::minutes{time.iMinute} + std::chrono::seconds{time.iSecond} + std::chrono::milliseconds{time.iMillisecond}};
+    if (!day.ok() || clock.hours().count() != time.iHour || clock.minutes().count() != time.iMinute || clock.seconds().count() != time.iSecond || clock.hours() >= std::chrono::days{1})
     {
         return std::nullopt;
     }
@@ -108,11 +110,11 @@ TEST_P(CSystemClockTest, shouldTellHowFarLocalTimeIsFromUtc)
 
 TEST_P(CSystemClockTest, shouldShowThisMoment)
 {
-    const std::chrono::sys_seconds before = ReadUtc();
+    const UtcTime before = ReadUtc();
     const LocalTime now = m_clock.Now();
-    const std::chrono::sys_seconds after = ReadUtc();
+    const UtcTime after = ReadUtc();
 
-    const std::optional<std::chrono::sys_seconds> utc = ToUtc(now);
+    const std::optional<UtcTime> utc = ToUtc(now);
     ASSERT_TRUE(utc.has_value());
     EXPECT_THAT(*utc, AllOf(Ge(before), Le(after)));
 }
@@ -139,8 +141,9 @@ INSTANTIATE_TEST_SUITE_P(Zones, CSystemClockTest,
 
 TEST(CSystemClockThreadTest, shouldTellTheTimeToSeveralThreadsAtOnce)
 {
-    // All threads read the same time except when the second changes, so only there can one of them get the reading of another.
-    // With this many threads and this much time, a reading that they share is wrong nearly every time.
+    // Down to the second all threads read the same time except when the second changes, so only there can one of them get the
+    // reading of another, or a second and a millisecond that were read apart. With this many threads and this much time, either
+    // mistake shows nearly every time.
     constexpr int THREADS = 64;
     constexpr std::chrono::milliseconds AROUND_THE_CHANGE{50};
     const CTimeZone zone{"<+0545>-5:45"};
@@ -156,8 +159,8 @@ TEST(CSystemClockThreadTest, shouldTellTheTimeToSeveralThreadsAtOnce)
             threads.emplace_back([&] {
                 while (std::chrono::system_clock::now() < change + AROUND_THE_CHANGE)
                 {
-                    const std::chrono::sys_seconds before = ReadUtc();
-                    const std::optional<std::chrono::sys_seconds> utc = ToUtc(clock.Now());
+                    const UtcTime before = ReadUtc();
+                    const std::optional<UtcTime> utc = ToUtc(clock.Now());
                     if (!utc || *utc < before || *utc > ReadUtc())
                     {
                         ++iWrong;

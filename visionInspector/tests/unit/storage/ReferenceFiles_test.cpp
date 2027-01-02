@@ -300,6 +300,20 @@ TEST_F(CReferenceFilesTest, shouldSaveTheTimeWithItsOffset)
     }
 }
 
+TEST_F(CReferenceFilesTest, shouldSaveATimeWithMilliseconds)
+{
+    ReferenceData data = MakeSampleReferenceData("time");
+    data.createdAt = {.iYear = 2026, .iMonth = 12, .iDay = 27, .iHour = 12, .iMinute = 40, .iSecond = 5, .iUtcOffsetMinutes = 540, .iMillisecond = 412};
+
+    const std::expected<void, std::string> saved = Save(MakeReference(data));
+
+    ASSERT_TRUE(saved) << saved.error();
+    const cv::FileStorage file{m_file.string(), cv::FileStorage::READ};
+    EXPECT_EQ(file["created_at"].string(), "2026-12-27T12:40:05+09:00");
+    data.createdAt.iMillisecond = 0;
+    EXPECT_EQ(Load().value().value().GetData().createdAt, data.createdAt);
+}
+
 TEST_F(CReferenceFilesTest, shouldSaveTheValuesOfTheDataModel)
 {
     const ReferenceData data = MakeDifficultData();

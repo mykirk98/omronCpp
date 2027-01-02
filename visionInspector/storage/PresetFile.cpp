@@ -177,6 +177,14 @@ static std::expected<std::vector<CCameraPreset>, std::string> Decode(const QByte
     return DecodePresets(list.toArray());
 }
 
+/** @brief Get the values of a preset as the file keeps them, with the time in whole seconds. */
+static PresetData GetSavedValues(const CCameraPreset& preset)
+{
+    PresetData data = preset.GetData();
+    data.savedAt.iMillisecond = 0;
+    return data;
+}
+
 CPresetFile::CPresetFile(const std::filesystem::path& programFolder)
     : m_file{programFolder / "camera-presets.json"}
 {
@@ -210,7 +218,7 @@ std::expected<void, std::string> CPresetFile::Save(std::span<const CCameraPreset
         return std::unexpected{loadable.error()};
     }
 
-    if (!std::ranges::equal(*loadable, presets))
+    if (!std::ranges::equal(*loadable, presets, {}, &CCameraPreset::GetData, GetSavedValues))
     {
         return std::unexpected{"the presets would not be the same when they are loaded"};
     }
