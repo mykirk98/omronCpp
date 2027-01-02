@@ -1,5 +1,7 @@
 #include "CameraEvents.h"
 
+#include <cstddef>
+#include <filesystem>
 #include <functional>
 #include <optional>
 #include <string>
@@ -13,6 +15,7 @@
 #include "CameraNotice.h"
 #include "CameraRow.h"
 #include "CameraSettings.h"
+#include "SyncSet.h"
 
 void CCameraEvents::OnRosterChanged(const std::vector<CameraRow>& rows, const std::optional<std::string>& selectedSerialNumber)
 {
@@ -32,6 +35,21 @@ void CCameraEvents::OnStats(const std::vector<CameraStats>& cameras, const std::
 void CCameraEvents::OnBrightness(const std::optional<CameraBrightness>& brightness)
 {
     QueueOnScreen([this, brightness] { emit BrightnessChanged(brightness); });
+}
+
+void CCameraEvents::OnCaptureChanged(const std::optional<size_t>& capturingSetNumber)
+{
+    QueueOnScreen([this, capturingSetNumber] { emit CaptureChanged(capturingSetNumber); });
+}
+
+void CCameraEvents::OnSetsCleared(const std::filesystem::path& folder)
+{
+    QueueOnScreen([this, folder] { emit SetsCleared(folder); });
+}
+
+void CCameraEvents::OnSetAdded(const SyncSet& set)
+{
+    QueueOnScreen([this, set] { emit SetAdded(set); });
 }
 
 void CCameraEvents::OnNoticeChanged(const std::optional<CameraNotice>& notice)

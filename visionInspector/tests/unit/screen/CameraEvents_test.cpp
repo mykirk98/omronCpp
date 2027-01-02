@@ -1,9 +1,12 @@
 #include "CameraEvents.h"
 
+#include <cstddef>
+#include <filesystem>
 #include <functional>
 #include <optional>
 #include <string>
 #include <thread>
+#include <variant>
 #include <vector>
 
 #include <QCoreApplication>
@@ -18,6 +21,7 @@
 #include "CameraRow.h"
 #include "CameraSettings.h"
 #include "CameraStatus.h"
+#include "SyncSet.h"
 
 using testing::AllOf;
 using testing::ElementsAre;
@@ -29,6 +33,7 @@ using testing::VariantWith;
 
 static const CameraDescriptor CAMERA{.sSerialNumber = "SERIAL1", .sModelName = "MODEL1", .sTableName = "Camera 1"};
 static const CameraDescriptor OTHER_CAMERA{.sSerialNumber = "SERIAL2", .sModelName = "MODEL2", .sTableName = ""};
+static const std::filesystem::path FOLDER = "/images/2026-12-29_14-03-26";
 
 /** @brief Do something on a thread of its own while the thread of the window does nothing but wait for its end. */
 static void RunOnOtherThread(const std::function<void()>& run)
@@ -43,6 +48,15 @@ static CameraSettings MakeSettings(double exposure)
                           .gain = {.value = 6.0, .minimum = 0.0, .maximum = 24.0},
                           .frameRate = {.value = 3.0, .minimum = 0.5, .maximum = 12.5},
                           .balance = std::nullopt};
+}
+
+/** @brief Make a set with an image of one camera and none of the other. */
+static SyncSet MakeSet(size_t number)
+{
+    return SyncSet{.number = number,
+                   .requestedAt = {.iYear = 2026, .iMonth = 12, .iDay = 29, .iHour = 14, .iMinute = 3, .iSecond = 26, .iUtcOffsetMinutes = 540, .iMillisecond = 412},
+                   .shots = {{.camera = CAMERA, .image = FOLDER / "Camera 1" / "SERIAL1-001.bmp", .missing = std::nullopt, .clockNumber = 1, .cameraTimeNs = 1'798'866'206'412'345'601, .exposureMs = 9.5, .gainDb = 6.0},
+                             {.camera = OTHER_CAMERA, .image = {}, .missing = MissingReason::NotConnected, .clockNumber = std::nullopt, .cameraTimeNs = std::nullopt, .exposureMs = std::nullopt, .gainDb = std::nullopt}}};
 }
 
 /** @brief A window that hears of the camera workspace. */
@@ -71,6 +85,9 @@ protected:
         std::vector<PortLoad> ports;
     };
 
+    /** @brief What a signal about the sets told: the number of the set being captured, the new folder, or the new set. */
+    using SetEvent = std::variant<std::optional<size_t>, std::filesystem::path, SyncSet>;
+
     CCameraEventsTest()
     {
         // Without a receiver, the functions run on the thread that emits the signal.
@@ -90,6 +107,18 @@ protected:
             ExpectScreenThread();
             m_brightness.push_back(brightness);
         });
+        QObject::connect(&m_events, &CCameraEvents::CaptureChanged, [this](const std::optional<size_t>& capturingSetNumber) {
+            ExpectScreenThread();
+            m_setEvents.emplace_back(capturingSetNumber);
+        });
+        QObject::connect(&m_events, &CCameraEvents::SetsCleared, [this](const std::filesystem::path& folder) {
+            ExpectScreenThread();
+            m_setEvents.emplace_back(folder);
+        });
+        QObject::connect(&m_events, &CCameraEvents::SetAdded, [this](const SyncSet& set) {
+            ExpectScreenThread();
+            m_setEvents.emplace_back(set);
+        });
         QObject::connect(&m_events, &CCameraEvents::NoticeChanged, [this](const std::optional<CameraNotice>& notice) {
             ExpectScreenThread();
             m_notices.push_back(notice);
@@ -101,6 +130,7 @@ protected:
     std::vector<Settings> m_settings;
     std::vector<Stats> m_stats;
     std::vector<std::optional<CameraBrightness>> m_brightness;
+    std::vector<SetEvent> m_setEvents; ///< In the order in which the signals came
     std::vector<std::optional<CameraNotice>> m_notices;
 
 private:
@@ -175,6 +205,51 @@ TEST_F(CCameraEventsTest, shouldTellTheBrightnessOnTheThreadOfTheWindow)
     EXPECT_THAT(m_brightness, ElementsAre(Optional(AllOf(Field(&CameraBrightness::sSerialNumber, CAMERA.sSerialNumber),
                                                          Field(&CameraBrightness::brightness, AllOf(Field(&Brightness::shares, brightness.shares), Field(&Brightness::clippedShare, brightness.clippedShare))))),
                                           Eq(std::nullopt)));
+}
+
+TEST_F(CCameraEventsTest, shouldTellWhichSetIsCapturedOnTheThreadOfTheWindow)
+{
+    RunOnOtherThread([&] {
+        m_events.OnCaptureChanged(3);
+        m_events.OnCaptureChanged(std::nullopt);
+    });
+    EXPECT_THAT(m_setEvents, IsEmpty());
+
+    QCoreApplication::processEvents();
+    EXPECT_THAT(m_setEvents, ElementsAre(VariantWith<std::optional<size_t>>(Optional(3)), VariantWith<std::optional<size_t>>(Eq(std::nullopt))));
+}
+
+TEST_F(CCameraEventsTest, shouldTellTheNewFolderOnTheThreadOfTheWindow)
+{
+    RunOnOtherThread([&] { m_events.OnSetsCleared(FOLDER); });
+    EXPECT_THAT(m_setEvents, IsEmpty());
+
+    QCoreApplication::processEvents();
+    EXPECT_THAT(m_setEvents, ElementsAre(VariantWith<std::filesystem::path>(FOLDER)));
+}
+
+TEST_F(CCameraEventsTest, shouldTellTheNewSetOnTheThreadOfTheWindow)
+{
+    RunOnOtherThread([&] { m_events.OnSetAdded(MakeSet(3)); });
+    EXPECT_THAT(m_setEvents, IsEmpty());
+
+    QCoreApplication::processEvents();
+    EXPECT_THAT(m_setEvents, ElementsAre(VariantWith<SyncSet>(MakeSet(3))));
+}
+
+TEST_F(CCameraEventsTest, shouldTellACaptureInItsOrderAfterTheWindowWasBusy)
+{
+    // One thread takes the request, another one captures.
+    RunOnOtherThread([&] { m_events.OnCaptureChanged(1); });
+    RunOnOtherThread([&] {
+        m_events.OnSetsCleared(FOLDER);
+        m_events.OnSetAdded(MakeSet(1));
+        m_events.OnCaptureChanged(std::nullopt);
+    });
+
+    QCoreApplication::processEvents();
+
+    EXPECT_THAT(m_setEvents, ElementsAre(VariantWith<std::optional<size_t>>(Optional(1)), VariantWith<std::filesystem::path>(FOLDER), VariantWith<SyncSet>(MakeSet(1)), VariantWith<std::optional<size_t>>(Eq(std::nullopt))));
 }
 
 TEST_F(CCameraEventsTest, shouldTellTheNoticeOnTheThreadOfTheWindow)
