@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <format>
 #include <functional>
 #include <map>
 #include <optional>
@@ -25,6 +26,7 @@
 #include <opencv2/core.hpp>
 
 #include "Brightness.h"
+#include "CameraDescriptor.h"
 #include "CameraFormat.h"
 #include "CameraFrame.h"
 #include "CameraNotice.h"
@@ -32,6 +34,8 @@
 #include "CameraSettings.h"
 #include "CameraViewModel.h"
 #include "CheckedCamera.h"
+#include "FakeCameraNetwork.h"
+#include "FakeImageReader.h"
 #include "FakeLiveCamera.h"
 #include "ICameraGateway.h"
 #include "IClock.h"
@@ -39,6 +43,8 @@
 #include "LocalTime.h"
 #include "NetworkSurvey.h"
 #include "NutImage.h"
+#include "SetListModel.h"
+#include "SyncSet.h"
 
 using namespace Qt::StringLiterals;
 using std::chrono::milliseconds;
@@ -56,6 +62,21 @@ static const QString COLOR = u"SERIAL3"_s;
 static const QString GREY = u"SERIAL5"_s;
 static const QString LARGE = u"SERIAL6"_s;
 static const std::string USED_ELSEWHERE = "SERIAL9";
+
+static const std::filesystem::path SET_FOLDER = "/captures/2026-12-29_14-03-11";
+
+/**
+ * @brief How a set for the tests of the list and the images looks.
+ */
+enum class SetKind
+{
+    Good,       ///< The cameras captured almost together
+    Missing,    ///< The third camera was not connected
+    Unmeasured, ///< The third camera followed no clock
+    Late,       ///< The third camera captured too late
+    Split,      ///< All cameras but the first two followed another clock
+    Broken      ///< The image of the third camera cannot be read any more
+};
 
 void WaitOnScreen(const std::function<bool()>& isTrue, const char* pszGoal)
 {
@@ -79,6 +100,21 @@ std::optional<MockupState> FindMockupState(const QString& name)
     };
     const auto found = states.find(name);
     return found == states.end() ? std::nullopt : std::optional{found->second};
+}
+
+/** @brief Look up a kind of set by the name that the QML tests give it. */
+static std::optional<SetKind> FindSetKind(const QString& name)
+{
+    static const std::map<QString, SetKind> kinds{
+        {u"good"_s, SetKind::Good},
+        {u"missing"_s, SetKind::Missing},
+        {u"unmeasured"_s, SetKind::Unmeasured},
+        {u"late"_s, SetKind::Late},
+        {u"split"_s, SetKind::Split},
+        {u"broken"_s, SetKind::Broken},
+    };
+    const auto found = kinds.find(name);
+    return found == kinds.end() ? std::nullopt : std::optional{found->second};
 }
 
 /** @brief Draw what a camera sees, which is a nut that is turned in another way for each camera. */
@@ -129,6 +165,66 @@ static std::vector<CCameraPreset> MakePresets()
     return presets;
 }
 
+/** @brief Find every camera in the order of the list. */
+static std::vector<FoundCamera> GetSortedCameras()
+{
+    std::vector<FoundCamera> cameras = CFakeCameraNetwork::GetSurvey().cameras;
+    std::ranges::sort(cameras, {}, [](const FoundCamera& found) { return found.camera.sSerialNumber; });
+    return cameras;
+}
+
+/** @brief Tell the shape and the colors of the images of a camera, which the camera itself tells only while it is connected. */
+static const CameraFormat& GetSetFormat(const CameraDescriptor& camera)
+{
+    static const std::map<std::string, CameraFormat> formats{
+        {"MODEL-1M", {.iWidth = 1440, .iHeight = 1080, .kind = PixelKind::Mono8}},
+        {"MODEL-5M", {.iWidth = 2448, .iHeight = 2048, .kind = PixelKind::Mono8}},
+        {"MODEL-5C", {.iWidth = 2448, .iHeight = 2048, .kind = PixelKind::Bayer8}},
+        {"MODEL-12C", {.iWidth = 4096, .iHeight = 3000, .kind = PixelKind::Bayer8}},
+    };
+    return formats.at(camera.sModelName);
+}
+
+/** @brief Make the time of a set, which is the one of the mockup for the third set. */
+static LocalTime GetSetTime(size_t number)
+{
+    constexpr size_t SECONDS_PER_MINUTE = 60;
+    const size_t second = 12 + 7 * (number - 1);
+    return {.iYear = 2026, .iMonth = 12, .iDay = 29, .iHour = 14, .iMinute = 3 + static_cast<int>(second / SECONDS_PER_MINUTE), .iSecond = static_cast<int>(second % SECONDS_PER_MINUTE), .iUtcOffsetMinutes = 540, .iMillisecond = 412};
+}
+
+/** @brief Make a set in which every second camera captured 0.34 ms after the others. */
+static SyncSet MakeSet(size_t number, const std::vector<FoundCamera>& cameras, SetKind kind)
+{
+    constexpr double EXPOSURE_MS = 8.0;
+    constexpr int64_t EXPOSURE_END_NS = 1'798'866'206'420'345'601;
+    constexpr int64_t SPREAD_NS = 340'000;
+
+    SyncSet set{.number = number, .requestedAt = GetSetTime(number), .shots = {}};
+    for (const FoundCamera& found : cameras)
+    {
+        const size_t index = set.shots.size();
+        const std::filesystem::path file = SET_FOLDER / GetCameraName(found.camera) / std::format("{}-{}.bmp", found.camera.sSerialNumber, number);
+        set.shots.push_back({.camera = found.camera, .image = file, .missing = std::nullopt, .clockNumber = kind == SetKind::Split && index >= 2 ? 2 : 1, .cameraTimeNs = EXPOSURE_END_NS + (index % 2 == 0 ? 0 : SPREAD_NS), .exposureMs = EXPOSURE_MS, .gainDb = 0.0});
+    }
+
+    if (kind == SetKind::Missing)
+    {
+        set.shots.at(2) = {.camera = cameras.at(2).camera, .image = {}, .missing = MissingReason::NotConnected, .clockNumber = std::nullopt, .cameraTimeNs = std::nullopt, .exposureMs = std::nullopt, .gainDb = std::nullopt};
+    }
+    else if (kind == SetKind::Unmeasured)
+    {
+        set.shots.at(2).clockNumber.reset();
+        set.shots.at(2).cameraTimeNs.reset();
+    }
+    else if (kind == SetKind::Late)
+    {
+        set.shots.at(2).cameraTimeNs = EXPOSURE_END_NS + 1'200'000;
+    }
+
+    return set;
+}
+
 /** @brief Change the value of a setting, but not its range, as if another program had done it. */
 static void ChangeValue(CFakeLiveCamera& camera, CameraSetting setting, double value)
 {
@@ -137,8 +233,9 @@ static void ChangeValue(CFakeLiveCamera& camera, CameraSetting setting, double v
     camera.SetValue(setting, changed);
 }
 
-CCameraWorkspaceSetup::CCameraWorkspaceSetup(const IClock& clock, ILogger& logger, const std::filesystem::path& logFile)
-    : m_logFile{logFile},
+CCameraWorkspaceSetup::CCameraWorkspaceSetup(const IClock& clock, ILogger& logger, CFakeImageReader& imageFiles, const std::filesystem::path& logFile)
+    : m_imageFiles{imageFiles},
+      m_logFile{logFile},
       m_notices{m_events, logger},
       m_link{m_roster, m_notices, m_network, {.settings = m_events, .frames = m_frames}, logger},
       m_tuning{m_roster, m_presets, m_notices, clock, logger},
@@ -170,6 +267,11 @@ ICameraGateway& CCameraWorkspaceSetup::GetGateway() noexcept
 CCameraDeskViewModel* CCameraWorkspaceSetup::GetDesk() noexcept
 {
     return m_desk ? &*m_desk : nullptr;
+}
+
+CSetListModel* CCameraWorkspaceSetup::GetSets() noexcept
+{
+    return &m_sets;
 }
 
 void CCameraWorkspaceSetup::PrepareState(MockupState state)
@@ -345,6 +447,42 @@ QVariantMap CCameraWorkspaceSetup::GetValues(const QString& serial)
     };
 }
 
+void CCameraWorkspaceSetup::AddSet(const QString& kind)
+{
+    const std::optional<SetKind> wanted = FindSetKind(kind);
+    if (!QTest::qVerify(wanted.has_value(), "there is a set of this kind", qPrintable(kind), __FILE__, __LINE__))
+    {
+        return;
+    }
+
+    std::vector<FoundCamera> cameras = GetSortedCameras();
+    std::erase_if(cameras, [](const FoundCamera& found) { return !QStringList{SMALL, COLOR, GREY, LARGE}.contains(QString::fromStdString(found.camera.sSerialNumber)); });
+    FinishCapture(cameras, *wanted);
+}
+
+void CCameraWorkspaceSetup::AddSetOf(int iCameraCount)
+{
+    std::vector<FoundCamera> cameras = GetSortedCameras();
+    cameras.resize(static_cast<size_t>(iCameraCount));
+    FinishCapture(cameras, SetKind::Good);
+}
+
+void CCameraWorkspaceSetup::AddSets(int iCount)
+{
+    for (int iAdded = 0; iAdded < iCount; ++iAdded)
+    {
+        AddSet(u"good"_s);
+    }
+}
+
+void CCameraWorkspaceSetup::ClearSets()
+{
+    m_events.OnCaptureChanged(1);
+    m_events.OnSetsCleared(SET_FOLDER);
+    m_events.OnCaptureChanged(std::nullopt);
+    QCoreApplication::sendPostedEvents(&m_events, QEvent::MetaCall);
+}
+
 void CCameraWorkspaceSetup::ShowRows(const std::vector<CameraRow>& rows)
 {
     m_rows = rows;
@@ -445,4 +583,42 @@ bool CCameraWorkspaceSetup::HasStatus(const QString& serial, CameraStatus status
 double CCameraWorkspaceSetup::GetFrameRate(const std::string& sSerialNumber)
 {
     return m_network.GetCamera(sSerialNumber).GetValue(CameraSetting::FrameRate).value;
+}
+
+void CCameraWorkspaceSetup::FinishCapture(const std::vector<FoundCamera>& cameras, SetKind kind)
+{
+    const SyncSet set = MakeSet(static_cast<size_t>(m_sets.rowCount()) + 1, cameras, kind);
+    for (size_t index = 0; index < cameras.size(); ++index)
+    {
+        if (!set.shots[index].missing)
+        {
+            m_imageFiles.SetImage(set.shots[index].image, GetSetImage(cameras[index]));
+        }
+    }
+    if (kind == SetKind::Broken)
+    {
+        m_imageFiles.RemoveImage(set.shots.at(2).image);
+    }
+
+    m_events.OnCaptureChanged(set.number);
+    if (set.number == 1)
+    {
+        m_events.OnSetsCleared(SET_FOLDER);
+    }
+    m_events.OnSetAdded(set);
+    m_events.OnCaptureChanged(std::nullopt);
+    QCoreApplication::sendPostedEvents(&m_events, QEvent::MetaCall);
+}
+
+const cv::Mat& CCameraWorkspaceSetup::GetSetImage(const FoundCamera& found)
+{
+    const std::string& sSerialNumber = found.camera.sSerialNumber;
+    cv::Mat& image = m_setImages[sSerialNumber];
+    if (image.empty())
+    {
+        image = DrawView(sSerialNumber, GetSetFormat(found.camera));
+        cv::add(image, cv::Scalar::all(SET_BRIGHTNESS_STEP * (sSerialNumber.back() - '1')), image);
+    }
+
+    return image;
 }

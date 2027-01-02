@@ -733,7 +733,7 @@ QVariantMap CScreenTestSetup::StartCameraProgram(const QString& state)
     const bool bInspecting = wanted == MockupState::Inspecting;
     const Settings settings{.mode = bInspecting ? Mode::Live : Mode::Dataset, .datasetFolder = std::nullopt, .cameraSerial = std::nullopt, .sensitivity = {}, .workspace = Workspace::Camera};
 
-    std::unique_ptr<CCameraWorkspaceSetup> pCameraWorkspace = std::make_unique<CCameraWorkspaceSetup>(m_clock, m_logger, LOG_FILE);
+    std::unique_ptr<CCameraWorkspaceSetup> pCameraWorkspace = std::make_unique<CCameraWorkspaceSetup>(m_clock, m_logger, m_reader, LOG_FILE);
     pCameraWorkspace->PrepareState(*wanted);
     PrepareCameras(pCameraWorkspace->GetNetwork());
     ReplaceProgram(std::move(pCameraWorkspace), settings, {}, bInspecting ? "금속 너트 (카메라)" : "", true);

@@ -32,13 +32,17 @@
 #include "FrameRouter.h"
 #include "JobThread.h"
 #include "PresetShelf.h"
+#include "SetListModel.h"
 #include "SharedCameraGateway.h"
 #include "VideoCellModel.h"
 
 class CCameraViewModel;
+class CFakeImageReader;
 class ICameraGateway;
 class IClock;
 class ILogger;
+enum class SetKind;
+struct FoundCamera;
 
 /**
  * @brief Let the window and the jobs behind it go on until something is true, or fail the QML test that runs.
@@ -70,6 +74,8 @@ enum class MockupState
 
 // The cameras are those of `CFakeCameraNetwork`. The four that stand for the ones of the mockup share port 1: `SERIAL1` (`1MP_1`, grey), `SERIAL3` (`5MP_1`, color),
 // `SERIAL5` (`5MP_10`, grey) and `SERIAL6` (`12MP_1`, color). Another program uses `SERIAL9`. Every model has two presets, except for that of `SERIAL3` and `SERIAL4`, which has none.
+// The sets that `AddSet` and the functions after it add come from no camera. They tell the window what a capture tells it, and the same four cameras are in them unless a function says otherwise,
+// also when those are not connected. An image of a set has the shape that its camera gives it and is brighter than that of the camera before, at the edges by `SET_BRIGHTNESS_STEP`.
 
 /**
  * @brief The camera workspace of a program over nine cameras in memory, put together as `main.cpp` does, whose connected cameras send images all the time. The QML tests know it as `setup.cameraWorkspace` and name the cameras by their serial numbers, and each function that they can call returns when the window can show what came of it.
@@ -77,14 +83,18 @@ enum class MockupState
 class CCameraWorkspaceSetup final : public QObject
 {
     Q_OBJECT
+    Q_PROPERTY(CSetListModel* sets READ GetSets CONSTANT)
 
 public:
+    static constexpr int SET_BRIGHTNESS_STEP = 12; ///< How much brighter than `SERIAL1` the image of `SERIAL2` in a set is, and so on, in gray levels
+
     /**
      * @param clock Tells when a preset is saved; must outlive this object.
      * @param logger Gets the log; must outlive this object.
+     * @param imageFiles What `image://inspection/…` shows, which gets the images of the sets; must outlive this object.
      * @param logFile Full path of the log file that the notices name.
      */
-    CCameraWorkspaceSetup(const IClock& clock, ILogger& logger, const std::filesystem::path& logFile);
+    CCameraWorkspaceSetup(const IClock& clock, ILogger& logger, CFakeImageReader& imageFiles, const std::filesystem::path& logFile);
 
     /**
      * @brief Get the cameras, to set where the program has to wait for them.
@@ -103,6 +113,12 @@ public:
      * @return The view model, or `nullptr` before `StartUp` and after `FinishShutdown`.
      */
     [[nodiscard]] CCameraDeskViewModel* GetDesk() noexcept;
+
+    /**
+     * @brief Get the list of the sets, which the functions below fill.
+     * @return The one list of this workspace.
+     */
+    [[nodiscard]] CSetListModel* GetSets() noexcept;
 
     /**
      * @brief Give the cameras the values that they have in a state of the mockup, before a program searches for them.
@@ -191,6 +207,29 @@ public:
      */
     Q_INVOKABLE [[nodiscard]] QVariantMap GetValues(const QString& serial);
 
+    /**
+     * @brief Add the next set to the list and let its capture end, where the third set is from 14:03:26.412 and every other one 7 s after the one before.
+     * @param kind `good` with a spread of 0.34 ms, or the same with a third camera that is different: `missing` without one, `unmeasured` as it followed no clock, `late` with a spread of 1.20 ms, or `broken` with an image that cannot be read; or `split` with the last two cameras on another clock.
+     */
+    Q_INVOKABLE void AddSet(const QString& kind);
+
+    /**
+     * @brief Add the next set as `AddSet` does, which is a good one of another number of cameras.
+     * @param iCameraCount Number of cameras from 1 to 9, which are the first ones of the list; the spread of a single one cannot be measured.
+     */
+    Q_INVOKABLE void AddSetOf(int iCameraCount);
+
+    /**
+     * @brief Add good sets one after the other as `AddSet` does.
+     * @param iCount Number of sets to add.
+     */
+    Q_INVOKABLE void AddSets(int iCount);
+
+    /**
+     * @brief Let a capture begin a new folder and give no set, so that the list is empty and the next set is the first one again.
+     */
+    Q_INVOKABLE void ClearSets();
+
 private:
     /** @brief The images that a camera sends. */
     struct Stream
@@ -227,6 +266,13 @@ private:
     /** @brief Read how many images per second a camera sends. */
     [[nodiscard]] double GetFrameRate(const std::string& sSerialNumber);
 
+    /** @brief Let the window hear of a capture that saves the next set, from its request to its end. */
+    void FinishCapture(const std::vector<FoundCamera>& cameras, SetKind kind);
+
+    /** @brief Get what a camera captures in every set, which is drawn only once. */
+    [[nodiscard]] const cv::Mat& GetSetImage(const FoundCamera& found);
+
+    CFakeImageReader& m_imageFiles;
     const std::filesystem::path m_logFile;
 
     // Each member uses only those above it, which therefore live longer.
@@ -246,6 +292,7 @@ private:
     CCameraListModel m_list{m_events};
     CVideoCellModel m_cells{m_events, m_frames};
     CCameraSettingsViewModel m_settings;
+    CSetListModel m_sets{m_events};
     CCameraNoticeViewModel m_notice{m_events};
     std::optional<CCameraDeskViewModel> m_desk;
     CCameraViewModel* m_pCameras = nullptr; ///< Of the program, or `nullptr` before `StartUp`
@@ -254,5 +301,6 @@ private:
     std::vector<CameraStats> m_stats; ///< What the window knows about the images of the connected cameras
     int m_iLooks = 0;                 ///< How often it was told that
     std::map<std::string, Stream> m_streams;
+    std::map<std::string, cv::Mat> m_setImages; ///< By the serial numbers of the cameras
     QTimer m_imageTimer;
 };
