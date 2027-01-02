@@ -1,7 +1,7 @@
 # Vision Inspection Automation - Project Guide
 
 ## Project Overview
-A machine vision system that manages multiple GigE cameras for real-time control and image capture, and VisionInspector, a desktop program that finds defects of parts in images. Its window has two workspaces. The inspection workspace inspects the image files of a folder (dataset mode), or images that it captures with one of the cameras (live mode). The camera workspace shows the video of several cameras at once and changes their settings.
+A machine vision system that manages multiple GigE cameras for real-time control and image capture, and VisionInspector, a desktop program that finds defects of parts in images. Its window has two workspaces. The inspection workspace inspects the image files of a folder (dataset mode), or images that it captures with one of the cameras (live mode). The camera workspace shows the video of several cameras at once, changes their settings and captures one image with each of them at the same moment.
 
 ## Tech Stack
 - **C++23**, built with CMake 3.25+ and Apple clang on macOS

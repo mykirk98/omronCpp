@@ -54,11 +54,13 @@ visionInspector/
 │   ├── CameraLink.h/.cpp           체크, 연결, 끊기, 다시 연결 (명세 3.2~3.4, 9.3)
 │   ├── CameraTuning.h/.cpp         값 바꾸기, 화이트 밸런스, 저장한 설정 (명세 4.3의 4, 5.1~5.3)
 │   ├── CameraWatch.h/.cpp          받은 초당 장수, 받지 못한 장수, 끊김, 밝기 분포, 포트의 받는 양 (명세 3.4의 1, 4.3, 5.4)
-│   ├── SetCapture.h/.cpp           동시 촬영과 묶음 목록 (명세 6절)
+│   ├── SetCapture.h/.cpp           동시 촬영 (명세 6절)
 │   └── SharedCameraGateway.h/.cpp  검사 작업 공간이 카메라를 찾고 넘겨받는 길 (명세 3.1의 2, 7절)
 ├── storage/
 │   ├── PresetFile.h/.cpp           새로. camera-presets.json (데이터 모델 3절)
+│   ├── ReferenceFiles.cpp          바뀜. 쓴 것을 다시 읽어 견줄 때 시각은 파일에 적는 초까지만 본다. PresetFile도 그렇다
 │   ├── SetRecordFile.h/.cpp        새로. sets.csv (명세 6.5, 데이터 모델 4절)
+│   ├── CsvText.h/.cpp              새로. CSV의 칸 하나를 쓰는 방법. 검사 결과와 묶음 기록이 함께 쓴다
 │   ├── CaptureStore.h/.cpp         바뀜. 묶음의 폴더
 │   └── SettingsFile.h/.cpp         바뀜. workspace
 ├── system/
@@ -79,6 +81,7 @@ visionInspector/
 │   ├── SetListModel.h/.cpp         새로. 묶음 목록과, 보고 있는 묶음
 │   ├── CameraNoticeViewModel.h/.cpp    새로. 카메라 작업 공간의 알림 문구와 단추
 │   ├── SettingText.h/.cpp          새로. 설정의 이름과 값의 글. 설정 칸과 알림이 함께 쓴다
+│   ├── SetText.h/.cpp              새로. 묶음 번호의 글. 묶음 목록, 상태 줄, 알림이 함께 쓴다
 │   ├── NoticeText.h/.cpp           새로. 두 작업 공간의 알림이 함께 쓰는 문구와 단추 이름
 │   ├── CameraViewModel.h/.cpp, InspectorViewModel.h/.cpp   바뀜 (「공개 인터페이스」)
 │   └── qml/                        새로: WorkspaceSwitch, InspectWorkspace, CameraWorkspace, CameraToolBar, CameraList,
@@ -130,6 +133,7 @@ visionInspector/
 | `camera/CameraInfo.h` | `CameraInfo`에 포트와 사용 중을 더한다. `NetworkPort`를 더한다 |
 | `camera/CameraValue.h`, `camera/GrabbedFrame.h` | 새로. SDK 헤더를 포함하지 않는 값 형식 |
 | `camera/LinkSpeed.h/.cpp` | 새로. 포트의 연결 속도를 macOS에서 읽는다 |
+| `camera/SignalKeys.h` | 새로. 동시 촬영 신호의 키 셋의 값. 카메라에 넣는 `CCameraConnection`과 포트에 넣는 `CCameraHub`가 함께 쓴다 |
 | `camera/GigECamera.h/.cpp` | 소프트웨어 트리거로 바꾸지 않고 연결만 하는 `Connect`, 받은 버퍼를 큐 대신 함수로 넘기는 길, 연결을 내주는 함수를 더한다. 있던 함수의 약속은 그대로다 |
 | `tests/unit/camera/` | `FakeCamera`에 값의 노드, 이어서 보내는 이미지, 응답하지 않는 카메라, 포트의 신호, 쓰기만 되는 키를 포함한 신호의 키, 시계를 맞추는 기능과 맞춘 시계를 더한다. `CameraHub_test.cpp`, `LinkSpeed_test.cpp`를 더하고 `CameraFinder_test.cpp`는 그 안으로 옮긴다. `CameraConnection_test.cpp`는 새 약속에 맞춘다 |
 | `CMakeLists.txt` | 새 소스와 테스트. 손으로 적는 목록이다(`devices/CMakeLists.txt:82-91`) |
@@ -251,6 +255,7 @@ app ────┤              │         (screen, storage는 usecase도 향�
 | SDK의 스레드 | 카메라 SDK | 받은 장을 `cv::Mat`으로 바꾸고 `CFrameFeed::Accept`와 `IFrameObserver::OnFrame`을 부르는 데까지 |
 | 그리기 스레드 | Qt Quick | `CVideoItem::updatePaintNode` |
 | 끌 때만 | `CCameraLink::CloseAll` | 카메라마다 스레드 하나로 값을 되돌리고 끊는다 |
+| 묶음을 찍을 때만 | `CSetCapture::Run` | 카메라마다 스레드 하나로 촬영 방식을 바꾸고 되돌린다. 연결 스레드가 모두 끝나기를 기다린다 |
 
 **두 스레드로 나눈 까닭**
 
@@ -270,12 +275,12 @@ app ────┤              │         (screen, storage는 usecase도 향�
 - 포트의 일을 한 잠금으로 묶는 까닭: 연결은 포트의 노드맵에서 `DeviceSelector`를 바꿔 가며 카메라를 고른다(`devices/camera/GigEUtil.cpp:42-43`, `:95-101`). 두 연결이나 연결과 찾기가 함께 돌면 서로의 선택을 바꾼다.
 - **가정 8**(명세 13.1의 8): 서로 다른 카메라의 SDK 함수는 서로 다른 스레드에서 함께 불러도 된다. 확인했다. 한 대를 끊고 연결하는 동안 다른 세 대의 값을 666번 읽고 썼고, 실패가 없었고 가장 길게 39ms였다. 네 대를 네 스레드에서 함께 끊는 것도 됐다. 명세 2의 2(검사가 도는 동안의 카메라 작업 공간), 3.2의 2(연결하는 동안의 설정), 9.3의 2(5초 안에 끄기)가 이것에 기댄다.
 - 연결 끊김은 SDK의 사건(`EventDeviceLost`, `IStDevice::IsDeviceLost`)으로 알지 않는다. 명세 3.4의 1이 "5초 동안 영상이 오지 않으면"으로 정했으므로 `CCameraWatch`가 `CFrameFeed`의 마지막으로 받은 때를 본다. 규칙이 한 곳에 있고 가짜 카메라로 테스트된다.
-- SDK 밖에서 두 스레드가 함께 부르는 것은 `ICaptureStore`의 구현이다. 작업 스레드의 `CLiveCapture`와 연결 스레드의 `CSetCapture`가 부른다. `CCaptureStore`가 가진 것은 생성자에서 받은 폴더 하나뿐이고 바뀌는 상태가 없으므로(`visionInspector/storage/CaptureStore.h:34`) 함께 불러도 된다. 두 스레드가 같은 초에 새 시각 폴더를 만들면 늦은 쪽은 그 폴더를 함께 쓰지 않고 실패를 돌려받고(`visionInspector/storage/CaptureStore.cpp:35-46`), 저장하지 못했다고 알린다. `CreateSetFolder`도 같은 방법으로 시각 폴더를 만들어 이 약속을 지킨다.
+- SDK 밖에서 두 스레드가 함께 부르는 것은 `ICaptureStore`의 구현이다. 작업 스레드의 `CLiveCapture`와 연결 스레드의 `CSetCapture`가 부른다. `CCaptureStore`가 가진 것은 생성자에서 받은 폴더 하나뿐이고 바뀌는 상태가 없으므로(`visionInspector/storage/CaptureStore.h:37`) 함께 불러도 된다. 두 스레드가 같은 초에 새 시각 폴더를 만들면 늦은 쪽은 그 폴더를 함께 쓰지 않고 실패를 돌려받고(`visionInspector/storage/CaptureStore.cpp:36-47`), 저장하지 못했다고 알린다. `CreateSetFolder`도 같은 방법으로 시각 폴더를 만들어 이 약속을 지킨다.
 
 **시간으로 일어나는 일**
 
 - `screen/CCameraDeskViewModel`의 타이머가 0.25초마다 카메라 스레드에 `CCameraWatch::Tick(지금)`을, 연결 스레드에 `CCameraLink::SettleNext(지금, 토큰)`을 넣는다. 「지금」은 그 작업이 돌기 시작한 때다. 앞에 넣은 것이 아직 돌지 않았으면 넣지 않는다. `SettleNext`는 체크나 체크 풀기를 넣은 뒤에도 넣고, true를 돌려주면 다시 넣는다.
-- 지금 시각(`std::chrono::steady_clock`)은 부르는 작업이 돌기 시작할 때 읽어서 인자로 준다. `cameraUsecase/`는 그 시각만 쓴다. `CCameraLink`만은 연결에 걸린 시간을 재어 더한다(연결된 때부터 5초를 재기 위해서다). 넣을 때 읽으면 안 된다: 앞 카메라의 연결에 30초가 걸리면 그동안 기다린 작업의 시각이 30초 옛것이라, 다음 카메라가 연결되자마자 "5초 동안 영상이 없음"이 된다. 5초(끊김), 2분(화이트 밸런스), 10초(다시 연결), 2초(받은 초당 장수)를 재는 코드는 `cameraUsecase/`에 있고, 테스트는 시각을 지어서 넣는다. 다시 연결하는 시도 한 번의 5초(명세 3.4의 3)는 `ICameraNetwork::Open`의 `timeout`으로 내려간다.
+- 지금 시각(`std::chrono::steady_clock`)은 부르는 작업이 돌기 시작할 때 읽어서 인자로 준다. `cameraUsecase/`는 그 시각만 쓴다. `CCameraLink`와 `CSetCapture`만은 연결하고 찍는 데 걸린 시간을 재어 더한다(연결된 때와 다 찍은 때부터 5초를 재기 위해서다). 넣을 때 읽으면 안 된다: 앞 카메라의 연결에 30초가 걸리면 그동안 기다린 작업의 시각이 30초 옛것이라, 다음 카메라가 연결되자마자 "5초 동안 영상이 없음"이 된다. 5초(끊김), 2분(화이트 밸런스), 10초(다시 연결), 2초(받은 초당 장수)를 재는 코드는 `cameraUsecase/`에 있고, 테스트는 시각을 지어서 넣는다. 다시 연결하는 시도 한 번의 5초(명세 3.4의 3)는 `ICameraNetwork::Open`의 `timeout`으로 내려간다.
 - `SettleNext`는 일 하나만 하고 돌아온다. 네 대를 잇달아 체크해도 그 사이에 넣은 `CSetCapture::Run`이 차례를 얻는다.
 - 밝기 분포는 `Tick`이 고른 카메라의 가장 새 장으로 계산한다. 지난번에 계산한 장과 같으면 건너뛴다. 그래서 1초에 네 번까지 고치고, 영상이 더 느리면 영상마다 고친다(명세 5.4의 1).
 - 화이트 밸런스 「한 번 맞추기」는 시작만 하고 돌아온다. 끝났는지와 2분이 지났는지는 `Tick`이 본다(명세 5.2의 2와 4). 카메라가 이미지 두 장에 한 칸씩 고치므로 초당 1장이면 1분이 넘을 수 있다. 「그만」은 `CCameraTuning::StopBalance`다(명세 5.2의 3).
@@ -341,11 +346,23 @@ app ────┤              │         (screen, storage는 usecase도 향�
 
 ### 묶음
 
-`CSetCapture`가 묶음의 폴더, 다음 묶음 번호, 묶음 목록을 갖는다.
+`CSetCapture`가 묶음의 폴더와 다음 묶음 번호를 갖는다. 묶음 목록은 화면의 `CSetListModel`이 갖는다.
 
 1. `Request()`(카메라 스레드, 누른 때): `CCameraRoster::BeginSet`이 그때 연결됨인 카메라를 묶음의 카메라로, 그 밖의 체크한 카메라를 빠진 카메라로 정한다(명세 6.3의 1). 연결하는 중인 카메라가 있으면 정하지 않고, 찍지 않는다(명세 6.1의 1). 이때부터 `Run`이 끝날 때까지 "찍는 중"이고, `CCameraRoster::Use`는 false를, `TakeLinkTask`는 없음을 돌려준다.
-2. `Run()`(연결 스레드): 남은 공간 확인 → 새 폴더가 필요하면 만들고 목록을 비움 → 카메라마다 신호로 찍는 방식으로 바꾸고 어느 시계에 맞췄는지 읽음 → `ICameraNetwork::SendSignals` → 5초까지 카메라마다 `WaitForImage` → 시계에 번호를 붙임 → 저장 → `sets.csv`에 더함 → 이어서 찍는 방식으로 되돌림 → 목록에 더함 → `EndSet`.
-3. 새 폴더가 필요한지는 `CCameraRoster::GetCheckRevision`이 지난 묶음 때와 다른지로 안다. 연결 끊김과 검사 중은 이 값을 바꾸지 않는다(명세 6.2의 4~5).
+2. `Run(지금)`(연결 스레드): `CCameraRoster::UseSet` 안에서 남은 공간 확인 → 새 폴더가 필요하면 만들고 목록을 비움 → 카메라마다 신호로 찍는 방식으로 바꾸고 어느 시계에 맞췄는지 읽음 → `ICameraNetwork::SendSignals` → 5초까지 카메라마다 `WaitForImage` → 시계에 번호를 붙임 → 저장 → `sets.csv`에 더함 → 이어서 찍는 방식으로 되돌림 → 목록에 더함. 그다음 `EndSet`. `UseSet`이 false면(프로그램이 끝나면서 카메라를 이미 내놓았다) 폴더도 만들지 않고 `EndSet`만 한다.
+   - 촬영 방식을 바꾸는 일과 되돌리는 일은 카메라마다 스레드를 따로 써서 함께 한다(가정 8, `CCameraLink::CloseAll`과 같은 방법). 한 대에 0.3~0.55초가 걸려서, 네 대를 차례로 바꾸면 누르고 1.4~2.1초 뒤에, 함께 바꾸면 0.6초쯤 뒤에 찍힌다(실제 카메라로 잼).
+   - 새 폴더의 이름은 폴더를 만드는 때의 시각이다. 첫 신호(`requested_at`)보다 조금 이르다.
+   - 기다린 시간은 시계를 읽지 않고 안다. 이미지가 왔으면 `receivedAt`에서 `sentAt`을 뺀 것, 시간이 다 되도록 오지 않았으면(`TimedOut`) 기다리게 한 시간이다. 그 밖의 실패(받은 이미지를 바꾸지 못했다)는 시간이 다 되기 전에 돌아오므로 이때만 시계를 읽는다. 그러지 않으면 이미지 하나가 깨졌을 때 아직 오는 중인 나머지를 기다리지 않는다. 다음 카메라는 5초에서 지금까지 기다린 시간을 뺀 만큼만 기다리고, 남은 시간이 0이면 이미 와 있는 이미지만 받는다. 그래서 두 대가 오지 않아도 모두 5초이고, 가짜로 테스트된다.
+3. 새 폴더가 필요한지는 `SetParty::checkRevision`이 지난 폴더를 만든 때와 다른지로 안다. 연결 끊김과 검사 중은 이 값을 바꾸지 않는다(명세 6.2의 4~5). 묶음의 카메라와 한 잠금 안에서 읽으므로, 그 사이에 체크가 바뀌어 둘이 어긋나는 일이 없다.
+4. `BeginSet`은 카메라를 잡지 않고 "찍는 중"이라는 것만 적는다. 잡는 것은 `UseSet`이 도는 동안뿐이다. 그래서 `Request` 뒤에 프로그램이 꺼져 `Run`이 돌지 못해도 `TakeAll`이 영원히 기다리지 않는다.
+5. 찍는 동안 `CCameraWatch::Tick`은 아무것도 알리지 않는다. 화면은 누르기 전에 잰 받은 초당 장수와 포트의 받는 양을 그대로 보여준다(명세 6.1의 4). 빈 목록을 알리면 도구 모음이 "쓰는 포트 없음"으로 바뀐다. 다 찍은 뒤의 5초(명세 3.4의 1)는 `EndSet`에 넘긴 때부터 잰다.
+
+**누른 때의 차례 (명세 5.1의 6, 6.1의 2, 9.3의 3)**
+
+- `CCameraDeskViewModel::CaptureSet`은 먼저 `CCameraSettingsViewModel::SendWaiting`으로 손을 뗀 슬라이더의 보내지 않은 값을 카메라 스레드에 넣고, 그 뒤에 `CSetCapture::Request`를 넣는다. 찍는 동안 `CCameraRoster::Use`가 false라, 나중에 넣으면 그 값이 사라진다.
+- `Request`가 true면 같은 작업 안에서 연결 스레드에 `CSetCapture::Run`을 넣는다. 화면 스레드를 거치지 않으므로, `Request`가 돈 뒤에 창을 닫으면 `Run`이 `CloseAll`보다 앞선다.
+- 창을 닫은 때에 `Request`가 아직 돌지 않았으면 그 묶음은 찍지 않는다. `Run`이 `CloseAll` 뒤에 서거나 아예 들어가지 못하지만, 어느 쪽이든 프로그램은 끝난다(위의 4).
+- 찍는 중에 알림의 「초당 장수 반으로 낮추기」를 누르면 `CCameraDeskViewModel`이 기억해 두었다가 찍기가 끝난 뒤에 낮춘다. 「동시 촬영」을 누르고 단추가 잠기기 전의 틈에 눌러도 같다. 바로 넣으면 알림만 사라지고 낮춰지지 않는다.
 
 **신호 (명세 6.1의 2)**
 
@@ -356,7 +373,7 @@ app ────┤              │         (screen, storage는 usecase도 향�
 
 **시계 (명세 1.2, 6.4의 2~3, 6.5)**
 
-- 어느 시계에 맞췄는지는 카메라마다 `CCheckedCamera::ReadClock`으로 읽는다. 돌려주는 값은 카메라가 알려 준 시계의 이름 그대로이고, 맞추지 못했으면 없음이다. 프로그램은 두 이름이 같은지만 본다.
+- 어느 시계에 맞췄는지는 카메라마다 `CCheckedCamera::ReadClock`으로 읽는다. 돌려주는 값은 카메라가 알려 준 시계의 이름 그대로이고, 맞추지 못했으면 없음이다. 프로그램은 두 이름이 같은지만 본다. 맞춘 카메라도 이따금 1~3초 동안 없음을 돌려준다(명세 6.4의 2).
 - 묶음 안의 번호(`sets.csv`의 `clock`, `SetShot::clockNumber`)는 `sets::NumberClocks`가 붙인다. 이미지를 받은 카메라를 줄의 순서로 보면서 처음 나온 시계에 1, 다음에 처음 나온 시계에 2를 붙인다(데이터 모델 4절). 시계의 이름은 묶음 목록에도 파일에도 남기지 않는다.
 - 촬영 시각의 차이는 `sets::MeasureSpread` 하나가 계산한다. 촬영 시각은 노출을 시작한 때이고 카메라는 노출이 끝난 때를 적으므로, 카메라마다 적힌 시각(`SetShot::cameraTimeNs`)에서 찍을 때의 노출 시간(`SetShot::exposureMs`)을 뺀 것을 견준다(명세 6.4의 2). 같은 번호끼리만 재고, 둘 이상의 시계에 나뉘었는지도 함께 돌려준다. `screen/CSetListModel`이 그것으로 묶음의 글과 목록의 머리를 만든다.
 - 머리의 "가장 큰 값"과 "시계가 다른 카메라 사이는 재지 못함"은 `CSetListModel`이 차이를 보여주는 묶음, 곧 빠진 카메라가 없는 묶음의 `SetSpread`만으로 정한다(명세 6.4의 3). 빠진 카메라가 있는 묶음은 "<수>대만"을 보여주고 머리에는 들지 않는다.
@@ -365,7 +382,7 @@ app ────┤              │         (screen, storage는 usecase도 향�
 **저장**
 
 - 이미지의 저장은 `ICaptureStore::Save`를 그대로 쓴다. 경로의 규칙(`<폴더>/<시리얼 번호>-<번호>.bmp`), 형식, 쓰다 만 파일을 남기지 않는 것이 실시간 캡처와 같은 함수다(명세 6.2의 1, 3). 남은 공간도 `GetAvailableBytes` 그대로다.
-- 폴더는 `CreateFolder`를 쓸 수 없다. 부를 때마다 카메라 한 대의 새 시각 폴더를 만들기 때문이다(`visionInspector/storage/CaptureStore.cpp:98-107`). 시각 폴더 하나와 그 아래 카메라마다의 폴더를 만드는 `CreateSetFolder`를 더한다. 새 폴더를 시작할 때 체크한 카메라 모두의 폴더를 한 번에 만들고, 이미지가 한 장도 저장되지 않은 카메라의 폴더는 빈 채로 남는다(명세 6.2의 7).
+- 폴더는 `CreateFolder`를 쓸 수 없다. 부를 때마다 카메라 한 대의 새 시각 폴더를 만들기 때문이다(`visionInspector/storage/CaptureStore.cpp:113-117`). 시각 폴더 하나와 그 아래 카메라마다의 폴더를 만드는 `CreateSetFolder`를 더한다. 새 폴더를 시작할 때 체크한 카메라 모두의 폴더를 한 번에 만들고, 이미지가 한 장도 저장되지 않은 카메라의 폴더는 빈 채로 남는다(명세 6.2의 7).
 - `sets.csv`는 포트를 따로 둔다(`ISetRecordWriter`). 결과 CSV가 `ICaptureStore`와 다른 포트인 것과 같다.
 - 묶음 목록의 한 줄(`SyncSet`)은 번호, 첫 신호를 보낸 때, 카메라마다의 파일 경로와 빠진 까닭과 시계의 번호와 카메라가 적은 시각과 찍을 때의 노출 시간과 게인만 갖는다. 픽셀은 갖지 않는다. 화면 쪽 사본도 그렇다(명세 6.4의 6).
 - 묶음의 이미지는 화면이 파일에서 읽는다. 지금의 `CImageProvider`와 `MakeImageUrl`을 그대로 쓴다(`image://inspection/…`). 읽지 못하면 빈 이미지가 오고 `SetView.qml`이 "읽지 못함"을 보여준다(명세 6.4의 4).
@@ -379,14 +396,14 @@ app ────┤              │         (screen, storage는 usecase도 향�
 
 ### 확인하지 못한 것에 기대는 코드
 
-명세 13.1의 아홉 가지다. 번호와 상태는 그 표와 같다. 확인은 2026-12-29와 30일에 가진 GigE 카메라 4대를 스위치 하나로 포트 하나에 이어 놓고 했다. 가정마다 그것에 기대는 코드가 아래 한 곳에 있다. 3을 빼고 모두 확인됐으므로 미룰 코드는 없다.
+명세 13.1의 아홉 가지다. 번호와 상태는 그 표와 같다. 확인은 2026-12-29와 30일, 3은 2027-01-02에 가진 GigE 카메라 4대를 스위치 하나로 포트 하나에 이어 놓고 했다. 가정마다 그것에 기대는 코드가 아래 한 곳에 있다. 모두 확인됐으므로 미룰 코드는 없다.
 
 
 | | **가정** | 상태 | 기대는 코드가 모인 곳 | 틀리면 |
 |---|---|---|---|---|
-| 1 | 카메라가 동시 촬영 신호를 받는다 | 확인함. 30번 보내 4대가 모두 찍었다 | `devices/camera`의 `CCameraConnection::Start(CaptureMode::OnSignal)`과 `CCameraHub::SendSignals`. 포트로는 `ILiveCamera::Shoot(OnSignal)`, `ICameraNetwork::SendSignals` | — |
-| 2 | 카메라들의 시계를 맞출 수 있고, 카메라가 어느 시계에 맞췄는지 알려 주며, 이미지에 시각을 적는다 | 확인함. 켜고 약 22초 뒤에 4대가 한 시계에 맞췄다. 이미지에 적는 시각은 노출이 끝난 때다 | `devices/camera`의 `CCameraConnection::ReadClockSync`, `WriteClockSync`, `ReadClock`과 `GrabbedFrame::timestampNs`. 포트로는 `ILiveCamera`의 같은 이름의 세 함수와 `CameraFrame::cameraTimeNs`. 적힌 시각에서 노출 시간을 빼는 곳은 `sets::MeasureSpread` | — |
-| 3 | 같은 시계에 맞춘 카메라들을 신호 하나로 찍으면 촬영 시각의 차이가 1ms 이하다 | 20묶음에서 0.05~0.47ms였다. 100묶음은 명세 11.3의 2로 확인한다 | 코드가 기대지 않는다. 목표 값은 `sets::TARGET_SPREAD_MS` 하나다 | 그 상수와 명세 |
+| 1 | 카메라가 동시 촬영 신호를 받는다 | 확인함. 50번 보내 4대가 모두 찍었다 | `devices/camera`의 `CCameraConnection::Start(CaptureMode::OnSignal)`과 `CCameraHub::SendSignals`. 포트로는 `ILiveCamera::Shoot(OnSignal)`, `ICameraNetwork::SendSignals` | — |
+| 2 | 카메라들의 시계를 맞출 수 있고, 카메라가 어느 시계에 맞췄는지 알려 주며, 이미지에 시각을 적는다 | 확인함. 켜고 약 22초 뒤에 4대가 한 시계에 맞췄다. 그 뒤에도 이따금 1~3초 놓친다. 이미지에 적는 시각은 노출이 끝난 때다 | `devices/camera`의 `CCameraConnection::ReadClockSync`, `WriteClockSync`, `ReadClock`과 `GrabbedFrame::timestampNs`. 포트로는 `ILiveCamera`의 같은 이름의 세 함수와 `CameraFrame::cameraTimeNs`. 적힌 시각에서 노출 시간을 빼는 곳은 `sets::MeasureSpread` | — |
+| 3 | 같은 시계에 맞춘 카메라들을 신호 하나로 찍으면 촬영 시각의 차이가 1ms 이하다 | 확인함. 100묶음 가운데 잴 수 있었던 92묶음에서 0.05~0.58ms였다 | 코드가 기대지 않는다. 목표 값은 `sets::TARGET_SPREAD_MS` 하나다 | 그 상수와 명세 |
 | 4 | 초당 장수를 바꿀 수 있다 | 확인함 | `CCameraConnection`의 `CameraValueId::FrameRate` 읽기와 쓰기. 규칙은 `tuning::GetInitialFrameRate`, `tuning::HalveFrameRate` | — |
 | 5 | 한 대에 초당 20MB씩이면, 4대를 포트 하나로 볼 때 받지 못한 장이 없다 | 확인함. 합쳐 61MB/s이고, 그대로 17분을 보는 동안 받지 못한 장이 없었다. 포트 하나는 117MB/s까지 빠짐없이 날랐다 | `tuning::INITIAL_BYTES_PER_SECOND` | — |
 | 6 | 받지 못한 장수를 알 수 있다 | 확인함. 포트를 넘치게 하면 이미지 번호의 빈 곳이 빠진 장수와 같다. SDK가 세는 `StreamLostFrameCount`는 0에 머문다 | `CCameraConnection::ReadLostFrameCount`. 포트로는 `ILiveCamera::ReadLostFrameCount` | — |
@@ -437,7 +454,15 @@ app ────┤              │         (screen, storage는 usecase도 향�
 - 끄기가 5초 안에 끝난다(명세 9.3의 2). 네 대를 연결한 채 0.7초, 한 대의 케이블을 뽑은 직후 1.9초, 스위치와 컴퓨터 사이의 케이블을 뽑은 직후 0.5초, 연결하는 중 0.5초 안팎
 - 케이블이 빠진 카메라에 값을 보내면 0.5초 안에 `TimedOut`으로 끝난다
 - 카메라를 꽂은 포트의 연결 속도가 1000Mbit/s로 맞게 나온다(명세 13.3의 2)
-- 촬영 방식을 바꾸는 데 0.3~0.55초가 걸린다. 묶음 하나마다 카메라 수만큼 두 번 든다
+- 촬영 방식을 바꾸는 데 한 대에 0.3~0.55초가 걸린다. 묶음 하나마다 두 번 든다
+
+카메라 코드(`CCameraHub`, `CCameraConnection`)만으로 확인했다(2027-01-02, 같은 배선):
+
+- 네 대의 촬영 방식을 함께 바꾸면 0.5초, 차례로는 1.4~2.1초다. 되돌리는 데는 함께 0.7초, 차례로 1.6~2.1초다
+- 영상을 받는 중에도 시계를 맞추는 기능을 끄고 켤 수 있다. 끊을 때(`CCheckedCamera::Restore`)가 이것에 기댄다
+- 신호 20번에 네 대의 이미지가 모두 왔고, 촬영 시각의 차이는 0.04~0.48ms였다. 누른 때부터 신호까지 0.6초쯤이다
+- 다른 스레드가 쉬지 않고 찾는 동안에는 신호가 포트를 1.1~1.5초 기다렸다. 이미지는 모두 왔다
+- 촬영 방식, 신호의 키, 시계를 맞추는 기능, 초당 장수가 모두 처음 값으로 돌아갔다
 
 아직 확인하지 않았다:
 
@@ -655,12 +680,16 @@ struct SetShot                               // 묶음의 카메라 한 대. set
     std::optional<int64_t> cameraTimeNs;     // 카메라가 이미지에 적은 시각 그대로. 노출이 끝난 때다. 이미지가 오지 않았거나 시계를 맞추지 못했으면 없음
     std::optional<double> exposureMs;        // 이미지가 오지 않았으면 없음
     std::optional<double> gainDb;
+
+    bool operator==(const SetShot&) const = default;
 };
 struct SyncSet
 {
     size_t number = 0;           // 폴더마다 1부터
     LocalTime requestedAt;       // 첫 신호를 보낸 때. 밀리초까지
     std::vector<SetShot> shots;  // 카메라 목록의 순서. 빠진 카메라도 든다
+
+    bool operator==(const SyncSet&) const = default;
 };
 struct SetSpread
 {
@@ -678,6 +707,8 @@ inline constexpr double TARGET_SPREAD_MS = 1.0; // 명세 6.4의 3 (가정 3)
 // 같은 번호가 둘 이상인 시계마다 촬영 시각이 가장 이른 것과 늦은 것의 차이를 재고, 그 가운데 가장 큰 값을 돌려준다. 그런 시계가 없으면 잴 수 없다
 [[nodiscard]] SetSpread MeasureSpread(const SyncSet& set);
 [[nodiscard]] size_t CountSaved(const SyncSet& set) noexcept;
+// 2026-12-29T14:03:26.412+09:00. sets.csv의 requested_at과 로그의 received_at이 함께 쓰는 꼴 (데이터 모델 4절, 5절)
+[[nodiscard]] std::string FormatTime(const LocalTime& time);
 }
 
 // cameraUsecase/CameraPreset.h — 데이터 모델 3절
@@ -916,6 +947,7 @@ enum class BalanceProgress { Idle, Running, Done, TimedOut };
 struct NotResent                          // 다시 연결된 뒤 다시 보내지 못한 것
 {
     std::vector<CameraSetting> settings;  // 명세 3.4의 6
+    CameraSettings used;                  // 카메라가 그때 쓰는 값. 알림에 적는다. 그 사이 묶음을 찍기 시작하면 CCameraRoster::Use로는 읽을 수 없다
     bool bClockSync = false;              // 시계를 맞추는 기능을 다시 켜지 못했다. 알리지 않고 로그에만 남긴다 (명세 3.4의 6)
 };
 
@@ -986,11 +1018,16 @@ struct ConnectTask { CameraDescriptor camera; std::stop_token unchecked; };     
 struct ReconnectTask { CameraDescriptor camera; std::stop_token unchecked; };          // 연결 끊김이고 지난 시도에서 RETRY_INTERVAL이 지났다
 using LinkTask = std::variant<CloseTask, DropTask, ConnectTask, ReconnectTask>;
 
-struct SetParty                                                       // 묶음 하나의 카메라. 누를 때 정해진다 (명세 6.1의 7)
+struct SetMember                          // 체크한 카메라 한 대
 {
-    std::vector<CameraDescriptor> shooting;                           // 연결됨인 카메라. 목록의 순서
-    std::vector<std::pair<CameraDescriptor, MissingReason>> missing;  // 그 밖의 체크한 카메라. NotConnected(연결 끊김) 또는 Inspecting
-    std::vector<std::string> portIds;                                 // shooting의 카메라가 있는 포트. 포트 번호의 순서 (명세 6.1의 2)
+    CameraDescriptor camera;
+    std::optional<MissingReason> missing;  // 연결됨이 아니라 함께 찍지 못하는 까닭: NotConnected(연결 끊김) 또는 Inspecting. 함께 찍으면 없음
+};
+struct SetParty                           // 묶음 하나의 카메라. 누를 때 정해진다 (명세 6.1의 7, 6.3의 1)
+{
+    std::vector<SetMember> members;        // 체크한 카메라 모두. 목록의 순서. SyncSet::shots의 순서가 이것이다
+    std::vector<std::string> portIds;      // 함께 찍는 카메라가 있는 포트. 포트 번호의 순서 (명세 6.1의 2)
+    uint64_t checkRevision = 0;            // 체크한 카메라의 모임이 바뀐 횟수. 프로그램이 체크를 푼 것도 센다. 연결 끊김과 검사 중으로는 바뀌지 않는다 (명세 6.2의 4~5)
 };
 struct NumberedPort { int iNumber = 0; PortInfo port; };
 enum class LendRefusal { NotChecked, Lost, TimedOut, Stopped };
@@ -1019,8 +1056,6 @@ public:
     [[nodiscard]] bool Uncheck(const std::string& sSerialNumber);
     void Select(const std::string& sSerialNumber);
     [[nodiscard]] std::optional<std::string> GetSelected() const;
-    // 체크한 카메라의 모임이 바뀐 횟수. 프로그램이 체크를 푼 것도 센다. 연결 끊김과 검사 중으로는 바뀌지 않는다 (명세 6.2의 4~5)
-    [[nodiscard]] uint64_t GetCheckRevision() const;
 
     // --- 연결 (CCameraLink, 연결 스레드) ---
     // 다음에 할 일 하나. 없으면 없음. 끊을 것과 없앨 것이 먼저, 그다음 체크한 순서로 연결할 것, 그다음 다시 연결할 때가 된 것.
@@ -1034,25 +1069,27 @@ public:
     // ReconnectTask가 됐다. CCheckedCamera::Reattach를 부르고 연결됨이 된다. 돌려주는 값: 다시 보내지 못한 것.
     // 그 사이 체크가 풀렸으면 없음이고, 새 연결은 없어졌거나 CloseTask로 끝난다
     [[nodiscard]] std::optional<NotResent> Readmit(const std::string& sSerialNumber, std::unique_ptr<ILiveCamera> pCamera, TimePoint now);
-    // 끌 때. 가진 CCheckedCamera를 모두 내놓는다. 그 뒤로 Use는 false다
+    // 끌 때. 가진 CCheckedCamera를 모두 내놓는다. 그 뒤로 Use와 UseSet은 false다.
+    // 카메라를 쓰고 있는 스레드가 있으면 끝날 때까지 기다린다. BeginSet만 하고 UseSet이 시작되지 않은 묶음은 기다리지 않는다
     [[nodiscard]] std::vector<std::unique_ptr<CCheckedCamera>> TakeAll();
 
     // --- 연결됨인 카메라 쓰기 ---
-    // 그 카메라를 혼자 쓴다. 다른 스레드가 쓰고 있으면 끝날 때까지 기다린다. 연결됨이 아니거나 묶음을 찍는 중이면 use를 부르지 않고 false
+    // 그 카메라를 혼자 쓴다. 다른 스레드가 쓰고 있으면 끝날 때까지 기다린다. 연결됨이 아니거나 묶음을 찍는 중이면 기다리지도 use를 부르지도 않고 false
     bool Use(const std::string& sSerialNumber, const std::function<void(CCheckedCamera&)>& use);
-    // 연결됨인 카메라를 목록의 순서로 하나씩 혼자 쓴다. 묶음을 찍는 중이면 아무것도 부르지 않는다. CCameraWatch가 쓴다.
-    // connectedAt은 연결됨이 된 때다(Admit, Readmit, Return에 넘긴 now). 첫 장이 오기 전의 5초를 여기서부터 잰다 (명세 3.4의 1, 7의 7)
-    void UseEachConnected(const std::function<void(CCheckedCamera&, int iPortNumber, TimePoint connectedAt)>& use);
+    // 연결됨인 카메라를 목록의 순서로 하나씩 혼자 쓴다. CCameraWatch가 쓴다. 묶음을 찍는 중이면 아무것도 부르지 않고 false
+    // connectedAt은 영상이 오기를 기다리기 시작한 때다(Admit, Readmit, Return, EndSet에 넘긴 now). 첫 장이 오기 전의 5초를 여기서부터 잰다 (명세 3.4의 1, 7의 7)
+    [[nodiscard]] bool UseEachConnected(const std::function<void(CCheckedCamera&, int iPortNumber, TimePoint connectedAt)>& use);
     // 연결됨 → 연결 끊김. 끊긴 연결은 DropTask로 나온다. now부터 RETRY_INTERVAL 뒤에 ReconnectTask가 나온다
     void MarkLost(const std::string& sSerialNumber, TimePoint now);
 
     // --- 묶음 (CSetCapture) ---
     // 연결됨인 카메라가 없거나, 연결하는 중인 카메라가 있거나, 이미 찍는 중이면 없음 (명세 6.1의 1).
-    // 이때부터 EndSet까지 "찍는 중"이다
+    // 이때부터 EndSet까지 "찍는 중"이다. 연결하는 중은 체크한 카메라만 본다. 카메라를 잡지는 않는다
     [[nodiscard]] std::optional<SetParty> BeginSet();
-    // BeginSet이 정한 카메라를 그 순서로 한꺼번에 혼자 쓴다
-    void UseSet(const std::function<void(std::span<CCheckedCamera* const>)>& use);
-    void EndSet(TimePoint now);
+    // BeginSet이 정한, 함께 찍는 카메라(SetMember::missing이 없음)를 members의 순서로 한꺼번에 혼자 쓴다. 그 사이 체크가 풀린 카메라도 든다 (명세 6.1의 8).
+    // 다른 스레드가 쓰고 있으면 끝날 때까지 기다린다. TakeAll이 카메라를 이미 내놓았으면 use를 부르지 않고 false
+    [[nodiscard]] bool UseSet(const std::function<void(std::span<CCheckedCamera* const>)>& use);
+    void EndSet(TimePoint now); // 함께 찍은 카메라의 영상이 오는지는 now부터 본다
 
     // --- 검사에 넘겨주기 (CSharedCameraGateway, 작업 스레드) ---
     // 연결됨이면 검사 중으로 바꾸고 내준다. Return까지 부른 스레드만 쓴다.
@@ -1141,8 +1178,8 @@ public:
     // 연결 스레드. roster의 다음 일 하나를 한다. 돌려주는 값: 일을 했다(더 있을 수 있다).
     //   CloseTask: Restore하고 끊는다. 되돌리지 못했으면 `camera_values_not_restored`를 남기고 알리지 않는다 (명세 3.3의 4). `camera_disconnected`
     //   DropTask: 끊긴 연결을 없앤다
-    //   ConnectTask: Open → 픽셀 형식 확인 → CCheckedCamera::Create → 이어서 찍는 방식 → 처음 초당 장수 → 시계를 맞추는 기능 켜기
-    //     → Admit. `camera_connected`. 되지 않으면 이미 바꾼 값을 Restore로 되돌리고 끊은 뒤 Refuse하고,
+    //   ConnectTask: Open → 픽셀 형식 확인 → CCheckedCamera::Create → 시계를 맞추는 기능 켜기 → 이어서 찍는 방식 → 처음 초당 장수
+    //     → Admit. 시계를 먼저 켜는 까닭: 카메라들이 한 시계를 맞추는 데 20초쯤 걸린다. `camera_connected`. 되지 않으면 이미 바꾼 값을 Restore로 되돌리고 끊은 뒤 Refuse하고,
     //     CameraNotConnected나 PixelFormatNotSupported를 알린다 (명세 3.2의 4, 7, 9). 체크가 풀려서 그만둔 것은 알리지 않는다 (명세 3.2의 8)
     //   ReconnectTask: RETRY_TIMEOUT 안에서 Open → Readmit. `camera_reconnected`. CameraLost 알림을 지우고,
     //     다시 보내지 못한 설정이 있으면 CameraValueNotChanged를 알린다 (명세 3.4의 4, 6). 되지 않으면 아무것도 하지 않는다.
@@ -1190,12 +1227,13 @@ public:
     CCameraWatch(CCameraRoster& roster, CCameraNoticeBoard& notices, ICameraWatchObserver& observer);
     // 카메라 스레드. 연결됨인 카메라마다:
     //   받은 초당 장수와 받지 못한 장수를 낸다. 받지 못한 장수가 늘었고 LOSS_WINDOW 동안 는 것이 MANY_LOST_IMAGES 이상이면
-    //   ImagesNotReceived를 알린다. 수가 0부터 다시 세어졌거나 검사에서 돌아왔으면 그 앞의 것은 더하지 않는다.
+    //   ImagesNotReceived를 알린다. 수가 0부터 다시 세어졌거나, 검사에서 돌아왔거나, 묶음을 찍었으면 그 앞의 것은 더하지 않는다.
     //   Tick이 늦게 돌 수 있으므로 now 뒤에 온 장은 뺀다: CountSince(now)를 먼저 읽고, CountSince(now - RATE_WINDOW)에서 뺀다
     //   이어서 찍는 중인데 LOST_AFTER 동안 장이 오지 않았으면 MarkLost하고 CameraLost를 알린다.
     //   마지막으로 받은 때와 연결됨이 된 때 가운데 늦은 것부터 잰다
     //   PollBalance가 TimedOut이면 WhiteBalanceNotDone을 알린다
-    // 그리고 포트마다의 받는 양과, 고른 카메라의 밝기 분포를 낸다
+    // 그리고 포트마다의 받는 양과, 고른 카메라의 밝기 분포를 낸다.
+    // 묶음을 찍는 중이면 아무것도 하지 않는다. 화면에는 앞에 낸 값이 남는다 (명세 6.1의 4)
     void Tick(TimePoint now);
 };
 
@@ -1220,11 +1258,15 @@ public:
     [[nodiscard]] bool Request();
     // 연결 스레드. Request가 정해 둔 묶음을 찍고 저장한다. 정해 둔 것이 없으면 아무것도 하지 않는다. 취소할 수 없다 (명세 6.1의 6).
     // 신호는 SetParty::portIds의 순서로 SendSignals 한 번에 보낸다. SyncSet::requestedAt은 onSending 안에서 읽은 시각이다.
-    // 그때 `set_requested`를, 카메라마다 `set_image_received`(`received_at`은 「묶음」의 약속)를, 끝에 `set_saved`를 남긴다 (명세 8.4의 4).
+    // 그때 `set_requested`를, 카메라마다 `set_image_received`(`received_at`은 「묶음」의 약속)를, 끝에 `set_saved`(묶음 번호, 저장한 이미지의 수, 폴더)를 남긴다 (명세 8.4의 4).
     // 알림: DiskSpaceLow, SetImageNotArrived, SetNotSaved(이미지, 폴더, 기록 파일), SetNotCaptured.
     // 한 장도 저장하지 못했으면 묶음을 만들지 않고, 그 번호는 다음 묶음이 쓴다 (명세 6.3의 4).
-    // 어떤 길로 나가든, 예외가 빠져나갈 때도, 카메라를 이어서 찍는 방식으로 되돌리고 CCameraRoster::EndSet을 부른다
-    void Run();
+    // 어떤 길로 나가든, 예외가 빠져나갈 때도, 카메라를 이어서 찍는 방식으로 되돌리고 CCameraRoster::EndSet을 부른다.
+    // now는 이 작업이 돌기 시작한 때다. EndSet에는 걸린 시간을 재어 더한 때를 넘긴다.
+    // 끝(OnCaptureChanged의 없음)은 EndSet 뒤에 알린다. 그것을 받고 넣은 일이 EndSet보다 먼저 돌면 사라지기 때문이다.
+    // BeginSet과 번호 알림, EndSet과 끝 알림은 저마다 한 잠금 안에서 한다. 두 번 잇달아 눌러도 알림의 차례가 바뀌지 않는다.
+    // UseSet은 그 잠금 밖에서 부른다. 안에서 부르면 그 사이의 Request가 카메라 스레드를 멈춘다
+    void Run(TimePoint now);
 };
 ```
 
@@ -1237,7 +1279,7 @@ public:
 | `preset_saved`, `preset_loaded`, `preset_not_saved` | `CCameraTuning` |
 | `set_requested`, `set_image_received`, `set_saved` | `CSetCapture::Run` |
 | `camera_handed_over`, `camera_returned` | `CSharedCameraGateway` |
-| 알린 문제 (명세 8.2의 3) | `CCameraNoticeBoard::Show`. `camera_not_found`는 `CCameraSearch::Run`, `unexpected_error`는 `CJobThread`가 지금처럼 남긴다 |
+| 알린 문제 (명세 8.2의 3) | `CCameraNoticeBoard::Show`. `camera_not_found`는 `CCameraSearch::Run`, `unexpected_error`는 `CJobThread`가 지금처럼 남긴다. `CSetCapture::Run`에서 예외가 둘 이상 나면 처음 것만 밖으로 나가므로, 나머지는 `CSetCapture`가 남긴다 |
 
 ### storage/, camera/, app/
 
@@ -1303,6 +1345,9 @@ signals:
 [[nodiscard]] QString GetSettingName(CameraSetting setting);               // "노출 시간", "게인", "초당 장수", "화이트 밸런스의 빨강", "화이트 밸런스의 파랑"
 [[nodiscard]] QString GetSettingText(CameraSetting setting, double value); // "9.5 ms", "6.0 dB", "3장", "24"
 
+// screen/SetText.h — 묶음 번호의 글 (명세 6.4의 1)
+[[nodiscard]] QString GetSetNumberText(size_t number); // "003", "1000"
+
 // screen/VideoItem.h — QML의 VideoItem. 카메라 한 대의 가장 새 장을 비율을 지켜 잘리지 않게 그린다 (명세 4.1의 3, 5).
 // final이 아니다. QML이 만드는 형식(QML_UNCREATABLE이 없는 것)은 Qt가 그것을 상속한 클래스를 만들기 때문에
 // final이면 빌드되지 않는다. 만들 수 없는 형식인 뷰모델과 CFrameRouter는 final이다
@@ -1322,8 +1367,8 @@ protected:
 | `CCameraDeskViewModel` | 카메라 스레드, 연결 스레드, `CCameraLink`, `CCameraRoster`(`Select`만), `CCameraNoticeBoard`(`Dismiss`, `ShowLogged`), `CSetCapture`, `CCameraWatch`, `CCameraTuning`(`HalveFrameRate`만), `CCameraEvents`, `CCameraViewModel`, 아래 다섯, `CFrameRouter`, 로그 파일의 경로 | 체크, 고르기, 동시 촬영을 작업으로 넣는다. 타이머. 도구 모음과 상태 줄의 글. 누를 수 있는 때(`GetCameraActions`) |
 | `CCameraListModel` | `CCameraEvents` | 목록의 줄 |
 | `CVideoCellModel` | `CCameraEvents`, `CFrameRouter`(`Forget`) | 영상의 칸과 칸 위의 글 |
-| `CCameraSettingsViewModel` | 카메라 스레드, `CCameraTuning`, `CCameraEvents`, 로그 파일의 경로 | 고른 카메라의 설정과 밝기 분포. 저장한 설정의 사본. 카메라마다 받아 둔 값. 슬라이더의 값을 모아 보내기 |
-| `CSetListModel` | `CCameraEvents` | 묶음 목록의 사본, 보고 있는 묶음과 그 이미지의 주소(`MakeImageUrl`). 묶음마다의 글(차이 또는 "<수>대만")과, 빠진 카메라가 없는 묶음만으로 정하는 머리의 "가장 큰 값"과 "시계가 다른 카메라 사이는 재지 못함"(명세 6.4의 1~3) |
+| `CCameraSettingsViewModel` | 카메라 스레드, `CCameraTuning`, `CCameraEvents`, 로그 파일의 경로 | 고른 카메라의 설정과 밝기 분포. 저장한 설정의 사본. 카메라마다 받아 둔 값. 슬라이더의 값을 모아 보내기. `SendWaiting()`은 보내지 않고 둔 값을 모두 지금 넣는다: `CCameraDeskViewModel`이 묶음을 찍기 전에 부른다(「묶음」) |
+| `CSetListModel` | `CCameraEvents` | 묶음 목록의 사본, 보고 있는 묶음과 그 이미지의 주소(`MakeImageUrl`). 묶음마다의 글(차이 또는 "<수>대만")과, 빠진 카메라가 없는 묶음만으로 정하는 머리의 "가장 큰 값"과 "시계가 다른 카메라 사이는 재지 못함"(명세 6.4의 1~3). 찍기가 끝나면(`CaptureChanged`가 없음을 알리면) 스스로 실시간 영상으로 돌아간다(명세 6.1의 5) |
 | `CCameraNoticeViewModel` | `CCameraEvents` | 알림의 문구와 단추(명세 8.2의 3). 단추를 누르면 스스로 숨기고 그 알림과 함께 `ActionRequested`를 내보낸다 |
 
 - `CCameraDeskViewModel`은 유스케이스와 뷰모델을 구조체 둘(`CameraDeskUseCases`, `CameraDeskParts`)로 받는다. 검사의 `InspectorUseCases`, `InspectorParts`와 같은 방법이다. 켤 때 `StartUp()`(저장한 설정을 읽게 하고 타이머를 켠다), 끌 때 `BeginShutdown()`(타이머를 멈추고 연결 스레드에 `CloseAll`을 넣고 바로 돌아온다)을 부른다. 첫 찾기는 이 객체를 만든 뒤에 시작한다.
@@ -1379,7 +1424,7 @@ signals:
 | `portLoads` | list | 하나가 `{ text: string, share: real, high: bool, limited: bool }`. 비어 있으면 "쓰는 포트 없음"(명세 4.3의 5~6) |
 | `canFind`, `canCaptureSet` | bool | `CameraActions`의 값 |
 | `captureText` | string | 「동시 촬영」과 그 수(명세 6.1의 1) |
-| `statusText`, `setCountText` | string | 상태 줄의 왼쪽과 오른쪽 |
+| `statusText`, `setCountText` | string | 상태 줄의 왼쪽과 오른쪽. 왼쪽은 찍는 중, 찾는 중, 그 밖의 차례로 앞의 것이 이긴다. 저장 폴더는 그 밖의 글 뒤에만 붙는다 |
 
 함수: `Check(string serial, bool checked)`, `Select(string serial)`, `CaptureSet()`.
 
@@ -1406,7 +1451,7 @@ signals:
 
 함수: `SetExposurePosition(real position, bool released)`, `SetGain(real value, bool released)`, `SetFrameRate(int value, bool released)`, `BalanceOnce()`, `StopBalance()`, `LoadPreset(int index)`, `bool HasPreset(string name)`, `SavePreset(string name)`. 시그널: `PresetSaved()`(창을 닫는다).
 
-**`sets`**: role `numberText`, `missingFlags`(`list<bool>`, 카메라마다), `badgeText`, `badgeKind`. 속성 `headText`, `worstText`(차이 가운데 가장 큰 값과 목표), `splitText`("시계가 다른 카메라 사이는 재지 못함". 둘 이상의 시계에 나뉜 묶음이 없으면 빈 문자열). 뒤의 둘은 빠진 카메라가 없는 묶음만으로 정한다(명세 6.4의 3). 그리고 `viewedIndex`(-1이면 실시간), `viewedImages`(하나가 `{ source: url, caption: string }`). 함수 `View(int index)`, `ShowLive()`. 묶음의 차이와 `splitText`는 `sets::MeasureSpread`의 값으로 만든다.
+**`sets`**: role `numberText`, `missingFlags`(`list<bool>`, 카메라마다), `badgeText`, `badgeKind`(`ok`, 빠진 카메라가 있거나 차이가 목표를 넘으면 `ng`, 잴 수 없으면 `none`. 색은 이미지 목록의 판정과 같은 `Theme.getVerdictColor`가 준다. 명세 6.4의 1). 속성 `headText`, `worstText`(차이 가운데 가장 큰 값과 목표. 값이 `<b>`에 들어 있어 `Text.StyledText`로 보여준다. 묶음이 없으면 빈 문자열), `splitText`("시계가 다른 카메라 사이는 재지 못함". 둘 이상의 시계에 나뉜 묶음이 없으면 빈 문자열. 앞의 " · "는 QML이 붙인다). 뒤의 둘은 빠진 카메라가 없는 묶음만으로 정한다(명세 6.4의 3). 그리고 `viewedIndex`(-1이면 실시간), `viewedImages`(하나가 `{ source: url, name: string, caption: string }`. `caption`은 시안의 "묶음 003 · 14:03:26.412"다), `viewedText`(묶음을 보는 동안 아래에 보여줄 "묶음 003의 이미지 4장". 실시간이면 빈 문자열). 함수 `View(int index)`, `ShowLive()`. 묶음의 차이와 `splitText`는 `sets::MeasureSpread`의 값으로 만든다.
 
 **`notice`**: `CNoticeViewModel`과 같은 속성(`visible`, `error`, `text`, `buttonText`)과 `InvokeAction()`.
 
@@ -1597,7 +1642,7 @@ void ShortenWaitForAnswers(IStDevice& device);
 | 신호를 보내는 때 | 누른 때 바로 보낸다 | **정한 시각에 찍게 하는 예약 신호**: 시험에서는 네 대의 차이가 0.22ms로 묶음마다 같았고(바로 보내면 0.05~0.47ms), 남는 것은 모델마다 정해진 차이뿐이었다. 그러나 카메라의 지금 시각을 읽어 앞선 시각을 정하는 일과 그만큼 기다리는 일이 더해지고(시험에서는 0.5초), 시계를 맞추기 전의 카메라에는 정한 시각이 뜻이 없다. 명세 12절이 1차 버전에서 하지 않는다고 정했다. 넣게 되면 바뀌는 곳은 `SendSignals`와 그 구현이다 |
 | 촬영 시각을 계산하는 곳 | `sets::MeasureSpread`가 적힌 시각에서 노출 시간을 뺀다. 묶음 목록과 파일에는 카메라가 적은 시각을 그대로 둔다 | **어댑터가 노출 시간을 뺀 시각을 준다**: 명세 6.5의 `camera_time`은 카메라가 적은 시각 그대로여야 하고, 무엇을 빼는지가 가짜로 테스트할 수 없는 곳에 들어간다 |
 | 어느 시계에 맞췄는지를 아는 곳 | 카메라마다 `ILiveCamera::ReadClock`으로 읽고, 번호를 붙이고 차이를 재는 것은 `sets::`의 두 함수 | **`SendSignals`가 카메라들의 시계가 맞춰져 있었는지를 돌려준다**: 예와 아니오로는 둘 이상의 시계에 나뉜 묶음(명세 6.4의 2)을 나타내지 못하고, 신호(가정 1)와 시계(가정 2)에 기대는 코드가 한 함수에 섞인다. **어댑터가 시계의 번호까지 붙여 준다**: 번호를 줄의 순서로 붙이는 규칙(데이터 모델 4절)이 어댑터에 들어간다 |
-| 밀리초 | `LocalTime`에 값 하나를 더한다 | **형식을 따로 둔다**: `IClock`에 함수가 늘고 가짜 시계도 바뀐다. 고른 안의 값: 시계에서 읽은 시각과 파일에서 읽은 시각은 밀리초가 달라 같지 않다 |
+| 밀리초 | `LocalTime`에 값 하나를 더한다 | **형식을 따로 둔다**: `IClock`에 함수가 늘고 가짜 시계도 바뀐다. 고른 안의 값: 시계에서 읽은 시각과 파일에서 읽은 시각은 밀리초가 달라 같지 않다. 그래서 쓴 것을 다시 읽어 견주는 `CReferenceFiles`와 `CPresetFile`은 파일에 적는 초까지만 견준다. 그러지 않으면 저장할 때마다 실패한다 |
 | 단위를 옮기는 곳 | `devices/camera`(ms로 준다) | **`visionInspector/camera/`**: 그 어댑터에는 테스트가 없다 |
 | 끌 때 끊는 방법 | 카메라마다 스레드를 따로 써서 함께 | **연결 스레드에서 차례로**: 끄기가 가정 8에 기대지 않게 되고, 네 대가 모두 답하면 약 2~3초라 된다. 그러나 스위치의 케이블이 빠져 네 대가 함께 답하지 않으면 약 7초로 5초를 넘는다(명세 9.3의 2, 「스레드」의 표). 고른 안의 값: 스레드를 카메라 수만큼 만들고, 가정 8에 기댄다 |
 | 작업 공간의 저장 | 작업 스레드에 넣는다 | **카메라 스레드에 넣는다**: `CSettingsKeeper`를 두 스레드가 쓰게 되어 잠금이 필요하다. 고른 안의 값: 검사가 도는 동안 바꾼 작업 공간은 그 검사가 끝난 뒤에 저장된다. 명세 9.1의 3이 이것을 받아들였다 |
