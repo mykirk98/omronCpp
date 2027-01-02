@@ -1,6 +1,7 @@
 #include "FakeLiveCamera.h"
 
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <expected>
 #include <format>
@@ -23,6 +24,13 @@
 #include "CameraSettings.h"
 #include "ILiveCamera.h"
 
+// Keys of a signal that the program gives a camera. Only that they are not those from before matters to a test.
+static constexpr int64_t SIGNAL_DEVICE_KEY = 11;
+static constexpr int64_t SIGNAL_GROUP_KEY = 12;
+static constexpr int64_t SIGNAL_GROUP_MASK = 13;
+
+static constexpr double NS_PER_MS = 1'000'000.0;
+
 /** @brief Name a setting as `GetCalls` does. */
 static std::string_view GetSettingName(CameraSetting setting) noexcept
 {
@@ -41,6 +49,42 @@ static std::string_view GetSettingName(CameraSetting setting) noexcept
     }
 
     return "Unknown";
+}
+
+/** @brief Name a mode as `GetCalls` does. */
+static std::string_view GetModeName(ShootingMode mode) noexcept
+{
+    switch (mode)
+    {
+    case ShootingMode::Continuous:
+        return "Continuous";
+    case ShootingMode::OnRequest:
+        return "OnRequest";
+    case ShootingMode::OnSignal:
+        return "OnSignal";
+    }
+
+    return "Unknown";
+}
+
+/** @brief Get how a camera is set to capture after it changed to a mode. */
+static ShootingSetup ChangeMode(const ShootingSetup& before, ShootingMode mode)
+{
+    // A camera keeps what the new mode does not need.
+    ShootingSetup setup = before;
+    setup.sMode = mode == ShootingMode::Continuous ? "Off" : "On";
+    if (mode == ShootingMode::OnRequest)
+    {
+        setup.sSignalSource = "Software";
+    }
+    else if (mode == ShootingMode::OnSignal)
+    {
+        setup.sSignalSource = "Action0";
+        setup.signalGroupKey = SIGNAL_GROUP_KEY;
+        setup.signalGroupMask = SIGNAL_GROUP_MASK;
+    }
+
+    return setup;
 }
 
 /** @brief Make the error of something that did not work. */
@@ -93,7 +137,7 @@ public:
     [[nodiscard]] std::expected<bool, CameraError> IsWhiteBalanceRunning() override;
     [[nodiscard]] std::expected<void, CameraError> StopWhiteBalance() override;
     [[nodiscard]] std::expected<ShootingSetup, CameraError> ReadShooting() override;
-    [[nodiscard]] std::expected<void, CameraError> RestoreShooting(const ShootingSetup& setup) override;
+    [[nodiscard]] std::expected<void, CameraError> RestoreShooting(const ShootingSetup& setup, bool bSignalKeys) override;
     [[nodiscard]] std::expected<bool, CameraError> ReadClockSync() override;
     [[nodiscard]] std::expected<void, CameraError> WriteClockSync(bool bOn) override;
     [[nodiscard]] std::expected<std::optional<std::string>, CameraError> ReadClock() override;
@@ -109,9 +153,11 @@ private:
     /** @brief Tell whether the camera has a setting and answers. The caller holds the lock of the camera. */
     [[nodiscard]] std::expected<void, CameraError> CheckSetting(CameraSetting setting) const;
 
+    /** @brief Draw an image in the color of the camera. */
+    [[nodiscard]] cv::Mat Draw(const cv::Size& size) const;
+
     CFakeLiveCamera& m_camera;
     const CameraFormat m_format;
-    std::optional<ShootingMode> m_mode; // Guarded by the lock of the camera. Nothing until the first Shoot.
 };
 
 CFakeLiveCamera::CConnection::~CConnection()
@@ -243,18 +289,29 @@ std::expected<ShootingSetup, CameraError> CFakeLiveCamera::CConnection::ReadShoo
     return Check(CameraTask::ReadShooting).transform([this] { return m_camera.m_shooting; });
 }
 
-std::expected<void, CameraError> CFakeLiveCamera::CConnection::RestoreShooting(const ShootingSetup& setup)
+std::expected<void, CameraError> CFakeLiveCamera::CConnection::RestoreShooting(const ShootingSetup& setup, bool bSignalKeys)
 {
-    m_camera.Record(std::format("RestoreShooting {} {}", setup.sMode, setup.sSignalSource));
+    m_camera.Record(std::format("RestoreShooting {} {}{}", setup.sMode, setup.sSignalSource, bSignalKeys ? " with keys" : ""));
 
     const std::scoped_lock lock{m_camera.m_mutex};
     const std::expected<void, CameraError> result = Check(CameraTask::RestoreShooting);
-    if (result)
+    if (!result)
     {
-        m_camera.m_shooting = setup;
+        return result;
     }
 
-    return result;
+    const ShootingSetup before = std::exchange(m_camera.m_shooting, setup);
+    if (bSignalKeys)
+    {
+        m_camera.m_signalDeviceKey = 0;
+    }
+    else
+    {
+        m_camera.m_shooting.signalGroupKey = before.signalGroupKey;
+        m_camera.m_shooting.signalGroupMask = before.signalGroupMask;
+    }
+
+    return {};
 }
 
 std::expected<bool, CameraError> CFakeLiveCamera::CConnection::ReadClockSync()
@@ -283,8 +340,17 @@ std::expected<std::optional<std::string>, CameraError> CFakeLiveCamera::CConnect
 
 std::expected<void, CameraError> CFakeLiveCamera::CConnection::Shoot(ShootingMode mode, FrameHandler onFrame)
 {
-    const bool bContinuous = mode == ShootingMode::Continuous;
-    m_camera.Record(bContinuous ? "Shoot Continuous" : "Shoot OnRequest");
+    m_camera.Record(std::format("Shoot {}", GetModeName(mode)));
+
+    std::function<void(ShootingMode mode)> onShoot;
+    {
+        const std::scoped_lock lock{m_camera.m_mutex};
+        onShoot = m_camera.m_onShoot;
+    }
+    if (onShoot)
+    {
+        onShoot(mode);
+    }
 
     const std::scoped_lock deliveryLock{m_camera.m_deliveryMutex};
     const std::scoped_lock lock{m_camera.m_mutex};
@@ -294,12 +360,13 @@ std::expected<void, CameraError> CFakeLiveCamera::CConnection::Shoot(ShootingMod
         return result;
     }
 
-    m_camera.m_onFrame = bContinuous ? std::move(onFrame) : FrameHandler{};
-    // A camera that does not wait for a signal keeps the source of the last one.
-    m_camera.m_shooting = {.sMode = bContinuous ? "Off" : "On", .sSignalSource = bContinuous ? m_camera.m_shooting.sSignalSource : "Software"};
+    m_camera.m_onFrame = mode == ShootingMode::Continuous ? std::move(onFrame) : FrameHandler{};
+    m_camera.m_shooting = ChangeMode(m_camera.m_shooting, mode);
+    m_camera.m_signalDeviceKey = mode == ShootingMode::OnSignal ? SIGNAL_DEVICE_KEY : m_camera.m_signalDeviceKey;
     m_camera.m_requestCount = 0;
     m_camera.m_bImageRequested = false;
-    m_mode = mode;
+    m_camera.m_signaledImage.reset();
+    m_camera.m_mode = mode;
     return {};
 }
 
@@ -313,7 +380,7 @@ std::expected<void, CameraError> CFakeLiveCamera::CConnection::RequestImage()
         return result;
     }
 
-    if (m_mode != ShootingMode::OnRequest)
+    if (m_camera.m_mode != ShootingMode::OnRequest)
     {
         return MakeFailed("the camera does not shoot on request");
     }
@@ -331,9 +398,14 @@ std::expected<CameraFrame, CameraError> CFakeLiveCamera::CConnection::WaitForIma
     size_t number = 0;
     {
         const std::scoped_lock lock{m_camera.m_mutex};
-        if (m_mode != ShootingMode::OnRequest)
+        if (!m_camera.m_mode || m_camera.m_mode == ShootingMode::Continuous)
         {
-            return MakeFailed("the camera does not shoot on request");
+            return MakeFailed("the camera does not shoot on request or on a signal");
+        }
+
+        if (const std::optional<SignaledImage> signaled = std::exchange(m_camera.m_signaledImage, std::nullopt); signaled && m_camera.m_bResponding)
+        {
+            return CameraFrame{.image = Draw(signaled->size), .cameraTimeNs = signaled->cameraTimeNs, .receivedAt = signaled->receivedAt};
         }
 
         if (!m_camera.m_bResponding || !m_camera.m_bImageRequested)
@@ -351,8 +423,7 @@ std::expected<CameraFrame, CameraError> CFakeLiveCamera::CConnection::WaitForIma
         return answer(number);
     }
 
-    return CameraFrame{.image = cv::Mat(8, 8, m_format.kind == PixelKind::Bayer8 ? CV_8UC3 : CV_8UC1, cv::Scalar::all(128)),
-                       .receivedAt = std::chrono::steady_clock::now()};
+    return CameraFrame{.image = Draw({8, 8}), .receivedAt = std::chrono::steady_clock::now()};
 }
 
 std::expected<uint64_t, CameraError> CFakeLiveCamera::CConnection::ReadLostFrameCount()
@@ -387,6 +458,11 @@ std::expected<void, CameraError> CFakeLiveCamera::CConnection::CheckSetting(Came
     }
 
     return {};
+}
+
+cv::Mat CFakeLiveCamera::CConnection::Draw(const cv::Size& size) const
+{
+    return {size, m_format.kind == PixelKind::Bayer8 ? CV_8UC3 : CV_8UC1, cv::Scalar::all(128)};
 }
 
 CFakeLiveCamera::CFakeLiveCamera(CameraDescriptor camera, CameraFormat format, std::function<void(const std::string& sCall)> onCall)
@@ -453,6 +529,12 @@ void CFakeLiveCamera::SetOnWrite(std::function<void(CameraSetting setting, doubl
 {
     const std::scoped_lock lock{m_mutex};
     m_onWrite = std::move(onWrite);
+}
+
+void CFakeLiveCamera::SetOnShoot(std::function<void(ShootingMode mode)> onShoot)
+{
+    const std::scoped_lock lock{m_mutex};
+    m_onShoot = std::move(onShoot);
 }
 
 void CFakeLiveCamera::SetReadResult(CameraSetting setting, std::expected<void, CameraError> result)
@@ -528,6 +610,25 @@ void CFakeLiveCamera::SetAnswer(ImageAnswer answer)
     m_answer = std::move(answer);
 }
 
+void CFakeLiveCamera::SetSignalAnswer(std::optional<SignalAnswer> answer)
+{
+    const std::scoped_lock lock{m_mutex};
+    m_signalAnswer = std::move(answer);
+}
+
+void CFakeLiveCamera::ReceiveSignal(std::chrono::steady_clock::time_point sentAt, int64_t exposureStartNs)
+{
+    const std::scoped_lock lock{m_mutex};
+    if (!m_bConnected || !m_bResponding || m_mode != ShootingMode::OnSignal || !m_signalAnswer)
+    {
+        return;
+    }
+
+    // A camera writes the time at which its exposure ended.
+    const int64_t exposureNs = std::llround(m_values.at(CameraSetting::Exposure).value * NS_PER_MS);
+    m_signaledImage = {.cameraTimeNs = exposureStartNs + m_signalAnswer->lateness.count() + exposureNs, .receivedAt = sentAt + m_signalAnswer->arrivalTime, .size = m_signalAnswer->imageSize};
+}
+
 bool CFakeLiveCamera::SendFrame(const CameraFrame& frame)
 {
     const std::scoped_lock lock{m_deliveryMutex};
@@ -567,6 +668,12 @@ ShootingSetup CFakeLiveCamera::GetShooting() const
 {
     const std::scoped_lock lock{m_mutex};
     return m_shooting;
+}
+
+int64_t CFakeLiveCamera::GetSignalDeviceKey() const
+{
+    const std::scoped_lock lock{m_mutex};
+    return m_signalDeviceKey;
 }
 
 bool CFakeLiveCamera::IsClockSyncOn() const
@@ -633,6 +740,7 @@ std::expected<std::unique_ptr<ILiveCamera>, CameraError> CFakeLiveCamera::Connec
     std::unique_ptr<ILiveCamera> pConnection = std::make_unique<CConnection>(*this, m_format);
     m_bConnected = true;
     m_lostCount = 0;
+    m_mode.reset();
     return pConnection;
 }
 

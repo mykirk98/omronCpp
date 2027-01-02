@@ -1,11 +1,13 @@
 #pragma once
 
 #include <chrono>
+#include <cstdint>
 #include <expected>
 #include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <stop_token>
 #include <string>
 #include <vector>
@@ -58,8 +60,16 @@ public:
     void SetOnFind(std::function<void(const std::stop_token& stopToken)> onFind);
 
     /**
+     * @brief Set whether a port can send a signal from now on, where `SendSignals` still sends those of the other ports when it cannot.
+     * @param sPortId ID of a port that `GetSurvey` tells.
+     * @param result Nothing when it can, or why not.
+     * @throws std::out_of_range There is no port with that ID.
+     */
+    void SetSignalResult(const std::string& sPortId, std::expected<void, CameraError> result);
+
+    /**
      * @brief Tell what the code under test did so far.
-     * @return One line for each call in their order, such as `Find 30000ms`, and for a call on a camera with its serial number in front, such as `SERIAL1 Shoot Continuous`.
+     * @return One line for each call in their order, such as `Find 30000ms` or, with the ports in the order of their signals, `SendSignals adapter-b adapter-a`, and for a call on a camera with its serial number in front, such as `SERIAL1 Shoot Continuous`.
      */
     [[nodiscard]] std::vector<std::string> GetCalls() const;
 
@@ -67,7 +77,22 @@ public:
 
     [[nodiscard]] std::expected<std::unique_ptr<ILiveCamera>, CameraError> Open(const CameraDescriptor& camera, std::chrono::milliseconds timeout, std::stop_token stopToken) override;
 
+    /**
+     * @brief Send the signals to the cameras of each port that `GetSurvey` tells, which start their exposure together at a time on a clock that only the cameras of that port share.
+     */
+    [[nodiscard]] std::expected<void, CameraError> SendSignals(std::span<const std::string> portIds, const SignalHandler& onSending) override;
+
 private:
+    /** @brief A port that can send signals. */
+    struct SignalPort
+    {
+        int64_t clockNs = 0;                     ///< Time at which its cameras start their exposure for the next signal, in ns of their clock
+        std::expected<void, CameraError> result; ///< Whether it can send one
+    };
+
+    /** @brief Tell when the cameras of a port start their exposure for the signal that is sent now, or why the port does not send one. */
+    [[nodiscard]] std::expected<int64_t, CameraError> TakeExposureStart(const std::string& sPortId);
+
     void Record(std::string sCall);
 
     mutable std::mutex m_mutex; // Guards everything but the cameras, which guard themselves.
@@ -75,5 +100,6 @@ private:
     std::expected<NetworkSurvey, CameraError> m_findResult;
     std::chrono::milliseconds m_findTime{0};
     std::function<void(const std::stop_token& stopToken)> m_onFind;
+    std::map<std::string, SignalPort> m_signalPorts;  // By ID.
     std::map<std::string, CFakeLiveCamera> m_cameras; // By serial number. The map does not change after the constructor.
 };

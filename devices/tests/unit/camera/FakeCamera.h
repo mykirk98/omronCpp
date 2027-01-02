@@ -104,7 +104,7 @@ public:
 };
 
 /**
- * @brief Network interface with one camera, simulated in memory. The camera takes over the IP address that the code under test forces on it.
+ * @brief Network interface with one camera, simulated in memory. The camera takes over the IP address that the code under test forces on it, and sends an image for a signal of the interface whose keys it has while it waits for one.
  */
 class CFakeCamera final
 {
@@ -267,7 +267,7 @@ public:
 
     /**
      * @brief Read a setting of the network interface, of the camera or of the connection.
-     * @param sName Name of the node
+     * @param sName Name of the node; those of the signal, such as `ActionGroupKey`, are in the network interface, and what the camera has for them is in `ActionGroupKeyRegister` and the like
      * @return Its value as text, such as `On` or `192.168.0.1`
      */
     std::string GetSetting(const std::string& sName) const;
@@ -327,6 +327,8 @@ private:
     GenApi::CNodePtr GetNode(const std::string& sName) const;
     void SwitchOn(const std::optional<std::string>& missingNode);
     void LatchClock();
+    void SendSignal();
+    void TakeSignal(uint64_t deviceKey, uint64_t groupKey, uint64_t groupMask);
     void Answer();
     CPortCall UseInterface() const;
     void ConnectInterfaceMocks();
@@ -383,6 +385,8 @@ private:
     bool m_bReceiving{false};
     std::string m_sStopReceivingFailure;
     int m_iStartCount{0};
+    bool m_bCapturing{false};
+    uint64_t m_signaledImages{0}; // Since the last start
     std::vector<SentCommand> m_sentCommands;
     int m_iBuffersInUse{0};
 };

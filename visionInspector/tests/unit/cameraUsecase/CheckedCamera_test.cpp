@@ -44,6 +44,7 @@ using testing::StartsWith;
 static const CameraDescriptor CAMERA{.sSerialNumber = "SERIAL1", .sModelName = "MODEL-C", .sTableName = "Front"};
 static const CameraFormat COLOR_FORMAT{.iWidth = 2448, .iHeight = 2048, .kind = PixelKind::Bayer8, .sPixelFormat = "BayerRG8", .bytesPerFrame = 5'013'504};
 static const CameraFormat GREY_FORMAT{.iWidth = 1440, .iHeight = 1080, .kind = PixelKind::Mono8, .sPixelFormat = "Mono8", .bytesPerFrame = 1'555'200};
+static const ShootingSetup FIRST_SHOOTING{.sMode = "On", .sSignalSource = "Line0", .signalGroupKey = 3, .signalGroupMask = 4};
 static const CameraError REFUSED{.kind = CameraErrorKind::Failed, .sCause = "refused by the test"};
 static const CameraError SILENT{.kind = CameraErrorKind::TimedOut, .sCause = "no answer in the test"};
 static constexpr steady_clock::time_point START{std::chrono::hours{1}};
@@ -273,6 +274,29 @@ TEST_F(CCheckedCameraTest, shouldLogWhenTheCameraCapturesInItsOwnWords)
     static_cast<void>(pCamera->Shoot(ShootingMode::OnRequest));
     EXPECT_THAT(m_logger.GetLines(), ElementsAre("[info] camera_value_changed camera=Front name=shooting_mode from=\"On Line0\" to=\"Off Line0\" by=program",
                                                  "[info] camera_value_changed camera=Front name=shooting_mode from=\"Off Line0\" to=\"On Software\" by=program"));
+}
+
+TEST_F(CCheckedCameraTest, shouldGiveTheImageOfASignalOnlyToTheCallerThatWaits)
+{
+    const std::unique_ptr<CCheckedCamera> pCamera = Check();
+    static_cast<void>(pCamera->Shoot(ShootingMode::Continuous));
+
+    EXPECT_EQ(GetErrorKind(pCamera->Shoot(ShootingMode::OnSignal)), std::nullopt);
+    EXPECT_FALSE(m_fake.SendFrame({.image = cv::Mat(2, 3, CV_8UC3), .receivedAt = START}));
+    m_fake.ReceiveSignal(START, 0);
+    EXPECT_EQ(GetErrorKind(pCamera->WaitForImage(seconds{5})), std::nullopt);
+    EXPECT_EQ(GetErrorKind(pCamera->WaitForImage(seconds{5})), CameraErrorKind::TimedOut);
+    EXPECT_EQ(pCamera->GetFeed().GetLatest().number, 0);
+}
+
+TEST_F(CCheckedCameraTest, shouldLogNoKeyOfASignal)
+{
+    const std::unique_ptr<CCheckedCamera> pCamera = Check();
+
+    static_cast<void>(pCamera->Shoot(ShootingMode::OnSignal));
+    EXPECT_TRUE(pCamera->Restore());
+    EXPECT_THAT(m_logger.GetLines(), ElementsAre("[info] camera_value_changed camera=Front name=shooting_mode from=\"On Line0\" to=\"On Action0\" by=program",
+                                                 "[info] camera_value_changed camera=Front name=shooting_mode from=\"On Action0\" to=\"On Line0\" by=program"));
 }
 
 TEST_F(CCheckedCameraTest, shouldTellWhyTheCameraDoesNotShoot)
@@ -651,6 +675,15 @@ TEST_F(CBalancingCameraTest, shouldEndBeforeTheCameraShootsOnRequest)
     ExpectEndTold(27.0, 92.0);
 }
 
+TEST_F(CBalancingCameraTest, shouldGoOnWhileTheCameraShootsOnSignal)
+{
+    EXPECT_EQ(GetErrorKind(m_pCamera->Shoot(ShootingMode::OnSignal)), std::nullopt);
+    EXPECT_EQ(GetErrorKind(m_pCamera->Shoot(ShootingMode::Continuous)), std::nullopt);
+    EXPECT_THAT(GetCallsAfter(m_callCount), Not(Contains("StopWhiteBalance")));
+    EXPECT_THAT(m_settingsObserver.GetCalls(), SizeIs(m_observedCount));
+    EXPECT_EQ(m_pCamera->PollBalance(START + seconds{1}), BalanceProgress::Running);
+}
+
 TEST_F(CBalancingCameraTest, shouldNotShootOnRequestWhenTheCameraDoesNotStop)
 {
     m_fake.SetTaskResult(CameraTask::StopWhiteBalance, std::unexpected{SILENT});
@@ -692,7 +725,7 @@ TEST_F(CCheckedCameraTest, shouldGiveBackWhatTheProgramChangedAndKeepWhatAPerson
     const size_t lineCount = m_logger.GetLines().size();
 
     EXPECT_TRUE(pCamera->Restore());
-    EXPECT_EQ(m_fake.GetShooting(), (ShootingSetup{.sMode = "On", .sSignalSource = "Line0"}));
+    EXPECT_EQ(m_fake.GetShooting(), FIRST_SHOOTING);
     EXPECT_EQ(m_fake.GetValue(CameraSetting::FrameRate).value, 20.0);
     EXPECT_EQ(m_fake.GetValue(CameraSetting::Exposure).value, 9.5);
     EXPECT_EQ(m_fake.GetValue(CameraSetting::Gain).value, 6.0);
@@ -701,6 +734,43 @@ TEST_F(CCheckedCameraTest, shouldGiveBackWhatTheProgramChangedAndKeepWhatAPerson
     EXPECT_THAT(std::vector<std::string>(lines.begin() + static_cast<std::ptrdiff_t>(lineCount), lines.end()),
                 ElementsAre("[info] camera_value_changed camera=Front name=shooting_mode from=\"Off Line0\" to=\"On Line0\" by=program",
                             "[info] camera_value_changed camera=Front name=frames_per_second from=3 to=20 by=program"));
+}
+
+TEST_F(CCheckedCameraTest, shouldGiveBackTheKeysOfASignalAfterTheCameraShotOnSignal)
+{
+    const std::unique_ptr<CCheckedCamera> pCamera = Check();
+    static_cast<void>(pCamera->Shoot(ShootingMode::OnSignal));
+    static_cast<void>(pCamera->Shoot(ShootingMode::Continuous));
+    ASSERT_NE(m_fake.GetSignalDeviceKey(), 0);
+
+    EXPECT_TRUE(pCamera->Restore());
+    EXPECT_EQ(m_fake.GetShooting(), FIRST_SHOOTING);
+    EXPECT_EQ(m_fake.GetSignalDeviceKey(), 0);
+}
+
+TEST_F(CCheckedCameraTest, shouldNotTouchTheKeysOfACameraThatNeverShotOnSignal)
+{
+    const std::unique_ptr<CCheckedCamera> pCamera = Check();
+    static_cast<void>(pCamera->Shoot(ShootingMode::Continuous));
+    static_cast<void>(pCamera->Shoot(ShootingMode::OnRequest));
+
+    EXPECT_TRUE(pCamera->Restore());
+    EXPECT_EQ(m_fake.GetCalls().back(), "RestoreShooting On Line0");
+}
+
+TEST_F(CCheckedCameraTest, shouldGiveBackTheKeysAlsoWhenTheCameraDidNotShootOnSignal)
+{
+    for (const CameraError& error : {SILENT, REFUSED})
+    {
+        const std::unique_ptr<CCheckedCamera> pCamera = Check();
+        m_fake.SetTaskResult(CameraTask::Shoot, std::unexpected{error});
+        EXPECT_EQ(GetErrorKind(pCamera->Shoot(ShootingMode::OnSignal)), error.kind);
+        m_fake.SetTaskResult(CameraTask::Shoot, {});
+
+        // It may have taken some of the keys before.
+        EXPECT_TRUE(pCamera->Restore());
+        EXPECT_EQ(m_fake.GetCalls().back(), "RestoreShooting On Line0 with keys");
+    }
 }
 
 TEST_F(CCheckedCameraTest, shouldKeepAFrameRateThatAPersonChanged)
@@ -862,7 +932,7 @@ protected:
     /** @brief Let the camera start with the values that it keeps without power, as after its cable was out. */
     void Restart()
     {
-        m_fake.SetShooting({.sMode = "On", .sSignalSource = "Line2"});
+        m_fake.SetShooting({.sMode = "On", .sSignalSource = "Line2", .signalGroupKey = FIRST_SHOOTING.signalGroupKey, .signalGroupMask = FIRST_SHOOTING.signalGroupMask});
         m_fake.SetClockSync(false);
         m_fake.SetValue(CameraSetting::Exposure, {.value = 50.0, .minimum = 0.01, .maximum = 16'000.0});
         m_fake.SetValue(CameraSetting::Gain, {.value = 1.0, .minimum = 0.0, .maximum = 20.8});
@@ -1058,10 +1128,24 @@ TEST_F(CLostCameraTest, shouldGiveBackTheValuesFromBeforeTheFirstConnection)
     static_cast<void>(m_pCamera->Reattach(Connect()));
 
     EXPECT_TRUE(m_pCamera->Restore());
-    EXPECT_EQ(m_fake.GetShooting(), (ShootingSetup{.sMode = "On", .sSignalSource = "Line0"}));
+    EXPECT_EQ(m_fake.GetShooting(), FIRST_SHOOTING);
     EXPECT_FALSE(m_fake.IsClockSyncOn());
     EXPECT_EQ(m_fake.GetValue(CameraSetting::FrameRate).value, 20.0);
     EXPECT_EQ(m_fake.GetValue(CameraSetting::Exposure).value, 9.5);
+}
+
+TEST_F(CCheckedCameraTest, shouldGiveBackTheKeysFromBeforeTheFirstConnectionAlsoAfterALoss)
+{
+    const std::unique_ptr<CCheckedCamera> pCamera = Check();
+    static_cast<void>(pCamera->Shoot(ShootingMode::OnSignal));
+    pCamera->Detach().reset();
+
+    // The camera kept its power, so it still has the keys of the program when it is read again.
+    static_cast<void>(pCamera->Reattach(Connect()));
+    ASSERT_NE(m_fake.GetShooting().signalGroupKey, FIRST_SHOOTING.signalGroupKey);
+    EXPECT_TRUE(pCamera->Restore());
+    EXPECT_EQ(m_fake.GetShooting(), FIRST_SHOOTING);
+    EXPECT_EQ(m_fake.GetSignalDeviceKey(), 0);
 }
 
 TEST_F(CLostCameraTest, shouldKeepAFrameRateThatAPersonChangedBeforeTheLoss)

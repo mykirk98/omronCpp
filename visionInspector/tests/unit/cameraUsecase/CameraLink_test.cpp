@@ -51,7 +51,7 @@ static constexpr steady_clock::time_point START{std::chrono::hours{1}};
 static constexpr milliseconds A_MOMENT{20};
 static const CameraError REFUSED{.kind = CameraErrorKind::Failed, .sCause = "refused by the test"};
 static const CameraError SILENT{.kind = CameraErrorKind::TimedOut, .sCause = "no answer in the test"};
-static const ShootingSetup FIRST_SHOOTING{.sMode = "On", .sSignalSource = "Line0"};
+static const ShootingSetup FIRST_SHOOTING{.sMode = "On", .sSignalSource = "Line0", .signalGroupKey = 3, .signalGroupMask = 4};
 
 /** @brief Log that takes a camera away from everybody else as soon as it tells that the camera came back, and keeps no line. */
 class CLosingLogger final : public ILogger
@@ -508,6 +508,25 @@ TEST_F(CCameraLinkTest, shouldGiveACameraItsValuesBackAndDisconnectItWhenItsChec
     EXPECT_THAT(GetEvents(), ElementsAre("[info] camera_connected camera=1MP_1", "[info] camera_connected camera=5MP_1",
                                          "[info] camera_disconnected camera=1MP_1", "[info] camera_disconnected camera=5MP_1"));
     EXPECT_THAT(m_noticeObserver.GetCalls(), IsEmpty());
+}
+
+TEST_F(CCameraLinkTest, shouldGiveTheKeysOfASignalBackOnlyToACameraThatShotOnSignal)
+{
+    Connect("SERIAL1");
+    Connect("SERIAL3");
+    EXPECT_TRUE(m_roster.Use("SERIAL3", [](CCheckedCamera& camera) {
+        EXPECT_TRUE(camera.Shoot(ShootingMode::OnSignal).has_value());
+        EXPECT_TRUE(camera.Shoot(ShootingMode::Continuous).has_value());
+    }));
+
+    m_link.Uncheck("SERIAL1");
+    m_link.Uncheck("SERIAL3");
+    Settle();
+    EXPECT_THAT(GetCamera("SERIAL1").GetCalls(), Contains("RestoreShooting On Line0"));
+    EXPECT_THAT(GetCamera("SERIAL3").GetCalls(), Contains("RestoreShooting On Line0 with keys"));
+    ExpectFirstValues("SERIAL1", 70.78);
+    ExpectFirstValues("SERIAL3", 21.95);
+    EXPECT_EQ(GetCamera("SERIAL3").GetSignalDeviceKey(), 0);
 }
 
 TEST_F(CCameraLinkTest, shouldDisconnectACameraThatDoesNotTakeItsValuesBack)

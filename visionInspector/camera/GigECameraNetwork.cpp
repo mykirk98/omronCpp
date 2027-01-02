@@ -5,6 +5,7 @@
 #include <expected>
 #include <memory>
 #include <optional>
+#include <span>
 #include <stop_token>
 #include <string>
 #include <utility>
@@ -110,6 +111,8 @@ static CaptureMode GetCaptureMode(ShootingMode mode) noexcept
         return CaptureMode::Continuous;
     case ShootingMode::OnRequest:
         return CaptureMode::OnRequest;
+    case ShootingMode::OnSignal:
+        return CaptureMode::OnSignal;
     }
 
     return CaptureMode::OnRequest;
@@ -117,7 +120,12 @@ static CaptureMode GetCaptureMode(ShootingMode mode) noexcept
 
 static ShootingSetup MakeShootingSetup(const TriggerState& trigger)
 {
-    return {.sMode = trigger.sMode, .sSignalSource = trigger.sSource};
+    return {.sMode = trigger.sMode, .sSignalSource = trigger.sSource, .signalGroupKey = trigger.groupKey, .signalGroupMask = trigger.groupMask};
+}
+
+static TriggerState MakeTrigger(const ShootingSetup& setup)
+{
+    return {.sMode = setup.sMode, .sSource = setup.sSignalSource, .groupKey = setup.signalGroupKey, .groupMask = setup.signalGroupMask};
 }
 
 static CameraFrame MakeFrame(const GrabbedFrame& frame)
@@ -177,9 +185,9 @@ public:
         return m_pConnection->ReadTrigger().transform(MakeShootingSetup).transform_error(MakeError);
     }
 
-    [[nodiscard]] std::expected<void, CameraError> RestoreShooting(const ShootingSetup& setup) override
+    [[nodiscard]] std::expected<void, CameraError> RestoreShooting(const ShootingSetup& setup, bool bSignalKeys) override
     {
-        return m_pConnection->WriteTrigger({.sMode = setup.sMode, .sSource = setup.sSignalSource}).transform_error(MakeError);
+        return m_pConnection->WriteTrigger(MakeTrigger(setup), bSignalKeys).transform_error(MakeError);
     }
 
     [[nodiscard]] std::expected<bool, CameraError> ReadClockSync() override
@@ -243,4 +251,9 @@ std::expected<NetworkSurvey, CameraError> CGigECameraNetwork::Find(std::chrono::
 std::expected<std::unique_ptr<ILiveCamera>, CameraError> CGigECameraNetwork::Open(const CameraDescriptor& camera, std::chrono::milliseconds timeout, std::stop_token stopToken)
 {
     return m_pHub->Open(camera.sSerialNumber, timeout, std::move(stopToken)).transform(MakeLiveCamera).transform_error(MakeError);
+}
+
+std::expected<void, CameraError> CGigECameraNetwork::SendSignals(std::span<const std::string> portIds, const SignalHandler& onSending)
+{
+    return m_pHub->SendSignals(portIds, onSending).transform_error(MakeError);
 }

@@ -79,9 +79,10 @@ public:
     /**
      * @brief Put back what makes the camera capture, without stopping a capture that runs.
      * @param trigger What `ReadTrigger` returned before `Start` changed it
-     * @return Nothing, or the failure, which is not logged, is `TimedOut` within a second when the camera does not answer, and may leave only a part put back, such as a camera that still waits for a trigger
+     * @param bSignalKeys Whether to put the keys of a signal back too, of which the one that the camera does not tell becomes 0, or to leave them alone because `Start` never captured `OnSignal`
+     * @return Nothing, or the failure, which is not logged and is the first of what the camera rejected, with everything else that it accepts put back, or nothing when that was the selector of the trigger, or is `TimedOut` within a second when the camera does not answer, which then may still wait for a trigger
      */
-    [[nodiscard]] std::expected<void, CameraFailure> WriteTrigger(const TriggerState& trigger);
+    [[nodiscard]] std::expected<void, CameraFailure> WriteTrigger(const TriggerState& trigger, bool bSignalKeys);
 
     /**
      * @brief Ask the camera whether it matches its clock to those of other cameras.
@@ -106,7 +107,7 @@ public:
      * @brief Capture in another way from now on, and drop every image that came before.
      * @param mode When the camera captures
      * @param onFrame Gets every image of `Continuous` on the thread of the SDK until the next `Start`; it must return quickly and not use this connection
-     * @return Nothing, or the failure, which is not logged and after which no images come
+     * @return Nothing, or the failure, which is not logged and after which no images come, although the camera may have some of the keys of `OnSignal`
      */
     [[nodiscard]] std::expected<void, CameraFailure> Start(CaptureMode mode, FrameHandler onFrame);
 
@@ -117,7 +118,7 @@ public:
     [[nodiscard]] std::expected<void, CameraFailure> Trigger();
 
     /**
-     * @brief Wait for the image that the camera was asked for.
+     * @brief Wait for the image that the camera was asked for, or that a signal of `CCameraHub::SendSignals` made it capture.
      * @param timeout Time after which the failure is `TimedOut`
      * @return The newest image, or the failure, which is not logged
      */

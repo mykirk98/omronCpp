@@ -9,10 +9,12 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <stop_token>
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include <StApi_TL.h>
 #include <spdlog/logger.h>
@@ -23,9 +25,12 @@
 #include "GigECamera.h"
 #include "GigEUtil.h"
 #include "LinkSpeed.h"
+#include "SignalKeys.h"
 #include "config.h"
 
 static constexpr std::chrono::milliseconds PAUSE_BEFORE_SEARCH{200};
+
+static constexpr const char* ACTION_COMMAND = "ActionCommand";
 
 /**
  * @brief Place in the lists of the SDK where a camera is until the next search.
@@ -34,6 +39,15 @@ struct CameraPosition
 {
     StApi::IStInterface* pInterface = nullptr; ///< Network interface that found the camera
     uint32_t deviceIndex = 0;                  ///< Position in the list of the interface
+};
+
+/**
+ * @brief Signal that a port is ready to send.
+ */
+struct PortSignal
+{
+    std::string sPortId;          ///< ID of the port
+    GenApi::CCommandPtr pCommand; ///< Sends the signal
 };
 
 /**
@@ -84,6 +98,25 @@ static CameraInfo ReadCamera(const StApi::IStDeviceInfo& device, const std::stri
         camera.sTableName = it->second.second;
     }
     return camera;
+}
+
+/**
+ * @brief Do something with one of several ports, and go on with the others when the SDK fails.
+ * @param sPortId ID of the port
+ * @param sFailures Gets the ID and the cause behind those of the ports that failed before
+ * @param action What to do with the port
+ */
+template <typename Action>
+static void TryPort(const std::string& sPortId, std::string& sFailures, Action action)
+{
+    try
+    {
+        action();
+    }
+    catch (const GenICam::GenericException& e)
+    {
+        sFailures += std::format("{}{}: {}", sFailures.empty() ? "" : "; ", sPortId, e.GetDescription());
+    }
 }
 
 /**
@@ -147,6 +180,39 @@ public:
         };
         const std::chrono::milliseconds timeLeft = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
         return camera.Connect(position->pInterface, position->deviceIndex, timeLeft, stopToken, pause);
+    }
+
+    /**
+     * @brief Send one signal through each of several ports, and let no other thread use the networks between them.
+     * @param portIds IDs of the ports in the order of their signals
+     * @param onSending Runs just before the first signal
+     * @return Nothing, or which ports sent no signal and why
+     */
+    std::expected<void, CameraFailure> SendSignals(std::span<const std::string> portIds, const std::function<void(std::chrono::steady_clock::time_point sentAt)>& onSending)
+    {
+        const std::scoped_lock lock{m_mutex};
+        std::string sFailures;
+        std::vector<PortSignal> signals;
+        // All ports get ready before the first signal, because the time between two signals is how much later the cameras of the second port capture.
+        for (const std::string& sPortId : portIds)
+        {
+            TryPort(sPortId, sFailures, [this, &sPortId, &signals] { signals.push_back({.sPortId = sPortId, .pCommand = PrepareSignal(sPortId)}); });
+        }
+
+        if (!signals.empty())
+        {
+            onSending(std::chrono::steady_clock::now());
+        }
+        for (const PortSignal& signal : signals)
+        {
+            TryPort(signal.sPortId, sFailures, [&signal] { signal.pCommand->Execute(); });
+        }
+
+        if (!sFailures.empty())
+        {
+            return std::unexpected(CameraFailure{.kind = CameraFailureKind::Failed, .sCause = sFailures});
+        }
+        return {};
     }
 
 private:
@@ -254,6 +320,28 @@ private:
         return std::nullopt;
     }
 
+    /**
+     * @brief Give a port the keys of the cameras that wait for its signal.
+     * @param sPortId ID of the port
+     * @return Command that sends the signal
+     * @throws GenICam::GenericException when there is no such port or it does not take the keys
+     */
+    GenApi::CCommandPtr PrepareSignal(const std::string& sPortId) const
+    {
+        StApi::IStInterface* pInterface = m_sdk ? FindInterface(sPortId) : nullptr;
+        if (pInterface == nullptr)
+        {
+            throw RUNTIME_EXCEPTION("The computer has no such network port.");
+        }
+
+        GenApi::INodeMap& nodeMap = *pInterface->GetIStPort()->GetINodeMap();
+        for (const SignalKey& key : SIGNAL_KEYS)
+        {
+            GenApi::CIntegerPtr(nodeMap.GetNode(key.pszNode))->SetValue(key.value);
+        }
+        return nodeMap.GetNode(ACTION_COMMAND);
+    }
+
     StApi::IStInterface* FindInterface(const std::string& sId) const
     {
         StApi::IStSystem& system = *m_sdk->pSystem;
@@ -314,4 +402,9 @@ std::expected<std::unique_ptr<CCameraConnection>, CameraFailure> CCameraHub::Ope
         return std::unexpected(CameraFailure{.kind = CameraFailureKind::Stopped});
     }
     return connection;
+}
+
+std::expected<void, CameraFailure> CCameraHub::SendSignals(std::span<const std::string> portIds, const std::function<void(std::chrono::steady_clock::time_point sentAt)>& onSending)
+{
+    return m_pNetworks->SendSignals(portIds, onSending);
 }

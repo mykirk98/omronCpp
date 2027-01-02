@@ -72,9 +72,10 @@ public:
     /**
      * @brief Give the camera back the setup that it had.
      * @param setup Setup that `ReadShooting` gave.
+     * @param bSignalKeys Whether it gets back the keys of a signal too, where the one that it does not tell becomes 0; otherwise they stay as they are, as in a camera that never shot `OnSignal`.
      * @return Nothing, or why the camera does not have that setup now.
      */
-    [[nodiscard]] virtual std::expected<void, CameraError> RestoreShooting(const ShootingSetup& setup) = 0;
+    [[nodiscard]] virtual std::expected<void, CameraError> RestoreShooting(const ShootingSetup& setup, bool bSignalKeys) = 0;
 
     /**
      * @brief Tell whether the camera matches its clock to those of other cameras.
@@ -98,8 +99,8 @@ public:
     /**
      * @brief Set when the camera captures, start to receive its images and drop those that came before.
      * @param mode When the camera captures from now on.
-     * @param onFrame Gets every image of `Continuous`, where it must not be empty, on a thread of the camera, even while another function runs, so it must return quickly and not use this camera; not used for `OnRequest`.
-     * @return Nothing, or why the camera does not capture that way.
+     * @param onFrame Gets every image of `Continuous`, where it must not be empty, on a thread of the camera, even while another function runs, so it must return quickly and not use this camera; not used for the other modes.
+     * @return Nothing, or why the camera does not capture that way, although it may have some of the keys of `OnSignal`.
      */
     [[nodiscard]] virtual std::expected<void, CameraError> Shoot(ShootingMode mode, FrameHandler onFrame) = 0;
 
@@ -110,7 +111,7 @@ public:
     [[nodiscard]] virtual std::expected<void, CameraError> RequestImage() = 0;
 
     /**
-     * @brief Wait for the image that `RequestImage` asked for.
+     * @brief Wait for the image that `RequestImage` asked for, or that a signal of `ICameraNetwork::SendSignals` let the camera capture.
      * @param timeout Longest time to wait, after which the error is `TimedOut`.
      * @return The image, or why there is none.
      */

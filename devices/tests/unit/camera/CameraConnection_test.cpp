@@ -33,11 +33,13 @@
 #include "FakeCamera.h"
 #include "FakeSystem.h"
 #include "GrabbedFrame.h"
+#include "SignalKeys.h"
 #include "config.h"
 
 using testing::AllOf;
 using testing::Contains;
 using testing::Each;
+using testing::ElementsAre;
 using testing::HasSubstr;
 using testing::IsEmpty;
 using testing::Not;
@@ -601,8 +603,13 @@ TEST(MonochromeCameraTest, shouldReportThatThereIsNoWhiteBalance)
 
 static void PrintTo(const TriggerState& trigger, std::ostream* pStream)
 {
-    *pStream << trigger.sMode << " " << trigger.sSource;
+    *pStream << trigger.sMode << " " << trigger.sSource << " " << trigger.groupKey << " " << trigger.groupMask;
 }
+
+// Keys of a signal that another program left in a camera. None of them is one that our signal has.
+static constexpr int64_t FIRST_DEVICE_KEY = 70;
+static constexpr int64_t FIRST_GROUP_KEY = 80;
+static constexpr int64_t FIRST_GROUP_MASK = 90;
 
 /**
  * @brief Fixture whose parameter is what makes the camera capture before the program uses it.
@@ -619,6 +626,9 @@ protected:
         m_camera.ChangeSetting(TRIGGER_MODE, GetParam().sMode);
         // The computer has to find the trigger of the images behind another one.
         m_camera.ChangeSetting(TRIGGER_SELECTOR, TRIGGER_SELECTOR_EXPOSURE_START);
+        m_camera.ChangeSetting("ActionDeviceKeyRegister", std::to_string(FIRST_DEVICE_KEY));
+        m_camera.ChangeSetting("ActionGroupKeyRegister", std::to_string(FIRST_GROUP_KEY));
+        m_camera.ChangeSetting("ActionGroupMaskRegister", std::to_string(FIRST_GROUP_MASK));
         CConnectedCameraTest::SetUp();
     }
 
@@ -631,6 +641,17 @@ protected:
         ASSERT_TRUE(trigger);
         EXPECT_EQ(trigger->sMode, GetParam().sMode);
         EXPECT_EQ(trigger->sSource, GetParam().sSource);
+        EXPECT_EQ(trigger->groupKey, FIRST_GROUP_KEY);
+        EXPECT_EQ(trigger->groupMask, FIRST_GROUP_MASK);
+    }
+
+    /**
+     * @brief Expect that the camera has a certain device key, which it does not tell to a computer.
+     * @param deviceKey The key
+     */
+    void ExpectDeviceKey(int64_t deviceKey) const
+    {
+        EXPECT_EQ(m_camera.GetSetting("ActionDeviceKeyRegister"), std::to_string(deviceKey));
     }
 };
 
@@ -644,11 +665,44 @@ TEST_P(CCameraTriggerTest, shouldPutTriggerBackAfterEachMode)
     {
         ASSERT_TRUE(m_pConnection->Start(mode, [](const GrabbedFrame&) {}));
 
-        const std::expected<void, CameraFailure> written = m_pConnection->WriteTrigger(*trigger);
+        const std::expected<void, CameraFailure> written = m_pConnection->WriteTrigger(*trigger, false);
 
         EXPECT_TRUE(written) << written.error().sCause;
         ExpectFirstTrigger();
+        ExpectDeviceKey(FIRST_DEVICE_KEY);
     }
+}
+
+TEST_P(CCameraTriggerTest, shouldPutTriggerAndKeysBackAfterSignals)
+{
+    const std::expected<TriggerState, CameraFailure> trigger = m_pConnection->ReadTrigger();
+    ASSERT_TRUE(trigger);
+    for (const CaptureMode mode : {CaptureMode::OnSignal, CaptureMode::Continuous})
+    {
+        ASSERT_TRUE(m_pConnection->Start(mode, [](const GrabbedFrame&) {}));
+    }
+
+    const std::expected<void, CameraFailure> written = m_pConnection->WriteTrigger(*trigger, true);
+
+    EXPECT_TRUE(written) << written.error().sCause;
+    ExpectFirstTrigger();
+    ExpectDeviceKey(0);
+}
+
+TEST_P(CCameraTriggerTest, shouldLeaveKeysAloneUnlessToldToPutThemBack)
+{
+    ASSERT_TRUE(m_pConnection->Start(CaptureMode::OnSignal, {}));
+    const std::expected<TriggerState, CameraFailure> trigger = m_pConnection->ReadTrigger();
+    ASSERT_TRUE(trigger);
+
+    ASSERT_TRUE(m_pConnection->WriteTrigger({.sMode = GetParam().sMode, .sSource = GetParam().sSource}, false));
+
+    const std::expected<TriggerState, CameraFailure> triggerAfter = m_pConnection->ReadTrigger();
+    ASSERT_TRUE(triggerAfter);
+    EXPECT_EQ(triggerAfter->sMode, GetParam().sMode);
+    EXPECT_EQ(triggerAfter->sSource, GetParam().sSource);
+    EXPECT_EQ(triggerAfter->groupKey, trigger->groupKey);
+    EXPECT_EQ(triggerAfter->groupMask, trigger->groupMask);
 }
 
 INSTANTIATE_TEST_SUITE_P(EachTrigger, CCameraTriggerTest,
@@ -657,8 +711,171 @@ INSTANTIATE_TEST_SUITE_P(EachTrigger, CCameraTriggerTest,
 
 TEST_F(CConnectedCameraTest, shouldReportTriggerThatCameraRejects)
 {
-    ExpectFailed(m_pConnection->WriteTrigger({.sMode = TRIGGER_MODE_ON, .sSource = "Nowhere"}), CameraFailureKind::Failed, "Cannot set TriggerSource to Nowhere");
+    ExpectFailed(m_pConnection->WriteTrigger({.sMode = TRIGGER_MODE_ON, .sSource = "Nowhere"}, false), CameraFailureKind::Failed, "Cannot set TriggerSource to Nowhere");
 }
+
+/**
+ * @brief Fixture with a camera that captured on signals and captures on its own again, as before the program used it. What it has to get back is in `m_trigger` and, with the key that it does not tell, in `m_firstSettings`.
+ */
+class CSignaledCameraTest : public CConnectedCameraTest
+{
+protected:
+    void SetUp() override
+    {
+        m_camera.ChangeSetting("ActionGroupKeyRegister", std::to_string(FIRST_GROUP_KEY));
+        m_camera.ChangeSetting("ActionGroupMaskRegister", std::to_string(FIRST_GROUP_MASK));
+        CConnectedCameraTest::SetUp();
+        m_firstSettings = GetTriggerSettings();
+        const std::expected<TriggerState, CameraFailure> trigger = m_pConnection->ReadTrigger();
+        ASSERT_TRUE(trigger);
+        m_trigger = *trigger;
+        for (const CaptureMode mode : {CaptureMode::OnSignal, CaptureMode::Continuous})
+        {
+            ASSERT_TRUE(m_pConnection->Start(mode, [](const GrabbedFrame&) {}));
+        }
+    }
+
+    /**
+     * @brief Read the settings of the camera that `WriteTrigger` puts back.
+     * @return Values as text, by the name of the node
+     */
+    std::map<std::string, std::string> GetTriggerSettings() const
+    {
+        std::map<std::string, std::string> settings;
+        for (const std::string sNode : {TRIGGER_MODE, TRIGGER_SOURCE, "ActionDeviceKeyRegister", "ActionGroupKeyRegister", "ActionGroupMaskRegister"})
+        {
+            settings[sNode] = m_camera.GetSetting(sNode);
+        }
+        return settings;
+    }
+
+    TriggerState m_trigger;
+    std::map<std::string, std::string> m_firstSettings;
+};
+
+// This is how real cameras were seen to take the keys back. Nobody has tried it in another order.
+TEST_F(CSignaledCameraTest, shouldPutKeysBackWhileCameraStillWaitsForSignal)
+{
+    std::vector<std::string> changes;
+    std::map<std::string, std::string> lastSettings = GetTriggerSettings();
+    for (const auto& [sNode, sFirstValue] : m_firstSettings)
+    {
+        m_camera.SetOnWrite(sNode, [this, &changes, &lastSettings] {
+            const std::map<std::string, std::string> settings = GetTriggerSettings();
+            for (const auto& [sName, sValue] : settings)
+            {
+                if (lastSettings.at(sName) != sValue)
+                {
+                    changes.push_back(sName + " " + sValue);
+                }
+            }
+            lastSettings = settings;
+        });
+    }
+
+    ASSERT_TRUE(m_pConnection->WriteTrigger(m_trigger, true));
+
+    EXPECT_THAT(changes, ElementsAre("TriggerMode On", "ActionGroupMaskRegister 90", "ActionGroupKeyRegister 80", "ActionDeviceKeyRegister 0", "TriggerSource Line0", "TriggerMode Off"));
+}
+
+TEST_F(CSignaledCameraTest, shouldPutBackKeysThatCameraTookBeforeStartFailed)
+{
+    ASSERT_TRUE(m_pConnection->WriteTrigger(m_trigger, true));
+    m_camera.LockSetting("ActionGroupMaskRegister");
+    ExpectFailed(m_pConnection->Start(CaptureMode::OnSignal, {}), CameraFailureKind::Failed, "ActionGroupMask");
+    ASSERT_NE(GetTriggerSettings(), m_firstSettings);
+
+    ExpectFailed(m_pConnection->WriteTrigger(m_trigger, true), CameraFailureKind::Failed, "ActionGroupMask");
+
+    EXPECT_EQ(GetTriggerSettings(), m_firstSettings);
+}
+
+TEST_F(CSignaledCameraTest, shouldReportFirstSettingThatCameraRejects)
+{
+    m_camera.LockSetting("ActionGroupKeyRegister");
+    m_camera.LockSetting(TRIGGER_SOURCE);
+
+    ExpectFailed(m_pConnection->WriteTrigger(m_trigger, true), CameraFailureKind::Failed, "ActionGroupKey");
+}
+
+TEST_F(CSignaledCameraTest, shouldGiveUpAtOnceWheneverCameraStopsAnswering)
+{
+    std::chrono::duration<double> waitedBefore{0};
+    for (int iAnswers = 0;; ++iAnswers)
+    {
+        SCOPED_TRACE(iAnswers);
+        m_camera.StopAnswering(iAnswers);
+        const std::expected<void, CameraFailure> written = m_pConnection->WriteTrigger(m_trigger, true);
+        if (written)
+        {
+            // It answers at least once for the selector, for each of the five settings, and again for the mode.
+            EXPECT_GE(iAnswers, 7);
+            break;
+        }
+
+        ASSERT_EQ(written.error().kind, CameraFailureKind::TimedOut);
+        // Only one command waited for an answer.
+        EXPECT_LT(m_camera.GetTimeWaited() - waitedBefore, std::chrono::milliseconds{500});
+        waitedBefore = m_camera.GetTimeWaited();
+    }
+}
+
+TEST_F(CSignaledCameraTest, shouldGiveUpOnSilentCameraAlsoAfterItRejectedSetting)
+{
+    m_camera.LockSetting("ActionGroupMaskRegister");
+    bool bUnplugged = false;
+    m_camera.SetOnWrite("ActionGroupKeyRegister", [this, &bUnplugged] {
+        if (!bUnplugged && m_camera.GetSetting("ActionGroupKeyRegister") == std::to_string(FIRST_GROUP_KEY))
+        {
+            bUnplugged = true;
+            m_camera.StopAnswering();
+        }
+    });
+
+    ExpectFailed(m_pConnection->WriteTrigger(m_trigger, true), CameraFailureKind::TimedOut, "ActionDeviceKey");
+
+    EXPECT_LT(m_camera.GetTimeWaited(), std::chrono::milliseconds{500});
+}
+
+/**
+ * @brief Setting that the camera does not let the computer change, and what it keeps of the program then.
+ */
+struct RejectedSetting
+{
+    std::string sNode; ///< Name of the setting, or of its register for a key
+    std::string sName; ///< Name that the cause of the failure tells
+    std::string sKept; ///< Setting that keeps the value of the program
+};
+
+static void PrintTo(const RejectedSetting& setting, std::ostream* pStream)
+{
+    *pStream << setting.sName;
+}
+
+class CRejectedSettingTest : public CSignaledCameraTest, public testing::WithParamInterface<RejectedSetting>
+{
+};
+
+TEST_P(CRejectedSettingTest, shouldStillPutEverythingElseBack)
+{
+    std::map<std::string, std::string> expectedSettings = m_firstSettings;
+    expectedSettings.at(GetParam().sKept) = m_camera.GetSetting(GetParam().sKept);
+    ASSERT_NE(expectedSettings, m_firstSettings);
+    m_camera.LockSetting(GetParam().sNode);
+
+    ExpectFailed(m_pConnection->WriteTrigger(m_trigger, true), CameraFailureKind::Failed, GetParam().sName);
+
+    EXPECT_EQ(GetTriggerSettings(), expectedSettings);
+}
+
+// Without the mode `On`, the camera does not let the source change either.
+INSTANTIATE_TEST_SUITE_P(EachSetting, CRejectedSettingTest,
+                         testing::Values(RejectedSetting{"ActionGroupMaskRegister", "ActionGroupMask", "ActionGroupMaskRegister"},
+                                         RejectedSetting{"ActionGroupKeyRegister", "ActionGroupKey", "ActionGroupKeyRegister"},
+                                         RejectedSetting{"ActionDeviceKeyRegister", "ActionDeviceKey", "ActionDeviceKeyRegister"},
+                                         RejectedSetting{TRIGGER_SOURCE, TRIGGER_SOURCE, TRIGGER_SOURCE},
+                                         RejectedSetting{TRIGGER_MODE, TRIGGER_MODE, TRIGGER_SOURCE}),
+                         [](const testing::TestParamInfo<RejectedSetting>& info) { return info.param.sName; });
 
 TEST_F(CConnectedCameraTest, shouldSwitchClockSyncOnAndOff)
 {
@@ -864,12 +1081,14 @@ INSTANTIATE_TEST_SUITE_P(EachCall, CSilentCameraTest,
                                          CameraCall{"IsWhiteBalanceRunning", [](CCameraConnection& connection) { return DropValue(connection.IsWhiteBalanceRunning()); }},
                                          CameraCall{"StopWhiteBalance", [](CCameraConnection& connection) { return connection.StopWhiteBalance(); }},
                                          CameraCall{"ReadTrigger", [](CCameraConnection& connection) { return DropValue(connection.ReadTrigger()); }},
-                                         CameraCall{"WriteTrigger", [](CCameraConnection& connection) { return connection.WriteTrigger({.sMode = TRIGGER_MODE_OFF, .sSource = "Line0"}); }},
+                                         CameraCall{"WriteTrigger", [](CCameraConnection& connection) { return connection.WriteTrigger({.sMode = TRIGGER_MODE_OFF, .sSource = "Line0"}, false); }},
+                                         CameraCall{"WriteTriggerWithKeys", [](CCameraConnection& connection) { return connection.WriteTrigger({.sMode = TRIGGER_MODE_OFF, .sSource = "Line0"}, true); }},
                                          CameraCall{"ReadClockSync", [](CCameraConnection& connection) { return DropValue(connection.ReadClockSync()); }},
                                          CameraCall{"WriteClockSync", [](CCameraConnection& connection) { return connection.WriteClockSync(true); }},
                                          CameraCall{"ReadClock", [](CCameraConnection& connection) { return DropValue(connection.ReadClock()); }},
                                          CameraCall{"StartContinuous", [](CCameraConnection& connection) { return connection.Start(CaptureMode::Continuous, [](const GrabbedFrame&) {}); }},
-                                         CameraCall{"StartOnRequest", [](CCameraConnection& connection) { return connection.Start(CaptureMode::OnRequest, {}); }}),
+                                         CameraCall{"StartOnRequest", [](CCameraConnection& connection) { return connection.Start(CaptureMode::OnRequest, {}); }},
+                                         CameraCall{"StartOnSignal", [](CCameraConnection& connection) { return connection.Start(CaptureMode::OnSignal, {}); }}),
                          [](const testing::TestParamInfo<CameraCall>& info) { return info.param.sName; });
 
 /**
@@ -1135,6 +1354,51 @@ TEST_F(CCaptureOnRequestTest, shouldDropWaitingImageWhenStartedAgain)
 }
 
 /**
+ * @brief Fixture with a camera that captures when a signal comes.
+ */
+class CCaptureOnSignalTest : public CCaptureOnRequestTest
+{
+protected:
+    void SetUp() override
+    {
+        CConnectedCameraTest::SetUp();
+        ASSERT_TRUE(m_pConnection->Start(CaptureMode::OnSignal, {}));
+    }
+};
+
+TEST_F(CCaptureOnSignalTest, shouldMakeCameraWaitForSignalWithOurKeys)
+{
+    EXPECT_EQ(m_camera.GetSetting(TRIGGER_SELECTOR), TRIGGER_SELECTOR_FRAME_START);
+    EXPECT_EQ(m_camera.GetSetting(TRIGGER_MODE), TRIGGER_MODE_ON);
+    EXPECT_EQ(m_camera.GetSetting(TRIGGER_SOURCE), "Action0");
+    for (const SignalKey& key : SIGNAL_KEYS)
+    {
+        EXPECT_EQ(m_camera.GetSetting(std::string{key.pszNode} + "Register"), std::to_string(key.value)) << key.pszNode;
+    }
+    EXPECT_TRUE(m_camera.IsReceiving());
+}
+
+TEST_F(CCaptureOnSignalTest, shouldHandOutImageOfEachSignal)
+{
+    for (const uint8_t frameID : {1, 2})
+    {
+        ExpectNoFrame();
+        m_camera.DeliverImage(frameID, StApi::StPFNC_Mono8);
+        ExpectFrame(frameID);
+    }
+    ExpectLost(0);
+}
+
+TEST_F(CCaptureOnSignalTest, shouldReportKeyThatCameraRejects)
+{
+    m_camera.LockSetting("ActionGroupKeyRegister");
+
+    ExpectFailed(m_pConnection->Start(CaptureMode::OnSignal, {}), CameraFailureKind::Failed, "ActionGroupKey");
+
+    EXPECT_FALSE(m_camera.IsReceiving());
+}
+
+/**
  * @brief Fixture with a camera that captures one image after another.
  */
 class CContinuousCaptureTest : public CCaptureOnRequestTest
@@ -1207,38 +1471,45 @@ TEST_F(CContinuousCaptureTest, shouldLogImageThatCannotBeConverted)
     EXPECT_THAT(m_log.GetLines(), Contains(AllOf(StartsWith("[error] [" + m_known.sName + "] "), HasSubstr("Mono32"))).Times(1));
 }
 
-TEST_F(CContinuousCaptureTest, shouldHandOutNoImageAfterModeChange)
+/**
+ * @brief Fixture with a camera that captures one image after another until it changes to another mode, which is the parameter.
+ */
+class CModeChangeTest : public CContinuousCaptureTest, public testing::WithParamInterface<CaptureMode>
 {
-    ASSERT_TRUE(m_pConnection->Start(CaptureMode::OnRequest, {}));
+};
+
+TEST_P(CModeChangeTest, shouldHandOutNoImageAfterModeChange)
+{
+    ASSERT_TRUE(m_pConnection->Start(GetParam(), {}));
     m_camera.DeliverImage(1, StApi::StPFNC_Mono8);
 
     EXPECT_THAT(m_frames, IsEmpty());
     ExpectFrame(1);
 }
 
-TEST_F(CContinuousCaptureTest, shouldNotHandOutImageThatWaitedInOtherMode)
+TEST_P(CModeChangeTest, shouldNotHandOutImageThatWaitedInOtherMode)
 {
-    ASSERT_TRUE(m_pConnection->Start(CaptureMode::OnRequest, {}));
+    ASSERT_TRUE(m_pConnection->Start(GetParam(), {}));
     m_camera.DeliverImage(1, StApi::StPFNC_Mono8);
 
     ASSERT_TRUE(StartContinuous());
     EXPECT_THAT(m_frames, IsEmpty());
 
-    ASSERT_TRUE(m_pConnection->Start(CaptureMode::OnRequest, {}));
+    ASSERT_TRUE(m_pConnection->Start(GetParam(), {}));
     ExpectNoFrame();
 }
 
-TEST_F(CContinuousCaptureTest, shouldDropImageThatComesDuringModeChange)
+TEST_P(CModeChangeTest, shouldDropImageThatComesDuringModeChange)
 {
     m_camera.SetOnWrite(TRIGGER_MODE, [this] { m_camera.DeliverImage(1, StApi::StPFNC_Mono8); });
 
-    ASSERT_TRUE(m_pConnection->Start(CaptureMode::OnRequest, {}));
+    ASSERT_TRUE(m_pConnection->Start(GetParam(), {}));
 
     EXPECT_THAT(m_frames, IsEmpty());
     ExpectNoFrame();
 }
 
-TEST_F(CContinuousCaptureTest, shouldDropImageThatIsConvertedUntilModeHasChanged)
+TEST_P(CModeChangeTest, shouldDropImageThatIsConvertedUntilModeHasChanged)
 {
     std::latch converting{1};
     std::latch modeChanged{1};
@@ -1259,7 +1530,7 @@ TEST_F(CContinuousCaptureTest, shouldDropImageThatIsConvertedUntilModeHasChanged
         }
     });
 
-    const std::expected<void, CameraFailure> started = m_pConnection->Start(CaptureMode::OnRequest, {});
+    const std::expected<void, CameraFailure> started = m_pConnection->Start(GetParam(), {});
     modeChanged.count_down();
     sdkThread.join();
 
@@ -1267,6 +1538,8 @@ TEST_F(CContinuousCaptureTest, shouldDropImageThatIsConvertedUntilModeHasChanged
     EXPECT_THAT(m_frames, IsEmpty());
     ExpectNoFrame();
 }
+
+INSTANTIATE_TEST_SUITE_P(EachMode, CModeChangeTest, testing::Values(CaptureMode::OnRequest, CaptureMode::OnSignal));
 
 TEST_F(CContinuousCaptureTest, shouldWaitForRunningHandlerBeforeModeChanges)
 {
@@ -1420,7 +1693,7 @@ TEST_P(CCaptureStartTest, shouldHandOutNoImageAfterFailedStart)
     ExpectFailed(m_pConnection->WaitForImage(std::chrono::milliseconds{0}), CameraFailureKind::TimedOut, "No image came");
 }
 
-INSTANTIATE_TEST_SUITE_P(EachMode, CCaptureStartTest, testing::Values(CaptureMode::Continuous, CaptureMode::OnRequest));
+INSTANTIATE_TEST_SUITE_P(EachMode, CCaptureStartTest, testing::Values(CaptureMode::Continuous, CaptureMode::OnRequest, CaptureMode::OnSignal));
 
 TEST(CameraConnectionTriggerTest, shouldReportCameraWithoutSoftwareTrigger)
 {
