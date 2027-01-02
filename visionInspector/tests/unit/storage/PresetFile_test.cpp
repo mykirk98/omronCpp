@@ -92,6 +92,18 @@ TEST_F(CPresetFileTest, shouldLoadThatThereAreNoPresets)
     EXPECT_THAT(Load().value(), IsEmpty());
 }
 
+TEST_F(CPresetFileTest, shouldSaveATimeWithMilliseconds)
+{
+    PresetData data = MakeValidData();
+    data.savedAt.iMillisecond = 412;
+
+    const std::expected<void, std::string> saved = Save({MakePreset(data)});
+
+    ASSERT_TRUE(saved) << saved.error();
+    EXPECT_THAT(ReadText(m_file), HasSubstr(R"("saved_at": "2026-12-29T14:03:11+09:00")"));
+    EXPECT_THAT(Load().value(), ElementsAre(m_nut));
+}
+
 TEST_F(CPresetFileTest, shouldKeepEveryDigitOfTheValues)
 {
     PresetData data = MakeValidData();

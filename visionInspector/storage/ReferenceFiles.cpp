@@ -249,9 +249,10 @@ static bool IsSameMap(const cv::Mat& map, const cv::Mat& other)
     return map.size() == other.size() && map.type() == other.type() && cv::norm(map, other, cv::NORM_INF) == 0.0;
 }
 
+/** @brief Tell whether a file would hold the same values for both, with the time as it writes it. */
 static bool HaveSameValues(const ReferenceData& data, const ReferenceData& other)
 {
-    return data.sName == other.sName && data.createdAt == other.createdAt && data.iImageCount == other.iImageCount &&
+    return data.sName == other.sName && FormatTime(data.createdAt) == FormatTime(other.createdAt) && data.iImageCount == other.iImageCount &&
            data.iImageWidth == other.iImageWidth && data.iImageHeight == other.iImageHeight && data.iLevel == other.iLevel &&
            data.scale == other.scale && data.iSymmetry == other.iSymmetry && data.limits == other.limits &&
            IsSameMap(data.solid, other.solid) && IsSameMap(data.open, other.open) && IsSameMap(data.mean, other.mean) && IsSameMap(data.spread, other.spread) &&
