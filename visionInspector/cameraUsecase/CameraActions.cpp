@@ -4,12 +4,13 @@
 
 CameraActions GetCameraActions(const CameraScreenState& state) noexcept
 {
-    const bool bConnected = state.selectedStatus == CameraStatus::Connected;
+    const bool bChangeSettings = state.selectedStatus == CameraStatus::Connected && !state.bCapturingSet;
 
     return {
         .bFind = !state.bSearching,
-        .bChangeSettings = bConnected,
-        .bUsePresets = bConnected && !state.bBalancing,
+        .bChangeSettings = bChangeSettings,
+        .bUsePresets = bChangeSettings && !state.bBalancing,
+        .bCaptureSet = state.connectedCount > 0 && state.connectingCount == 0 && !state.bCapturingSet,
     };
 }
 
