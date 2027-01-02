@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <span>
 #include <string>
 
 #include <opencv2/core.hpp>
@@ -36,6 +37,11 @@ public:
     [[nodiscard]] std::expected<std::filesystem::path, StorageFailure> CreateFolder(const LocalTime& startedAt, const std::string& sCameraName) override
     {
         return m_store.CreateFolder(startedAt, sCameraName);
+    }
+
+    [[nodiscard]] std::expected<std::filesystem::path, StorageFailure> CreateSetFolder(const LocalTime& startedAt, std::span<const std::string> cameraNames) override
+    {
+        return m_store.CreateSetFolder(startedAt, cameraNames);
     }
 
     [[nodiscard]] std::expected<std::filesystem::path, StorageFailure> Save(const std::filesystem::path& folder, const std::string& sSerialNumber, size_t number, const cv::Mat& image) override
