@@ -236,12 +236,16 @@ TEST_F(CFakeCameraNetworkTest, shouldWriteDownTheCallsForTheOtherValues)
         (void)pCamera->StopWhiteBalance();
         (void)pCamera->ReadShooting();
         (void)pCamera->RestoreShooting({.sMode = "Off", .sSignalSource = "Software"});
+        (void)pCamera->ReadClockSync();
+        (void)pCamera->WriteClockSync(true);
+        (void)pCamera->WriteClockSync(false);
+        (void)pCamera->ReadClock();
         (void)pCamera->ReadLostFrameCount();
     }
 
     EXPECT_THAT(m_color.GetCalls(),
                 ElementsAre("Open 30000ms", "StartWhiteBalance", "IsWhiteBalanceRunning", "StopWhiteBalance",
-                            "ReadShooting", "RestoreShooting Off Software", "ReadLostFrameCount", "Disconnect"));
+                            "ReadShooting", "RestoreShooting Off Software", "ReadClockSync", "WriteClockSync true", "WriteClockSync false", "ReadClock", "ReadLostFrameCount", "Disconnect"));
 }
 
 TEST_F(CFakeCameraNetworkTest, shouldKeepTheValuesOfACameraAfterItIsDisconnected)
@@ -460,6 +464,9 @@ TEST_F(CFakeCameraNetworkTest, shouldTimeOutEverywhereWhenTheCameraDoesNotAnswer
     EXPECT_EQ(GetErrorKind(pCamera->StopWhiteBalance()), CameraErrorKind::TimedOut);
     EXPECT_EQ(GetErrorKind(pCamera->ReadShooting()), CameraErrorKind::TimedOut);
     EXPECT_EQ(GetErrorKind(pCamera->RestoreShooting({})), CameraErrorKind::TimedOut);
+    EXPECT_EQ(GetErrorKind(pCamera->ReadClockSync()), CameraErrorKind::TimedOut);
+    EXPECT_EQ(GetErrorKind(pCamera->WriteClockSync(true)), CameraErrorKind::TimedOut);
+    EXPECT_EQ(GetErrorKind(pCamera->ReadClock()), CameraErrorKind::TimedOut);
     EXPECT_EQ(GetErrorKind(pCamera->Shoot(ShootingMode::Continuous, {})), CameraErrorKind::TimedOut);
     EXPECT_EQ(GetErrorKind(pCamera->RequestImage()), CameraErrorKind::TimedOut);
     EXPECT_EQ(GetErrorKind(pCamera->WaitForImage(seconds{5})), CameraErrorKind::TimedOut);
@@ -480,6 +487,9 @@ TEST_F(CFakeCameraNetworkTest, shouldFailOnlyWhereTheTestWantsIt)
         {CameraTask::StopWhiteBalance, [&pCamera] { return GetErrorKind(pCamera->StopWhiteBalance()); }},
         {CameraTask::ReadShooting, [&pCamera] { return GetErrorKind(pCamera->ReadShooting()); }},
         {CameraTask::RestoreShooting, [&pCamera] { return GetErrorKind(pCamera->RestoreShooting({})); }},
+        {CameraTask::ReadClockSync, [&pCamera] { return GetErrorKind(pCamera->ReadClockSync()); }},
+        {CameraTask::WriteClockSync, [&pCamera] { return GetErrorKind(pCamera->WriteClockSync(true)); }},
+        {CameraTask::ReadClock, [&pCamera] { return GetErrorKind(pCamera->ReadClock()); }},
         {CameraTask::Shoot, [&pCamera] { return GetErrorKind(pCamera->Shoot(ShootingMode::OnRequest, {})); }},
         {CameraTask::RequestImage, [&pCamera] { return GetErrorKind(pCamera->RequestImage()); }},
         {CameraTask::ReadLostFrameCount, [&pCamera] { return GetErrorKind(pCamera->ReadLostFrameCount()); }},
@@ -547,6 +557,39 @@ TEST_F(CFakeCameraNetworkTest, shouldStartWithTheShootingSetupThatTheTestSets)
     m_grey.SetShooting(setup);
 
     EXPECT_EQ(Connect(m_grey)->ReadShooting(), setup);
+}
+
+TEST_F(CFakeCameraNetworkTest, shouldKeepMatchingItsClockAfterItIsDisconnected)
+{
+    std::unique_ptr<ILiveCamera> pCamera = Connect(m_grey);
+    EXPECT_EQ(pCamera->ReadClockSync(), false);
+    EXPECT_TRUE(pCamera->WriteClockSync(true).has_value());
+    EXPECT_TRUE(m_grey.IsClockSyncOn());
+    pCamera.reset();
+    EXPECT_EQ(Connect(m_grey)->ReadClockSync(), true);
+
+    m_grey.SetClockSync(false);
+    EXPECT_EQ(Connect(m_grey)->ReadClockSync(), false);
+}
+
+TEST_F(CFakeCameraNetworkTest, shouldNotTouchTheClockSyncThatItRefusesToChange)
+{
+    m_grey.SetTaskResult(CameraTask::WriteClockSync, std::unexpected{REFUSED});
+
+    EXPECT_FALSE(Connect(m_grey)->WriteClockSync(true).has_value());
+    EXPECT_FALSE(m_grey.IsClockSyncOn());
+}
+
+TEST_F(CFakeCameraNetworkTest, shouldTellTheClockThatTheTestSetsOnlyWhileItMatchesItsOwn)
+{
+    const std::unique_ptr<ILiveCamera> pCamera = Connect(m_grey);
+    EXPECT_TRUE(pCamera->WriteClockSync(true).has_value());
+    EXPECT_EQ(pCamera->ReadClock().value(), std::nullopt);
+
+    m_grey.SetClock("CLOCK1");
+    EXPECT_EQ(pCamera->ReadClock().value(), "CLOCK1");
+    EXPECT_TRUE(pCamera->WriteClockSync(false).has_value());
+    EXPECT_EQ(pCamera->ReadClock().value(), std::nullopt);
 }
 
 TEST_F(CFakeCameraNetworkTest, shouldSendAnImageOnlyWhenTheTestDoes)

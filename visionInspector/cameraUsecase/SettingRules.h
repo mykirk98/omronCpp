@@ -11,6 +11,7 @@ namespace tuning
 inline constexpr double INITIAL_BYTES_PER_SECOND = 20'000'000.0;       ///< Most that a camera sends when it was just connected
 inline constexpr double LONGEST_EXPOSURE_MS = 1000.0;                  ///< Longest exposure time that a person can set on the screen
 inline constexpr std::string_view SHOOTING_MODE_KEY = "shooting_mode"; ///< Name in the log for when a camera captures, whose value is in the words of the camera
+inline constexpr std::string_view CLOCK_SYNC_KEY = "clock_sync";       ///< Name in the log for whether a camera matches its clock to those of others, whose value is `true` or `false`
 
 /**
  * @brief Choose how many images per second a camera sends when it was just connected.

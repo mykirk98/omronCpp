@@ -16,7 +16,6 @@
 
 #include "CameraDescriptor.h"
 #include "CameraRow.h"
-#include "CameraSettings.h"
 #include "CameraStatus.h"
 #include "CheckedCamera.h"
 #include "ILiveCamera.h"
@@ -266,7 +265,7 @@ void CCameraRoster::Refuse(const std::string& sSerialNumber)
     });
 }
 
-std::optional<std::vector<CameraSetting>> CCameraRoster::Readmit(const std::string& sSerialNumber, std::unique_ptr<ILiveCamera> pCamera, std::chrono::steady_clock::time_point now)
+std::optional<NotResent> CCameraRoster::Readmit(const std::string& sSerialNumber, std::unique_ptr<ILiveCamera> pCamera, std::chrono::steady_clock::time_point now)
 {
     CCheckedCamera* pLost = nullptr;
     {
@@ -283,7 +282,7 @@ std::optional<std::vector<CameraSetting>> CCameraRoster::Readmit(const std::stri
     }
 
     const CUseEnd useEnd{*this, sSerialNumber};
-    std::vector<CameraSetting> notTaken = pLost->Reattach(std::move(pCamera));
+    NotResent notResent = pLost->Reattach(std::move(pCamera));
     bool bConnected = false;
     Change([&] {
         Entry* const pEntry = Find(sSerialNumber);
@@ -295,7 +294,7 @@ std::optional<std::vector<CameraSetting>> CCameraRoster::Readmit(const std::stri
             bConnected = true;
         }
     });
-    return bConnected ? std::optional{std::move(notTaken)} : std::nullopt;
+    return bConnected ? std::optional{std::move(notResent)} : std::nullopt;
 }
 
 std::vector<std::unique_ptr<CCheckedCamera>> CCameraRoster::TakeAll()

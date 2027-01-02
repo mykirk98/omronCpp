@@ -558,9 +558,15 @@ TEST_F(CCameraRosterTest, shouldGoOnWithALostCameraThatIsConnectedAgain)
     ASSERT_EQ(TakeTask(), "Drop SERIAL1");
     ASSERT_EQ(TakeTask(START + seconds{10}), "Reconnect SERIAL1");
     m_connected.GetCamera("SERIAL1").SetWriteResult(CameraSetting::Gain, std::unexpected{REFUSED});
+    m_connected.GetCamera("SERIAL1").SetValue(CameraSetting::Gain, {.value = 1.5, .minimum = 0.0, .maximum = 20.8});
+    m_connected.GetCamera("SERIAL1").SetClockSync(false);
+    m_connected.GetCamera("SERIAL1").SetTaskResult(CameraTask::WriteClockSync, std::unexpected{REFUSED});
 
-    const std::optional<std::vector<CameraSetting>> notTaken = m_roster.Readmit("SERIAL1", m_connected.GetCamera("SERIAL1").Open(seconds{5}, {}).value(), START + seconds{11});
-    EXPECT_THAT(notTaken, Optional(ElementsAre(CameraSetting::Gain)));
+    const std::optional<NotResent> notResent = m_roster.Readmit("SERIAL1", m_connected.GetCamera("SERIAL1").Open(seconds{5}, {}).value(), START + seconds{11});
+    ASSERT_TRUE(notResent.has_value());
+    EXPECT_THAT(notResent->settings, ElementsAre(CameraSetting::Gain));
+    EXPECT_EQ(notResent->used.gain.value, 1.5);
+    EXPECT_TRUE(notResent->bClockSync);
     EXPECT_EQ(GetStatus("SERIAL1"), CameraStatus::Connected);
     // A person may look at another camera while this one comes back.
     EXPECT_THAT(m_roster.GetSelected(), Optional(std::string{"SERIAL2"}));

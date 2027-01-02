@@ -5,6 +5,8 @@
 #include <expected>
 #include <functional>
 #include <memory>
+#include <optional>
+#include <string>
 
 #include <spdlog/fwd.h>
 
@@ -80,6 +82,25 @@ public:
      * @return Nothing, or the failure, which is not logged, is `TimedOut` within a second when the camera does not answer, and may leave only a part put back, such as a camera that still waits for a trigger
      */
     [[nodiscard]] std::expected<void, CameraFailure> WriteTrigger(const TriggerState& trigger);
+
+    /**
+     * @brief Ask the camera whether it matches its clock to those of other cameras.
+     * @return Whether it does, or the failure, which is not logged and is `TimedOut` within a second when the camera does not answer
+     */
+    [[nodiscard]] std::expected<bool, CameraFailure> ReadClockSync();
+
+    /**
+     * @brief Make the camera match its clock to those of other cameras, which takes it about 20 seconds, or stop that.
+     * @param bOn Whether it does from now on
+     * @return Nothing, or the failure, which is not logged and is `TimedOut` within a second when the camera does not answer
+     */
+    [[nodiscard]] std::expected<void, CameraFailure> WriteClockSync(bool bOn);
+
+    /**
+     * @brief Ask the camera which clock it follows, its own or that of another camera.
+     * @return Name of the clock, equal for all cameras that follow it, or nothing while the camera follows none yet or does not match its clock, or the failure, which is not logged and is `TimedOut` within a second when the camera does not answer
+     */
+    [[nodiscard]] std::expected<std::optional<std::string>, CameraFailure> ReadClock();
 
     /**
      * @brief Capture in another way from now on, and drop every image that came before.

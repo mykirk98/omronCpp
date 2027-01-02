@@ -171,10 +171,11 @@ std::expected<std::unique_ptr<CCheckedCamera>, CCameraLink::ConnectFailure> CCam
         return fail(camera.error());
     }
 
-    if (const std::expected<void, CameraError> shooting = StartShooting(**camera); !shooting)
+    // The clock comes first, because real cameras were only ever told to match it while they sent no images.
+    if (const std::expected<void, CameraError> started = (*camera)->SyncClock().and_then([&camera] { return StartShooting(**camera); }); !started)
     {
         Restore(**camera);
-        return fail(shooting.error());
+        return fail(started.error());
     }
 
     return std::move(*camera);
@@ -189,21 +190,25 @@ void CCameraLink::Reconnect(const ReconnectTask& task, std::chrono::steady_clock
         return;
     }
 
-    const std::optional<std::vector<CameraSetting>> notTaken = m_roster.Readmit(sSerialNumber, std::move(*connection), std::chrono::steady_clock::now() + clockOffset);
-    if (!notTaken)
+    const std::optional<NotResent> notResent = m_roster.Readmit(sSerialNumber, std::move(*connection), std::chrono::steady_clock::now() + clockOffset);
+    if (!notResent)
     {
         return;
     }
 
     LogCameraEvent(m_logger, LogLevel::Info, "camera_reconnected", task.camera);
+    if (notResent->bClockSync)
+    {
+        LogCameraEvent(m_logger, LogLevel::Warn, "clock_sync_not_resent", task.camera);
+    }
+
     m_notices.ResolveCameraLost(sSerialNumber);
-    m_roster.Use(sSerialNumber, [&](const CCheckedCamera& camera) {
-        for (const CameraSetting setting : *notTaken)
-        {
-            const double usedValue = tuning::GetShownValue(setting, *tuning::FindValue(camera.GetSettings(), setting));
-            m_notices.Show(CameraValueNotChanged{.camera = task.camera, .setting = setting, .usedValue = usedValue}, "the camera did not take the value again after it was lost");
-        }
-    });
+    // With the values of that moment, because CCameraRoster::Use may not give the camera to this thread any more.
+    for (const CameraSetting setting : notResent->settings)
+    {
+        const double usedValue = tuning::GetShownValue(setting, *tuning::FindValue(notResent->used, setting));
+        m_notices.Show(CameraValueNotChanged{.camera = task.camera, .setting = setting, .usedValue = usedValue}, "the camera did not take the value again after it was lost");
+    }
 }
 
 std::expected<std::unique_ptr<ILiveCamera>, CameraError> CCameraLink::Open(const CameraDescriptor& camera, std::chrono::seconds timeout, const std::stop_token& unchecked, const std::stop_token& stopToken)

@@ -42,6 +42,12 @@ static constexpr const char* BALANCE_RATIO_SELECTOR = "BalanceRatioSelector";
 static constexpr const char* BALANCE_WHITE_AUTO = "BalanceWhiteAuto";
 static constexpr const char* BALANCE_WHITE_AUTO_ONCE = "Once";
 static constexpr const char* BALANCE_WHITE_AUTO_OFF = "Off";
+static constexpr const char* PTP_ENABLE = "PtpEnable";
+static constexpr const char* PTP_DATA_SET_LATCH = "PtpDataSetLatch";
+static constexpr const char* PTP_STATUS = "PtpStatus";
+static constexpr const char* PTP_STATUS_MASTER = "Master";
+static constexpr const char* PTP_STATUS_SLAVE = "Slave";
+static constexpr const char* PTP_GRANDMASTER_CLOCK_ID = "PtpGrandmasterClockID";
 
 static constexpr double MICROSECONDS_PER_MILLISECOND = 1000.0;
 static constexpr double GAIN_STEPS_PER_DB = 10.0;
@@ -134,6 +140,11 @@ static int64_t ReadInteger(GenApi::INodeMap& nodeMap, const char* pszNode)
 static std::string ReadText(GenApi::INodeMap& nodeMap, const char* pszNode)
 {
     return UseSetting(pszNode, [&nodeMap, pszNode] { return std::string{GenApi::CValuePtr(nodeMap.GetNode(pszNode))->ToString().c_str()}; });
+}
+
+static bool ReadSwitch(GenApi::INodeMap& nodeMap, const char* pszNode)
+{
+    return UseSetting(pszNode, [&nodeMap, pszNode] { return GenApi::CBooleanPtr(nodeMap.GetNode(pszNode))->GetValue(); });
 }
 
 static PixelClass GetPixelClass(std::string_view sPixelFormat)
@@ -495,6 +506,49 @@ public:
     }
 
     /**
+     * @brief Tell whether the camera matches its clock to those of other cameras.
+     * @throws GenICam::GenericException when the camera cannot tell
+     */
+    bool IsClockSyncOn()
+    {
+        return ReadSwitch(RefreshNodeMap(), PTP_ENABLE);
+    }
+
+    /**
+     * @brief Start or stop matching the clock of the camera to those of other cameras.
+     * @param bOn Whether the camera does it from now on
+     * @throws GenICam::GenericException when the camera does not accept it
+     */
+    void SetClockSync(bool bOn)
+    {
+        GenApi::INodeMap& nodeMap = RefreshNodeMap();
+        UseSetting(PTP_ENABLE, [&nodeMap, bOn] { GenApi::CBooleanPtr(nodeMap.GetNode(PTP_ENABLE))->SetValue(bOn); });
+    }
+
+    /**
+     * @brief Read which clock the camera follows.
+     * @return Name of the clock in the words of the camera, or nothing when it follows none
+     * @throws GenICam::GenericException when it cannot be read
+     */
+    std::optional<std::string> ReadClock()
+    {
+        GenApi::INodeMap& nodeMap = RefreshNodeMap();
+        // The other settings of the clock were not available in real cameras in which this one was off.
+        if (!ReadSwitch(nodeMap, PTP_ENABLE))
+        {
+            return std::nullopt;
+        }
+
+        // The camera tells about its clock only what was true when it got this command.
+        UseSetting(PTP_DATA_SET_LATCH, [&nodeMap] { GenApi::CCommandPtr(nodeMap.GetNode(PTP_DATA_SET_LATCH))->Execute(); });
+        if (const std::string sStatus = ReadText(nodeMap, PTP_STATUS); sStatus != PTP_STATUS_MASTER && sStatus != PTP_STATUS_SLAVE)
+        {
+            return std::nullopt;
+        }
+        return ReadText(nodeMap, PTP_GRANDMASTER_CLOCK_ID);
+    }
+
+    /**
      * @brief Count the images that did not reach this computer.
      * @return Number of images since the connection
      */
@@ -654,6 +708,21 @@ std::expected<TriggerState, CameraFailure> CCameraConnection::ReadTrigger()
 std::expected<void, CameraFailure> CCameraConnection::WriteTrigger(const TriggerState& trigger)
 {
     return Attempt([this, &trigger] { m_pSession->WriteTrigger(trigger); });
+}
+
+std::expected<bool, CameraFailure> CCameraConnection::ReadClockSync()
+{
+    return Attempt([this] { return m_pSession->IsClockSyncOn(); });
+}
+
+std::expected<void, CameraFailure> CCameraConnection::WriteClockSync(bool bOn)
+{
+    return Attempt([this, bOn] { m_pSession->SetClockSync(bOn); });
+}
+
+std::expected<std::optional<std::string>, CameraFailure> CCameraConnection::ReadClock()
+{
+    return Attempt([this] { return m_pSession->ReadClock(); });
 }
 
 std::expected<void, CameraFailure> CCameraConnection::Start(CaptureMode mode, FrameHandler onFrame)

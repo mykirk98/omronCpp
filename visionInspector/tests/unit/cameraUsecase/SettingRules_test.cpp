@@ -167,4 +167,5 @@ TEST(SettingRulesTest, shouldNameEveryValueAsTheLogDoes)
     EXPECT_EQ(tuning::GetSettingKey(CameraSetting::BalanceRed), "balance_red");
     EXPECT_EQ(tuning::GetSettingKey(CameraSetting::BalanceBlue), "balance_blue");
     EXPECT_EQ(tuning::SHOOTING_MODE_KEY, "shooting_mode");
+    EXPECT_EQ(tuning::CLOCK_SYNC_KEY, "clock_sync");
 }

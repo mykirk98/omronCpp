@@ -8,6 +8,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <stop_token>
 #include <string>
 #include <vector>
@@ -29,6 +30,9 @@ enum class CameraTask
     StopWhiteBalance,      ///< `ILiveCamera::StopWhiteBalance`
     ReadShooting,          ///< `ILiveCamera::ReadShooting`
     RestoreShooting,       ///< `ILiveCamera::RestoreShooting`
+    ReadClockSync,         ///< `ILiveCamera::ReadClockSync`
+    WriteClockSync,        ///< `ILiveCamera::WriteClockSync`, whether it is to be on or off
+    ReadClock,             ///< `ILiveCamera::ReadClock`
     Shoot,                 ///< `ILiveCamera::Shoot`
     RequestImage,          ///< `ILiveCamera::RequestImage`
     ReadLostFrameCount     ///< `ILiveCamera::ReadLostFrameCount`
@@ -149,6 +153,18 @@ public:
     void SetShooting(ShootingSetup setup);
 
     /**
+     * @brief Set whether the camera matches its clock to those of others, as another program could have left it or as it is after the camera was without power.
+     * @param bOn Whether it does, which it does not at first.
+     */
+    void SetClockSync(bool bOn);
+
+    /**
+     * @brief Set which clock the camera follows while it matches its clock to those of others.
+     * @param clock Name of the clock, the same for cameras that follow the same one, or nothing while the camera has not found one, as at first.
+     */
+    void SetClock(std::optional<std::string> clock);
+
+    /**
      * @brief Set how the camera ends to adjust its white balance, which it does the first time that it is asked whether it is running.
      * @param red Value of red after that.
      * @param blue Value of blue after that.
@@ -210,6 +226,11 @@ public:
     [[nodiscard]] ShootingSetup GetShooting() const;
 
     /**
+     * @brief Tell whether the camera matches its clock to those of others, without leaving a line in `GetCalls`.
+     */
+    [[nodiscard]] bool IsClockSyncOn() const;
+
+    /**
      * @brief Tell what the code under test did with the camera so far.
      * @return One line for each call in their order, also for those that failed, such as `Open 30000ms`, `Write Exposure 12.5` or `Disconnect`.
      */
@@ -261,6 +282,8 @@ private:
     std::map<CameraSetting, SettingValue> m_values;
     std::map<CameraSetting, Follower> m_followers;
     ShootingSetup m_shooting{.sMode = "On", .sSignalSource = "Line0"}; // Neither value is one that Shoot sets, so a test sees whether it came back.
+    bool m_bClockSync = false;
+    std::optional<std::string> m_clock; // Told only while m_bClockSync is set.
     bool m_bBalancing = false;
     bool m_bBalanceEnds = true;
     double m_balancedRed = 30.0;

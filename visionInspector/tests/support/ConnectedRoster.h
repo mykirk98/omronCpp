@@ -27,7 +27,7 @@ public:
     CConnectedRoster();
 
     /**
-     * @brief Check a camera that is `Found` and do every task, after which it is connected and selected and shoots `Continuous` with the frame rate that it had.
+     * @brief Check a camera that is `Found` and do every task, after which it is connected and selected, matches its clock to those of others as in the program, and shoots `Continuous` with the frame rate that it had.
      * @param sSerialNumber Serial number of the camera.
      * @param now Time from which its images are expected.
      * @throws std::logic_error The camera is not connected after that, for example because the fake refuses to.
@@ -43,7 +43,7 @@ public:
     /**
      * @brief Connect to a camera behind the back of the roster, to give it to `CCameraRoster::Admit`.
      * @param sSerialNumber Serial number of the camera.
-     * @return The camera, which shoots `Continuous`.
+     * @return The camera, which matches its clock to those of others and shoots `Continuous`.
      * @throws std::bad_expected_access<CameraError> The fake refuses something.
      */
     [[nodiscard]] std::unique_ptr<CCheckedCamera> Open(const std::string& sSerialNumber);

@@ -10,7 +10,9 @@
 #include <stdexcept>
 #include <stop_token>
 #include <string>
+#include <string_view>
 #include <thread>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -29,6 +31,7 @@
 #include "ConnectedRoster.h"
 #include "FakeCameraNoticeObserver.h"
 #include "FakeLiveCamera.h"
+#include "ILogger.h"
 #include "Notice.h"
 #include "WaitUntil.h"
 
@@ -49,6 +52,33 @@ static constexpr milliseconds A_MOMENT{20};
 static const CameraError REFUSED{.kind = CameraErrorKind::Failed, .sCause = "refused by the test"};
 static const CameraError SILENT{.kind = CameraErrorKind::TimedOut, .sCause = "no answer in the test"};
 static const ShootingSetup FIRST_SHOOTING{.sMode = "On", .sSignalSource = "Line0"};
+
+/** @brief Log that takes a camera away from everybody else as soon as it tells that the camera came back, and keeps no line. */
+class CLosingLogger final : public ILogger
+{
+public:
+    /**
+     * @param roster Loses the camera; must outlive this object.
+     * @param sSerialNumber Serial number of the camera.
+     */
+    CLosingLogger(CCameraRoster& roster, std::string sSerialNumber)
+        : m_roster{roster},
+          m_sSerialNumber{std::move(sSerialNumber)}
+    {
+    }
+
+    void Log(LogLevel /*level*/, std::string_view message) noexcept override
+    {
+        if (message.starts_with("camera_reconnected"))
+        {
+            m_roster.MarkLost(m_sSerialNumber, START);
+        }
+    }
+
+private:
+    CCameraRoster& m_roster;
+    const std::string m_sSerialNumber;
+};
 
 /** @brief The nine cameras, which were found and none of which is checked at first. `SERIAL1` is a grey one with the name `1MP_1` and 70.78 images per second, `SERIAL3` a color one with the name `5MP_1` and 21.95. */
 class CCameraLinkTest : public testing::Test
@@ -103,6 +133,7 @@ protected:
     void ExpectFirstValues(const std::string& sSerialNumber, double frameRate)
     {
         EXPECT_EQ(GetCamera(sSerialNumber).GetShooting(), FIRST_SHOOTING);
+        EXPECT_FALSE(GetCamera(sSerialNumber).IsClockSyncOn());
         EXPECT_EQ(GetCamera(sSerialNumber).GetValue(CameraSetting::FrameRate).value, frameRate);
     }
 
@@ -155,7 +186,9 @@ TEST_F(CCameraLinkTest, shouldConnectToACheckedCameraAndLetItSendImages)
     EXPECT_TRUE(GetCamera("SERIAL3").SendFrame({.receivedAt = START}));
     EXPECT_EQ(m_connected.GetFrameObserver().GetCount("SERIAL3"), 1);
     EXPECT_EQ(GetCamera("SERIAL3").GetValue(CameraSetting::FrameRate).value, 3.0);
-    EXPECT_THAT(m_connected.GetLogger().GetLines(), ElementsAre("[info] camera_value_changed camera=5MP_1 name=shooting_mode from=\"On Line0\" to=\"Off Line0\" by=program",
+    EXPECT_TRUE(GetCamera("SERIAL3").IsClockSyncOn());
+    EXPECT_THAT(m_connected.GetLogger().GetLines(), ElementsAre("[info] camera_value_changed camera=5MP_1 name=clock_sync from=false to=true by=program",
+                                                                "[info] camera_value_changed camera=5MP_1 name=shooting_mode from=\"On Line0\" to=\"Off Line0\" by=program",
                                                                 "[info] camera_value_changed camera=5MP_1 name=frames_per_second from=21.95 to=3 by=program",
                                                                 "[info] camera_connected camera=5MP_1"));
     EXPECT_THAT(m_noticeObserver.GetCalls(), IsEmpty());
@@ -166,7 +199,20 @@ TEST_F(CCameraLinkTest, shouldKeepALowFrameRate)
     GetCamera("SERIAL3").SetValue(CameraSetting::FrameRate, {.value = 2.5, .minimum = 0.06, .maximum = 21.95});
 
     Connect("SERIAL3");
-    EXPECT_THAT(GetCamera("SERIAL3").GetCalls(), Not(Contains(StartsWith("Write"))));
+    EXPECT_THAT(GetCamera("SERIAL3").GetCalls(), Not(Contains(StartsWith("Write FrameRate"))));
+}
+
+TEST_F(CCameraLinkTest, shouldLeaveACameraAloneThatMatchesItsClockAlready)
+{
+    GetCamera("SERIAL3").SetClockSync(true);
+
+    Connect("SERIAL3");
+    m_link.Uncheck("SERIAL3");
+    Settle();
+    ExpectFound("SERIAL3");
+    EXPECT_TRUE(GetCamera("SERIAL3").IsClockSyncOn());
+    EXPECT_THAT(GetCamera("SERIAL3").GetCalls(), Not(Contains(StartsWith("WriteClockSync"))));
+    EXPECT_THAT(m_connected.GetLogger().GetLines(), Not(Contains(HasSubstr("clock_sync"))));
 }
 
 TEST_F(CCameraLinkTest, shouldConnectOneCameraWithEachCallInTheOrderInWhichTheyWereChecked)
@@ -286,6 +332,18 @@ protected:
 TEST_F(CFailingConnectTest, shouldNotConnectToACameraThatDoesNotShootOnItsOwn)
 {
     GetCamera("SERIAL3").SetTaskResult(CameraTask::Shoot, std::unexpected{REFUSED});
+
+    EXPECT_TRUE(m_link.SettleNext(START, {}));
+    ExpectFound("SERIAL3");
+    ExpectFirstValues("SERIAL3", 21.95);
+    EXPECT_EQ(m_statusAtDisconnection, CameraStatus::Connecting);
+    ExpectNotConnectedTold();
+    EXPECT_THAT(GetEvents(), ElementsAre("[error] camera_not_connected camera=5MP_1 cause=\"refused by the test\""));
+}
+
+TEST_F(CFailingConnectTest, shouldNotConnectToACameraThatDoesNotMatchItsClock)
+{
+    GetCamera("SERIAL3").SetTaskResult(CameraTask::WriteClockSync, std::unexpected{REFUSED});
 
     EXPECT_TRUE(m_link.SettleNext(START, {}));
     ExpectFound("SERIAL3");
@@ -536,6 +594,7 @@ TEST_F(CCameraLinkTest, shouldGoOnWithALostCameraThatAnswersAgain)
 {
     ConnectAndLose("SERIAL3");
     GetCamera("SERIAL3").SetValue(CameraSetting::FrameRate, {.value = 21.95, .minimum = 0.06, .maximum = 21.95});
+    GetCamera("SERIAL3").SetClockSync(false);
     GetCamera("SERIAL3").SetOpenTime(milliseconds{5'000});
 
     EXPECT_FALSE(m_link.SettleNext(START + CCameraRoster::RETRY_INTERVAL - milliseconds{1}, {}));
@@ -543,6 +602,7 @@ TEST_F(CCameraLinkTest, shouldGoOnWithALostCameraThatAnswersAgain)
     EXPECT_EQ(GetStatus("SERIAL3"), CameraStatus::Connected);
     EXPECT_THAT(GetCamera("SERIAL3").GetCalls(), Contains("Open 5000ms"));
     EXPECT_EQ(GetCamera("SERIAL3").GetValue(CameraSetting::FrameRate).value, 3.0);
+    EXPECT_TRUE(GetCamera("SERIAL3").IsClockSyncOn());
     EXPECT_TRUE(GetCamera("SERIAL3").SendFrame({.receivedAt = START}));
     EXPECT_EQ(GetEvents().back(), "[info] camera_reconnected camera=5MP_1");
     EXPECT_EQ(m_noticeObserver.GetVisible(), std::nullopt);
@@ -592,6 +652,38 @@ TEST_F(CCameraLinkTest, shouldTellWhichSettingsALostCameraDoesNotTakeAgain)
     EXPECT_THAT(GetEvents(), Contains("[info] camera_reconnected camera=5MP_1"));
     EXPECT_THAT(GetEvents(), Contains(StartsWith("[error] camera_value_not_changed camera=5MP_1 name=gain_db used_value=1.5 cause=")));
     EXPECT_THAT(GetEvents(), Contains(StartsWith("[error] camera_value_not_changed camera=5MP_1 name=frames_per_second used_value=12 cause=")));
+}
+
+TEST_F(CCameraLinkTest, shouldTellWhichSettingsALostCameraDoesNotTakeAgainAlsoWhenNobodyCanUseIt)
+{
+    ConnectAndLose("SERIAL3");
+    GetCamera("SERIAL3").SetValue(CameraSetting::Gain, {.value = 1.5, .minimum = 0.0, .maximum = 20.8});
+    GetCamera("SERIAL3").SetWriteResult(CameraSetting::Gain, std::unexpected{REFUSED});
+    CLosingLogger logger{m_roster, "SERIAL3"};
+    CCameraLink link{m_roster, m_notices, m_connected.GetNetwork(), m_connected.GetCameraObservers(), logger};
+
+    EXPECT_TRUE(link.SettleNext(START + CCameraRoster::RETRY_INTERVAL, {}));
+    EXPECT_EQ(GetStatus("SERIAL3"), CameraStatus::Lost);
+    const std::optional<CameraValueNotChanged> notice = GetVisible<CameraValueNotChanged>();
+    ASSERT_NE(notice, std::nullopt);
+    EXPECT_EQ(notice->setting, CameraSetting::Gain);
+    EXPECT_EQ(notice->usedValue, 1.5);
+}
+
+TEST_F(CCameraLinkTest, shouldOnlyLogThatALostCameraDoesNotMatchItsClockAgain)
+{
+    ConnectAndLose("SERIAL3");
+    GetCamera("SERIAL3").SetClockSync(false);
+    GetCamera("SERIAL3").SetTaskResult(CameraTask::WriteClockSync, std::unexpected{REFUSED});
+    const size_t eventCount = GetEvents().size();
+
+    Settle(START + CCameraRoster::RETRY_INTERVAL);
+    EXPECT_EQ(GetStatus("SERIAL3"), CameraStatus::Connected);
+    EXPECT_TRUE(GetCamera("SERIAL3").SendFrame({.receivedAt = START}));
+    EXPECT_EQ(m_noticeObserver.GetVisible(), std::nullopt);
+    const std::vector<std::string> events = GetEvents();
+    EXPECT_THAT(std::vector<std::string>(events.begin() + static_cast<std::ptrdiff_t>(eventCount), events.end()),
+                ElementsAre("[info] camera_reconnected camera=5MP_1", "[warning] clock_sync_not_resent camera=5MP_1"));
 }
 
 TEST_F(CCameraLinkTest, shouldGiveUpALostCameraWhoseCheckIsRemovedDuringATry)
