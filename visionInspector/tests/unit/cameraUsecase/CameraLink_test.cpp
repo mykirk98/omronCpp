@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <expected>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <stop_token>
 #include <string>
@@ -33,6 +34,7 @@
 #include "FakeLiveCamera.h"
 #include "ILogger.h"
 #include "Notice.h"
+#include "SyncSet.h"
 #include "WaitUntil.h"
 
 using std::chrono::milliseconds;
@@ -158,12 +160,12 @@ protected:
     [[nodiscard]] std::optional<steady_clock::time_point> GetConnectedAt(const std::string& sSerialNumber)
     {
         std::optional<steady_clock::time_point> result;
-        m_roster.UseEachConnected([&](CCheckedCamera& camera, int, steady_clock::time_point connectedAt) {
+        EXPECT_TRUE(m_roster.UseEachConnected([&](CCheckedCamera& camera, int, steady_clock::time_point connectedAt) {
             if (camera.GetCamera().sSerialNumber == sSerialNumber)
             {
                 result = connectedAt;
             }
-        });
+        }));
         return result;
     }
 
@@ -747,6 +749,43 @@ TEST_F(CCameraLinkTest, shouldGiveUpALostCameraWhenTheProgramEnds)
     EXPECT_EQ(GetStatus("SERIAL3"), CameraStatus::Lost);
 }
 
+TEST_F(CCameraLinkTest, shouldDisconnectAndConnectCamerasOnlyAfterASetHasEnded)
+{
+    Connect("SERIAL1");
+    Connect("SERIAL2");
+    ASSERT_TRUE(m_roster.BeginSet().has_value());
+
+    m_link.Uncheck("SERIAL1");
+    m_link.Check("SERIAL3");
+    EXPECT_FALSE(m_link.SettleNext(START, {}));
+    EXPECT_TRUE(GetCamera("SERIAL1").IsConnected());
+    EXPECT_THAT(GetCamera("SERIAL3").GetCalls(), IsEmpty());
+
+    m_roster.EndSet(START);
+    Settle();
+    ExpectFound("SERIAL1");
+    EXPECT_EQ(GetStatus("SERIAL3"), CameraStatus::Connected);
+}
+
+TEST_F(CCameraLinkTest, shouldGoOnWithALostCameraButNotAddItToASetThatWasRequestedDuringTheTry)
+{
+    Connect("SERIAL1");
+    ConnectAndLose("SERIAL3");
+    std::optional<SetParty> party;
+    GetCamera("SERIAL3").SetOnOpen([this, &party](const std::stop_token&) { party = m_roster.BeginSet(); });
+
+    EXPECT_TRUE(m_link.SettleNext(START + CCameraRoster::RETRY_INTERVAL, {}));
+    EXPECT_EQ(GetStatus("SERIAL3"), CameraStatus::Connected);
+    EXPECT_EQ(m_noticeObserver.GetVisible(), std::nullopt);
+    ASSERT_TRUE(party.has_value());
+    ASSERT_THAT(party->members, SizeIs(2));
+    EXPECT_EQ(party->members[1].missing, MissingReason::NotConnected);
+    EXPECT_TRUE(m_roster.UseSet([](std::span<CCheckedCamera* const> cameras) {
+        ASSERT_THAT(cameras, SizeIs(1));
+        EXPECT_EQ(cameras.front()->GetCamera().sSerialNumber, "SERIAL1");
+    }));
+}
+
 /** @brief Four connected cameras at the end of the program. */
 class CClosingTest : public CCameraLinkTest
 {
@@ -787,6 +826,19 @@ TEST_F(CClosingTest, shouldDisconnectAllCamerasSideBySide)
     EXPECT_THAT(std::vector<std::string>(events.end() - 4, events.end()),
                 UnorderedElementsAre("[info] camera_disconnected camera=1MP_1", "[info] camera_disconnected camera=1MP_2", "[info] camera_disconnected camera=5MP_1", "[info] camera_disconnected camera=12MP_1"));
     EXPECT_FALSE(m_link.SettleNext(START, {}));
+}
+
+TEST_F(CClosingTest, shouldDisconnectAllCamerasAlsoWhenASetWasRequestedButNeverCaptured)
+{
+    ASSERT_TRUE(m_roster.BeginSet().has_value());
+
+    // Hangs when it waits for the set.
+    m_link.CloseAll();
+    for (size_t i = 0; i < SERIAL_NUMBERS.size(); ++i)
+    {
+        ExpectFound(SERIAL_NUMBERS.at(i));
+        ExpectFirstValues(SERIAL_NUMBERS.at(i), m_frameRates.at(i));
+    }
 }
 
 TEST_F(CClosingTest, shouldSendNothingMoreToACameraThatStopsAnswering)

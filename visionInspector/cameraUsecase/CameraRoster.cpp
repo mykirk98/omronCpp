@@ -5,10 +5,13 @@
 #include <deque>
 #include <expected>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
+#include <span>
 #include <stop_token>
 #include <string>
 #include <utility>
@@ -22,11 +25,23 @@
 #include "IRosterObserver.h"
 #include "NameOrder.h"
 #include "NetworkSurvey.h"
+#include "SyncSet.h"
 
 /** @brief Tell whether a camera is only known from searches, which then decide whether it stays in the list. */
 static bool IsOnlyFound(CameraStatus status) noexcept
 {
     return status == CameraStatus::Found || status == CameraStatus::InUse;
+}
+
+/** @brief Tell why a checked camera cannot capture a set, or nothing when it can. */
+static std::optional<MissingReason> GetMissingReason(CameraStatus status) noexcept
+{
+    if (status == CameraStatus::Connected)
+    {
+        return std::nullopt;
+    }
+
+    return status == CameraStatus::Inspecting ? MissingReason::Inspecting : MissingReason::NotConnected;
 }
 
 /** @brief Tell whether a name comes before another one, or a key when the names are equal. */
@@ -65,19 +80,25 @@ static std::map<std::string, FoundCamera> KeepOnce(std::vector<FoundCamera> came
     return once;
 }
 
+/** @brief Get the serial number of a camera. */
+static const std::string& GetSerialNumber(const CCheckedCamera* pCamera) noexcept
+{
+    return pCamera->GetCamera().sSerialNumber;
+}
+
 /**
- * @brief Lets other threads use a camera again when it goes away, which is also when the use failed.
+ * @brief Lets other threads use cameras again when it goes away, which is also when the use failed.
  */
 class CCameraRoster::CUseEnd final
 {
 public:
     /**
-     * @param roster Roster of the camera; must outlive this object.
-     * @param sSerialNumber Serial number of a camera that this thread uses alone.
+     * @param roster Roster of the cameras; must outlive this object.
+     * @param serialNumbers Serial numbers of the cameras that this thread uses alone.
      */
-    CUseEnd(CCameraRoster& roster, const std::string& sSerialNumber)
+    CUseEnd(CCameraRoster& roster, std::vector<std::string> serialNumbers)
         : m_roster{roster},
-          m_sSerialNumber{sSerialNumber}
+          m_serialNumbers{std::move(serialNumbers)}
     {
     }
 
@@ -85,7 +106,10 @@ public:
     {
         {
             const std::scoped_lock lock{m_roster.m_mutex};
-            m_roster.m_used.erase(m_sSerialNumber);
+            for (const std::string& sSerialNumber : m_serialNumbers)
+            {
+                m_roster.m_used.erase(sSerialNumber);
+            }
         }
         m_roster.m_changed.notify_all();
     }
@@ -97,7 +121,7 @@ public:
 
 private:
     CCameraRoster& m_roster;
-    const std::string m_sSerialNumber;
+    const std::vector<std::string> m_serialNumbers;
 };
 
 CCameraRoster::CCameraRoster(IRosterObserver& observer)
@@ -168,6 +192,7 @@ bool CCameraRoster::Check(const std::string& sSerialNumber)
         pEntry->row.bChecked = true;
         pEntry->unchecked = std::stop_source{};
         m_connectQueue.push_back(sSerialNumber);
+        ++m_checkRevision;
         bChecked = true;
     });
     return bChecked;
@@ -217,10 +242,13 @@ std::optional<LinkTask> CCameraRoster::TakeLinkTask(std::chrono::steady_clock::t
     {
         const std::scoped_lock lock{m_mutex};
         m_taskSerialNumber.reset();
-        task = TakeCloseTask()
-                   .or_else([this] { return TakeDropTask(); })
-                   .or_else([this] { return TakeConnectTask(); })
-                   .or_else([this, now] { return TakeReconnectTask(now); });
+        if (!m_setCameras)
+        {
+            task = TakeCloseTask()
+                       .or_else([this] { return TakeDropTask(); })
+                       .or_else([this] { return TakeConnectTask(); })
+                       .or_else([this, now] { return TakeReconnectTask(now); });
+        }
     }
     // For who waits until the last task has ended its connection.
     m_changed.notify_all();
@@ -281,7 +309,7 @@ std::optional<NotResent> CCameraRoster::Readmit(const std::string& sSerialNumber
         m_used.insert(sSerialNumber);
     }
 
-    const CUseEnd useEnd{*this, sSerialNumber};
+    const CUseEnd useEnd{*this, {sSerialNumber}};
     NotResent notResent = pLost->Reattach(std::move(pCamera));
     bool bConnected = false;
     Change([&] {
@@ -315,6 +343,7 @@ std::vector<std::unique_ptr<CCheckedCamera>> CCameraRoster::TakeAll()
             cameras.push_back(std::move(unchecked.pCamera));
         }
         m_unchecked.clear();
+        m_setCameras.reset();
         m_taskSerialNumber.reset();
     }
     // Nobody has to wait for the end of these connections, because the program ends too.
@@ -324,22 +353,27 @@ std::vector<std::unique_ptr<CCheckedCamera>> CCameraRoster::TakeAll()
 
 bool CCameraRoster::Use(const std::string& sSerialNumber, const std::function<void(CCheckedCamera& camera)>& use)
 {
-    const std::optional<UsableCamera> usable = BeginUse(sSerialNumber);
+    const std::expected<UsableCamera, UseRefusal> usable = BeginUse(sSerialNumber);
     if (!usable)
     {
         return false;
     }
 
-    const CUseEnd useEnd{*this, sSerialNumber};
+    const CUseEnd useEnd{*this, {sSerialNumber}};
     use(usable->camera);
     return true;
 }
 
-void CCameraRoster::UseEachConnected(const std::function<void(CCheckedCamera& camera, int iPortNumber, std::chrono::steady_clock::time_point connectedAt)>& use)
+bool CCameraRoster::UseEachConnected(const std::function<void(CCheckedCamera& camera, int iPortNumber, std::chrono::steady_clock::time_point connectedAt)>& use)
 {
     std::vector<std::string> serialNumbers;
     {
         const std::scoped_lock lock{m_mutex};
+        if (m_setCameras)
+        {
+            return false;
+        }
+
         for (const Entry& entry : m_entries)
         {
             serialNumbers.push_back(entry.row.camera.sSerialNumber);
@@ -348,12 +382,19 @@ void CCameraRoster::UseEachConnected(const std::function<void(CCheckedCamera& ca
 
     for (const std::string& sSerialNumber : serialNumbers)
     {
-        if (const std::optional<UsableCamera> usable = BeginUse(sSerialNumber))
+        const std::expected<UsableCamera, UseRefusal> usable = BeginUse(sSerialNumber);
+        if (usable)
         {
-            const CUseEnd useEnd{*this, sSerialNumber};
+            const CUseEnd useEnd{*this, {sSerialNumber}};
             use(usable->camera, usable->iPortNumber, usable->connectedAt);
         }
+        else if (usable.error() == UseRefusal::CapturingSet)
+        {
+            return false;
+        }
     }
+
+    return true;
 }
 
 void CCameraRoster::MarkLost(const std::string& sSerialNumber, std::chrono::steady_clock::time_point now)
@@ -368,6 +409,72 @@ void CCameraRoster::MarkLost(const std::string& sSerialNumber, std::chrono::stea
     });
 }
 
+std::optional<SetParty> CCameraRoster::BeginSet()
+{
+    std::optional<SetParty> party;
+    Change([&] {
+        std::vector<CCheckedCamera*> cameras;
+        for (const Entry& entry : m_entries)
+        {
+            if (entry.row.bChecked && entry.row.status == CameraStatus::Connecting)
+            {
+                return;
+            }
+
+            if (entry.row.status == CameraStatus::Connected)
+            {
+                cameras.push_back(entry.pCamera.get());
+            }
+        }
+        if (m_setCameras || cameras.empty())
+        {
+            return;
+        }
+
+        party = MakeParty();
+        m_setCameras = std::move(cameras);
+    });
+    return party;
+}
+
+bool CCameraRoster::UseSet(const std::function<void(std::span<CCheckedCamera* const> cameras)>& use)
+{
+    std::vector<CCheckedCamera*> cameras;
+    std::vector<std::string> serialNumbers;
+    {
+        std::unique_lock lock{m_mutex};
+        // None of them is taken before all are free, so that no other thread can wait for this one meanwhile.
+        const auto isUsed = [this](const CCheckedCamera* pCamera) { return m_used.contains(GetSerialNumber(pCamera)); };
+        m_changed.wait(lock, [&] { return !m_setCameras || std::ranges::none_of(*m_setCameras, isUsed); });
+        if (!m_setCameras)
+        {
+            return false;
+        }
+
+        cameras = *m_setCameras;
+        std::ranges::transform(cameras, std::back_inserter(serialNumbers), GetSerialNumber);
+        m_used.insert(serialNumbers.begin(), serialNumbers.end());
+    }
+
+    const CUseEnd useEnd{*this, std::move(serialNumbers)};
+    use(cameras);
+    return true;
+}
+
+void CCameraRoster::EndSet(std::chrono::steady_clock::time_point now)
+{
+    Change([this, now] {
+        for (Entry& entry : m_entries)
+        {
+            if (IsInSet(entry))
+            {
+                entry.connectedAt = now;
+            }
+        }
+        m_setCameras.reset();
+    });
+}
+
 std::expected<CCheckedCamera*, LendRefusal> CCameraRoster::Lend(const std::string& sSerialNumber, std::chrono::steady_clock::time_point deadline, std::stop_token stopToken)
 {
     std::unique_lock lock{m_mutex};
@@ -378,7 +485,7 @@ std::expected<CCheckedCamera*, LendRefusal> CCameraRoster::Lend(const std::strin
             return true;
         }
 
-        if (pEntry != nullptr && pEntry->row.status == CameraStatus::Connecting)
+        if (pEntry != nullptr && (pEntry->row.status == CameraStatus::Connecting || IsInSet(*pEntry)))
         {
             return false;
         }
@@ -458,22 +565,57 @@ void CCameraRoster::Change(const std::function<void()>& change)
     m_changed.notify_all();
 }
 
-std::optional<CCameraRoster::UsableCamera> CCameraRoster::BeginUse(const std::string& sSerialNumber)
+std::expected<CCameraRoster::UsableCamera, CCameraRoster::UseRefusal> CCameraRoster::BeginUse(const std::string& sSerialNumber)
 {
     std::unique_lock lock{m_mutex};
     const auto findConnected = [&] {
         Entry* const pEntry = Find(sSerialNumber);
         return pEntry != nullptr && pEntry->row.status == CameraStatus::Connected ? pEntry : nullptr;
     };
-    m_changed.wait(lock, [&] { return findConnected() == nullptr || !m_used.contains(sSerialNumber); });
+    m_changed.wait(lock, [&] { return m_setCameras || findConnected() == nullptr || !m_used.contains(sSerialNumber); });
+    if (m_setCameras)
+    {
+        return std::unexpected{UseRefusal::CapturingSet};
+    }
+
     const Entry* const pEntry = findConnected();
     if (pEntry == nullptr)
     {
-        return std::nullopt;
+        return std::unexpected{UseRefusal::NotConnected};
     }
 
     m_used.insert(sSerialNumber);
     return UsableCamera{.camera = *pEntry->pCamera, .iPortNumber = pEntry->row.iPortNumber, .connectedAt = pEntry->connectedAt};
+}
+
+SetParty CCameraRoster::MakeParty() const
+{
+    SetParty party{.checkRevision = m_checkRevision};
+    std::set<std::string> portIds;
+    for (const Entry& entry : m_entries)
+    {
+        if (!entry.row.bChecked)
+        {
+            continue;
+        }
+
+        const std::optional<MissingReason> missing = GetMissingReason(entry.row.status);
+        party.members.push_back({.camera = entry.row.camera, .missing = missing});
+        if (!missing)
+        {
+            portIds.insert(entry.sPortId);
+        }
+    }
+
+    for (const NumberedPort& port : m_ports)
+    {
+        if (portIds.contains(port.port.sId))
+        {
+            party.portIds.push_back(port.port.sId);
+        }
+    }
+
+    return party;
 }
 
 CCameraRoster::Entry* CCameraRoster::Find(const std::string& sSerialNumber)
@@ -486,6 +628,11 @@ CCameraRoster::Entry* CCameraRoster::FindTried(const std::string& sSerialNumber)
 {
     Entry* const pEntry = Find(sSerialNumber);
     return pEntry != nullptr && pEntry->row.status == CameraStatus::Connecting && !std::ranges::contains(m_connectQueue, sSerialNumber) ? pEntry : nullptr;
+}
+
+bool CCameraRoster::IsInSet(const Entry& entry) const
+{
+    return m_setCameras && std::ranges::contains(*m_setCameras, entry.pCamera.get());
 }
 
 bool CCameraRoster::IsConnectionEnding(const std::string& sSerialNumber) const
@@ -509,6 +656,7 @@ void CCameraRoster::RemoveCheck(Entry& entry)
     }
 
     entry.row.bChecked = false;
+    ++m_checkRevision;
     std::erase(m_connectQueue, sSerialNumber);
     if (entry.pCamera)
     {
