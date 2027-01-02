@@ -66,6 +66,7 @@ using testing::ElementsAre;
 using testing::FieldsAre;
 using testing::HasSubstr;
 using testing::IsEmpty;
+using testing::Not;
 using testing::Optional;
 using testing::SizeIs;
 using testing::StartsWith;
@@ -156,6 +157,24 @@ protected:
     [[nodiscard]] CFakeLiveCamera& GetCamera(const std::string& sSerialNumber)
     {
         return m_network.GetCamera(sSerialNumber);
+    }
+
+    /** @brief Let the camera thread request a set after the jobs posted so far, as the program does, so that no camera takes a value any more until `EndSet`. */
+    void RequestSet()
+    {
+        const CJobThread::Job request = [this](const std::stop_token&) {
+            EXPECT_TRUE(m_roster.BeginSet());
+            m_events.OnCaptureChanged(1);
+        };
+        m_cameraThread.Post(request, [] {});
+    }
+
+    /** @brief Let the set end, after which its cameras take values again. */
+    void EndSet()
+    {
+        m_roster.EndSet(START);
+        m_events.OnCaptureChanged(std::nullopt);
+        QCoreApplication::processEvents();
     }
 
     /** @brief Keep the camera thread busy until `ReleaseJobs` is called, so that no job posted after this begins. */
@@ -1015,6 +1034,193 @@ TEST_F(CCameraSettingsViewModelTest, shouldTellAboutAnUnexpectedErrorOfAPreset)
     EXPECT_THAT(m_noticeObserver.GetVisible(), Optional(VariantWith<UnexpectedError>(FieldsAre(LOG_FILE))));
 }
 
+// A set is captured
+
+TEST_F(CCameraSettingsViewModelTest, shouldLockTheSettingsFromTheRequestOfASetToItsEndAndKeepWhatTheyShow)
+{
+    ConnectAndSelect(COLOR);
+    const std::string sTexts = GetTexts();
+    std::vector<std::string> states;
+    QObject::connect(&m_viewModel, &CCameraSettingsViewModel::Changed, [this, &states] { states.push_back(GetState()); });
+
+    RequestSet();
+    FinishJobs();
+    EXPECT_EQ(GetState(), "values: ");
+    EXPECT_EQ(GetTexts(), sTexts);
+    EXPECT_THAT(states, ElementsAre("values: "));
+
+    EndSet();
+    EXPECT_EQ(GetState(), "values canChange canUsePresets: ");
+    EXPECT_EQ(GetTexts(), sTexts);
+    EXPECT_THAT(states, ElementsAre("values: ", "values canChange canUsePresets: "));
+}
+
+TEST_F(CCameraSettingsViewModelTest, shouldDoNothingToACameraDuringASet)
+{
+    StartUpWith({MakePreset("MODEL-5C", "nut")});
+    ConnectAndSelect(COLOR);
+    // Only the screen knows about this set, so the camera would take all that is sent to it.
+    m_events.OnCaptureChanged(1);
+    QCoreApplication::processEvents();
+    const std::vector<std::string> calls = GetCamera(COLOR).GetCalls();
+
+    m_viewModel.SetExposurePosition(0.5, true);
+    m_viewModel.SetGain(3.0, false);
+    m_viewModel.SetFrameRate(2, true);
+    m_viewModel.BalanceOnce();
+    m_viewModel.LoadPreset(0);
+    FinishJobs();
+
+    EXPECT_EQ(GetCamera(COLOR).GetCalls(), calls);
+    EXPECT_DOUBLE_EQ(m_viewModel.GetGain(), 0.0);
+}
+
+TEST_F(CCameraSettingsViewModelTest, shouldGoOnWithTheWhiteBalanceDuringASet)
+{
+    GetCamera(COLOR).SetBalanceEnds(false);
+    ConnectAndSelect(COLOR);
+    m_viewModel.BalanceOnce();
+    FinishJobs();
+    m_events.OnCaptureChanged(1);
+    QCoreApplication::processEvents();
+
+    m_viewModel.StopBalance();
+    FinishJobs();
+
+    EXPECT_THAT(GetCamera(COLOR).GetCalls(), Not(Contains("StopWhiteBalance")));
+    EXPECT_TRUE(m_viewModel.IsBalancing());
+    EndSet();
+    EXPECT_TRUE(m_viewModel.CanChange());
+    EXPECT_FALSE(m_viewModel.CanUsePresets());
+}
+
+TEST_F(CCameraSettingsViewModelTest, shouldSendEveryWaitingValueOfEveryCameraBeforeASet)
+{
+    Connect(GREY);
+    ConnectAndSelect(COLOR);
+    HoldJobs();
+    m_viewModel.SetGain(1.0, false);
+    m_viewModel.SetGain(2.0, true);
+    m_viewModel.SetFrameRate(5, false);
+    m_viewModel.SetFrameRate(6, true);
+    m_viewModel.SetSelected(GREY);
+    m_viewModel.SetGain(3.0, false);
+    m_viewModel.SetGain(4.0, true);
+
+    m_viewModel.SendWaiting();
+    RequestSet();
+    FinishJobs();
+
+    EXPECT_THAT(GetWrites(COLOR), ElementsAre("Write Gain 1", "Write FrameRate 5", "Write Gain 2", "Write FrameRate 6"));
+    EXPECT_THAT(GetWrites(GREY), ElementsAre("Write Gain 3", "Write Gain 4"));
+}
+
+TEST_F(CCameraSettingsViewModelTest, shouldSendAValueThatWaitsForTheRestOfTheCameraBeforeASet)
+{
+    ConnectAndSelect(COLOR);
+    m_viewModel.SetGain(1.0, false);
+    FinishJobs();
+    m_viewModel.SetGain(2.0, true);
+
+    m_viewModel.SendWaiting();
+    RequestSet();
+    FinishJobs();
+
+    EXPECT_THAT(GetWrites(COLOR), ElementsAre("Write Gain 1", "Write Gain 2"));
+    EXPECT_EQ(m_viewModel.GetGainText().toStdString(), "2.0 dB");
+}
+
+TEST_F(CCameraSettingsViewModelTest, shouldSendNothingWhenNoValueWaits)
+{
+    ConnectAndSelect(COLOR);
+    m_viewModel.SendWaiting();
+    m_viewModel.SetGain(1.0, false);
+    m_viewModel.SendWaiting();
+    FinishJobs();
+    m_viewModel.SendWaiting();
+    FinishJobs();
+
+    EXPECT_THAT(GetWrites(COLOR), ElementsAre("Write Gain 1"));
+}
+
+TEST_F(CCameraSettingsViewModelTest, shouldKeepAValueThatCameTooLateForASetUntilItsEnd)
+{
+    ConnectAndSelect(COLOR);
+    HoldJobs();
+    m_viewModel.SetGain(1.0, false);
+    m_viewModel.SendWaiting();
+    RequestSet();
+    // The hand is still on the slider, because the press came from the keyboard.
+    m_viewModel.SetGain(2.0, false);
+    FinishJobs();
+    // QML tells that the hand has gone when the slider is disabled.
+    m_viewModel.SetGain(2.0, true);
+
+    PassTheInterval();
+    FinishJobs();
+    EXPECT_THAT(GetWrites(COLOR), ElementsAre("Write Gain 1"));
+    EXPECT_DOUBLE_EQ(m_viewModel.GetGain(), 2.0);
+    EXPECT_EQ(m_viewModel.GetGainText().toStdString(), "1.0 dB");
+
+    EndSet();
+    FinishJobs();
+    EXPECT_THAT(GetWrites(COLOR), ElementsAre("Write Gain 1", "Write Gain 2"));
+    EXPECT_EQ(m_viewModel.GetGainText().toStdString(), "2.0 dB");
+}
+
+TEST_F(CCameraSettingsViewModelTest, shouldSendAValueAgainThatReachedTheCameraThreadBehindTheRequestOfASet)
+{
+    ConnectAndSelect(COLOR);
+    HoldJobs();
+    m_viewModel.SendWaiting();
+    RequestSet();
+    m_viewModel.SetGain(2.0, true);
+    FinishJobs();
+    EXPECT_THAT(GetWrites(COLOR), IsEmpty());
+    EXPECT_DOUBLE_EQ(m_viewModel.GetGain(), 2.0);
+
+    EndSet();
+    FinishJobs();
+
+    EXPECT_THAT(GetWrites(COLOR), ElementsAre("Write Gain 2"));
+    EXPECT_DOUBLE_EQ(m_viewModel.GetGain(), 2.0);
+}
+
+TEST_F(CCameraSettingsViewModelTest, shouldSendALateValueToItsCameraWhenAnotherOneWasSelectedDuringTheSet)
+{
+    Connect(GREY);
+    ConnectAndSelect(COLOR);
+    HoldJobs();
+    RequestSet();
+    m_viewModel.SetGain(2.0, true);
+    FinishJobs();
+
+    m_viewModel.SetSelected(GREY);
+    EndSet();
+    FinishJobs();
+
+    EXPECT_THAT(GetWrites(COLOR), ElementsAre("Write Gain 2"));
+    EXPECT_THAT(GetWrites(GREY), IsEmpty());
+}
+
+TEST_F(CCameraSettingsViewModelTest, shouldEndTheMoveWhenASetBegins)
+{
+    Connect(GREY);
+    ConnectAndSelect(COLOR);
+    m_viewModel.SetGain(2.0, false);
+    RequestSet();
+    FinishJobs();
+    EndSet();
+
+    // The next move is a new one.
+    m_viewModel.SetSelected(GREY);
+    m_viewModel.SetGain(3.0, false);
+    FinishJobs();
+
+    EXPECT_THAT(GetWrites(COLOR), ElementsAre("Write Gain 2"));
+    EXPECT_THAT(GetWrites(GREY), ElementsAre("Write Gain 3"));
+}
+
 // The brightness
 
 /** @brief Make the brightness of an image of a camera, of whose pixels some are as bright as they can be and the others black. */
@@ -1216,6 +1422,21 @@ TEST_F(CCameraSettingsViewModelQmlTest, shouldGiveThePresetsBackWhenTheWhiteBala
     EXPECT_EQ(Read("presetsUsable"), "false");
 
     FinishJobs();
+    EXPECT_EQ(Read("presetsUsable"), "true");
+}
+
+TEST_F(CCameraSettingsViewModelQmlTest, shouldLockTheSettingsDuringASet)
+{
+    ConnectAndSelect(COLOR);
+    const std::string sLine = Read("line");
+
+    RequestSet();
+    FinishJobs();
+    EXPECT_THAT(Read("line"), StartsWith("values | false | 10 ms |"));
+    EXPECT_EQ(Read("presetsUsable"), "false");
+
+    EndSet();
+    EXPECT_EQ(Read("line"), sLine);
     EXPECT_EQ(Read("presetsUsable"), "true");
 }
 

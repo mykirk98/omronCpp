@@ -91,6 +91,7 @@ CCameraSettingsViewModel::CCameraSettingsViewModel(CJobThread& cameraThread, CCa
     connect(&events, &CCameraEvents::RosterChanged, this, &CCameraSettingsViewModel::ShowRows);
     connect(&events, &CCameraEvents::SettingsChanged, this, &CCameraSettingsViewModel::ShowSettings);
     connect(&events, &CCameraEvents::BrightnessChanged, this, &CCameraSettingsViewModel::ShowBrightness);
+    connect(&events, &CCameraEvents::CaptureChanged, this, &CCameraSettingsViewModel::ShowCapture);
 }
 
 // The jobs below run on the camera thread. They touch no member that changes and only queue copies, which Qt hands over
@@ -157,7 +158,7 @@ void CCameraSettingsViewModel::LoadPreset(int iIndex)
         return;
     }
 
-    SendAllWaiting(*m_selected);
+    SendOutboxesOf(*m_selected);
     PostJob([this, sSerialNumber = *m_selected, sName = m_presetNames[static_cast<size_t>(iIndex)]] { m_tuning.LoadPreset(sSerialNumber, sName, std::chrono::steady_clock::now()); }, [] {});
 }
 
@@ -176,12 +177,20 @@ void CCameraSettingsViewModel::SavePreset(const QString& name)
     }
 
     SetSaveErrorText({});
-    SendAllWaiting(*m_selected);
+    SendOutboxesOf(*m_selected);
     const CJobThread::Job job = [this, sSerialNumber = *m_selected, sName = name.toStdString()](const std::stop_token&) {
         const std::optional<std::vector<CCameraPreset>> saved = m_tuning.SavePreset(sSerialNumber, sName);
         QueueOnScreen([this, saved] { FinishSaving(saved); });
     };
     m_cameraThread.Post(job, [this] { QueueOnScreen([this] { FinishSaving(std::nullopt); }); });
+}
+
+void CCameraSettingsViewModel::SendWaiting()
+{
+    for (const Slider& slider : std::views::keys(m_outboxes))
+    {
+        SendOutbox(slider);
+    }
 }
 
 QString CCameraSettingsViewModel::GetKind() const
@@ -347,6 +356,26 @@ void CCameraSettingsViewModel::ShowBrightness(const std::optional<CameraBrightne
     emit HistogramChanged();
 }
 
+void CCameraSettingsViewModel::ShowCapture(const std::optional<size_t>& capturingSetNumber)
+{
+    m_bCapturing = capturingSetNumber.has_value();
+    if (m_bCapturing)
+    {
+        m_held.reset();
+        for (Outbox& outbox : std::views::values(m_outboxes))
+        {
+            // The jobs before the request have ended, so one that still runs came behind it, and no camera takes its value.
+            outbox.bWaiting = outbox.bWaiting || outbox.iRunning > 0;
+        }
+    }
+    else
+    {
+        SendWaiting();
+    }
+
+    emit Changed();
+}
+
 void CCameraSettingsViewModel::ShowPresets(const std::vector<CCameraPreset>& presets)
 {
     m_presets = presets;
@@ -404,7 +433,7 @@ void CCameraSettingsViewModel::ChooseValue(CameraSetting setting, double value, 
     outbox.bWaiting = true;
     if (outbox.iRunning == 0 && !outbox.pause.isActive())
     {
-        SendWaiting(slider);
+        SendOutbox(slider);
     }
 
     emit Changed();
@@ -419,16 +448,16 @@ CCameraSettingsViewModel::Outbox& CCameraSettingsViewModel::GetOutbox(const Slid
         pause.setSingleShot(true);
         pause.setTimerType(Qt::PreciseTimer);
         pause.setInterval(SEND_INTERVAL);
-        connect(&pause, &QTimer::timeout, this, [this, slider] { SendWaiting(slider); });
+        connect(&pause, &QTimer::timeout, this, [this, slider] { SendOutbox(slider); });
     }
 
     return entry->second;
 }
 
-void CCameraSettingsViewModel::SendWaiting(const Slider& slider)
+void CCameraSettingsViewModel::SendOutbox(const Slider& slider)
 {
     Outbox& outbox = m_outboxes.at(slider);
-    if (!outbox.bWaiting)
+    if (!outbox.bWaiting || m_bCapturing)
     {
         return;
     }
@@ -439,13 +468,13 @@ void CCameraSettingsViewModel::SendWaiting(const Slider& slider)
     PostJob([this, slider, value = outbox.newest] { m_tuning.Set(slider.sSerialNumber, slider.setting, value, std::chrono::steady_clock::now()); }, [this, slider] { FinishSending(slider); });
 }
 
-void CCameraSettingsViewModel::SendAllWaiting(const std::string& sSerialNumber)
+void CCameraSettingsViewModel::SendOutboxesOf(const std::string& sSerialNumber)
 {
     for (const Slider& slider : std::views::keys(m_outboxes))
     {
         if (slider.sSerialNumber == sSerialNumber)
         {
-            SendWaiting(slider);
+            SendOutbox(slider);
         }
     }
 }
@@ -515,6 +544,7 @@ CameraActions CCameraSettingsViewModel::GetActions() const
 {
     const CameraRow* const pRow = FindSelectedRow();
     return GetCameraActions({
+        .bCapturingSet = m_bCapturing,
         .selectedStatus = pRow != nullptr ? std::optional{pRow->status} : std::nullopt,
         .bBalancing = IsBalancing() || (m_selected && m_startingBalances.contains(*m_selected)),
     });

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <optional>
 
 #include "CameraStatus.h"
@@ -10,7 +11,10 @@
 struct CameraScreenState
 {
     bool bSearching = false;                    ///< A search for cameras runs
+    bool bCapturingSet = false;                 ///< A set is being captured, from its request until its cameras can be used again
     std::optional<CameraStatus> selectedStatus; ///< How the selected camera is doing, or nothing when no camera is selected
+    size_t connectedCount = 0;                  ///< Checked cameras that are `Connected`
+    size_t connectingCount = 0;                 ///< Checked cameras that are `Connecting`
     bool bBalancing = false;                    ///< The selected camera adjusts its white balance
 };
 
@@ -22,6 +26,7 @@ struct CameraActions
     bool bFind = false;           ///< Search for cameras again
     bool bChangeSettings = false; ///< Move the sliders, and start or stop adjusting the white balance
     bool bUsePresets = false;     ///< Load a preset or save the settings as one
+    bool bCaptureSet = false;     ///< Capture a set with the connected cameras
 };
 
 /**

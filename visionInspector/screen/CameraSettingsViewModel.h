@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <compare>
+#include <cstddef>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -130,6 +131,11 @@ public:
      * @param name Name that a person typed, with more than blanks in it.
      */
     Q_INVOKABLE void SavePreset(const QString& name);
+
+    /**
+     * @brief Send every value that still waits for a camera at once, so that a set requested after this call is captured with it, while one that a person chooses later may reach its camera only after that set.
+     */
+    void SendWaiting();
 
     /**
      * @brief Tell whether there are values to show.
@@ -298,7 +304,7 @@ private:
     struct Outbox
     {
         double newest = 0.0;   ///< Last value that a person chose, in the unit of the setting
-        bool bWaiting = false; ///< `newest` was not sent yet
+        bool bWaiting = false; ///< `newest` still has to be sent, or sent again because a set kept the camera from taking it
         int iRunning = 0;      ///< Jobs that send a value and have not ended
         QTimer pause;          ///< Runs for `SEND_INTERVAL` after the last of those jobs
     };
@@ -325,6 +331,9 @@ private:
     /** @brief Take over the brightness of an image. */
     void ShowBrightness(const std::optional<CameraBrightness>& brightness);
 
+    /** @brief Take over which set is being captured, if any, during which no camera takes a value. */
+    void ShowCapture(const std::optional<size_t>& capturingSetNumber);
+
     /** @brief Take over the presets of every model. */
     void ShowPresets(const std::vector<CCameraPreset>& presets);
 
@@ -340,11 +349,11 @@ private:
     /** @brief Get the outbox of a slider, which is made for its first value. */
     Outbox& GetOutbox(const Slider& slider);
 
-    /** @brief Send the value that waits in an outbox now, if there is one. */
-    void SendWaiting(const Slider& slider);
+    /** @brief Send the value that waits in an outbox now, if there is one and no set is being captured. */
+    void SendOutbox(const Slider& slider);
 
     /** @brief Send every value that waits for a camera now, so that a job posted after this comes after them. */
-    void SendAllWaiting(const std::string& sSerialNumber);
+    void SendOutboxesOf(const std::string& sSerialNumber);
 
     /** @brief Count a job that sent a value as ended, and let the camera rest before the next one. */
     void FinishSending(const Slider& slider);
@@ -384,6 +393,7 @@ private:
     std::set<std::string> m_startingBalances;     ///< Serial numbers of the cameras whose job to start the white balance has not ended
     std::map<Slider, Outbox> m_outboxes;          ///< For every slider that was ever moved
     std::optional<Slider> m_held;                 ///< Slider with a hand on it; there is none while `CanChange` is false, because QML disables the sliders then
+    bool m_bCapturing = false;                    ///< A set is being captured
     std::optional<CameraBrightness> m_brightness; ///< What came last, which can be that of a camera selected before
     std::vector<CCameraPreset> m_presets;         ///< Presets of every model
     std::vector<std::string> m_presetNames;       ///< Names in the order of the list
