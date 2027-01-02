@@ -37,6 +37,7 @@ using testing::Contains;
 using testing::Each;
 using testing::ElementsAre;
 using testing::IsEmpty;
+using testing::Not;
 using testing::SizeIs;
 using testing::StartsWith;
 
@@ -145,10 +146,13 @@ TEST_F(CCheckedCameraTest, shouldHaveNoWhiteBalanceWhenTheCameraIsGrey)
 
 TEST_F(CCheckedCameraTest, shouldDisconnectACameraWhoseValuesCannotBeRead)
 {
-    m_fake.SetTaskResult(CameraTask::ReadShooting, std::unexpected{SILENT});
-    EXPECT_EQ(GetErrorKind(TryCheck()), CameraErrorKind::TimedOut);
-    EXPECT_FALSE(m_fake.IsConnected());
-    m_fake.SetTaskResult(CameraTask::ReadShooting, {});
+    for (const CameraTask task : {CameraTask::ReadShooting, CameraTask::ReadClockSync})
+    {
+        m_fake.SetTaskResult(task, std::unexpected{SILENT});
+        EXPECT_EQ(GetErrorKind(TryCheck()), CameraErrorKind::TimedOut);
+        EXPECT_FALSE(m_fake.IsConnected());
+        m_fake.SetTaskResult(task, {});
+    }
 
     for (const CameraSetting setting : {CameraSetting::Exposure, CameraSetting::Gain, CameraSetting::FrameRate, CameraSetting::BalanceRed, CameraSetting::BalanceBlue})
     {
@@ -288,6 +292,83 @@ TEST_F(CCheckedCameraTest, shouldShootAlsoWhenTheCameraDoesNotTellHow)
     EXPECT_EQ(GetErrorKind(pCamera->Shoot(ShootingMode::Continuous)), std::nullopt);
     m_fake.SetTaskResult(CameraTask::ReadShooting, std::unexpected{SILENT});
     EXPECT_EQ(GetErrorKind(pCamera->Shoot(ShootingMode::Continuous)), CameraErrorKind::TimedOut);
+}
+
+TEST_F(CCheckedCameraTest, shouldTurnTheClockSyncOnAndOffAgain)
+{
+    const std::unique_ptr<CCheckedCamera> pCamera = Check();
+
+    EXPECT_EQ(GetErrorKind(pCamera->SyncClock()), std::nullopt);
+    EXPECT_TRUE(m_fake.IsClockSyncOn());
+    EXPECT_TRUE(pCamera->Restore());
+    EXPECT_FALSE(m_fake.IsClockSyncOn());
+    EXPECT_THAT(m_logger.GetLines(), ElementsAre("[info] camera_value_changed camera=Front name=clock_sync from=false to=true by=program",
+                                                 "[info] camera_value_changed camera=Front name=clock_sync from=true to=false by=program"));
+}
+
+TEST_F(CCheckedCameraTest, shouldLeaveAClockSyncOnThatWasOnBefore)
+{
+    m_fake.SetClockSync(true);
+    const std::unique_ptr<CCheckedCamera> pCamera = Check();
+
+    EXPECT_EQ(GetErrorKind(pCamera->SyncClock()), std::nullopt);
+    EXPECT_TRUE(pCamera->Restore());
+    EXPECT_TRUE(m_fake.IsClockSyncOn());
+    EXPECT_THAT(m_fake.GetCalls(), Not(Contains(StartsWith("WriteClockSync"))));
+    EXPECT_THAT(m_logger.GetLines(), IsEmpty());
+}
+
+TEST_F(CCheckedCameraTest, shouldTellWhyTheClockSyncCannotBeTurnedOn)
+{
+    const std::unique_ptr<CCheckedCamera> pCamera = Check();
+    m_fake.SetTaskResult(CameraTask::WriteClockSync, std::unexpected{REFUSED});
+
+    EXPECT_EQ(GetErrorKind(pCamera->SyncClock()), CameraErrorKind::Failed);
+    EXPECT_THAT(m_logger.GetLines(), IsEmpty());
+    // There is nothing to turn off, which the camera would refuse as well.
+    EXPECT_TRUE(pCamera->Restore());
+    EXPECT_THAT(m_fake.GetCalls(), Contains(StartsWith("WriteClockSync")).Times(1));
+}
+
+TEST_F(CCheckedCameraTest, shouldTurnOffAClockSyncThatTheCameraTurnedOnWithoutAnAnswer)
+{
+    const std::unique_ptr<CCheckedCamera> pCamera = Check();
+    m_fake.SetTaskResult(CameraTask::WriteClockSync, std::unexpected{SILENT});
+    EXPECT_EQ(GetErrorKind(pCamera->SyncClock()), CameraErrorKind::TimedOut);
+    m_fake.SetClockSync(true);
+    m_fake.SetTaskResult(CameraTask::WriteClockSync, {});
+
+    EXPECT_TRUE(pCamera->Restore());
+    EXPECT_FALSE(m_fake.IsClockSyncOn());
+}
+
+TEST_F(CCheckedCameraTest, shouldNameTheClockThatTheCameraFollows)
+{
+    const std::unique_ptr<CCheckedCamera> pCamera = Check();
+    m_fake.SetClock("CLOCK1");
+    EXPECT_EQ(pCamera->ReadClock(), std::nullopt);
+
+    static_cast<void>(pCamera->SyncClock());
+    EXPECT_EQ(pCamera->ReadClock(), "CLOCK1");
+    m_fake.SetClock("CLOCK2");
+    EXPECT_EQ(pCamera->ReadClock(), "CLOCK2");
+
+    // The camera is still looking for one.
+    m_fake.SetClock(std::nullopt);
+    EXPECT_EQ(pCamera->ReadClock(), std::nullopt);
+}
+
+TEST_F(CCheckedCameraTest, shouldNameNoClockWhenTheCameraDoesNotTellIt)
+{
+    const std::unique_ptr<CCheckedCamera> pCamera = Check();
+    static_cast<void>(pCamera->SyncClock());
+    m_fake.SetClock("CLOCK1");
+
+    for (const CameraError& error : {SILENT, REFUSED})
+    {
+        m_fake.SetTaskResult(CameraTask::ReadClock, std::unexpected{error});
+        EXPECT_EQ(pCamera->ReadClock(), std::nullopt);
+    }
 }
 
 TEST_F(CCheckedCameraTest, shouldCountLostImagesFromTheLastReset)
@@ -530,7 +611,7 @@ TEST_F(CBalancingCameraTest, shouldStopACameraThatKeptItsPowerBeforeItGetsItsVal
     m_callCount = m_fake.GetCalls().size();
 
     // While it adjusts the white balance, a real camera refuses values for it.
-    EXPECT_THAT(m_pCamera->Reattach(std::move(pConnection)), IsEmpty());
+    EXPECT_THAT(m_pCamera->Reattach(std::move(pConnection)).settings, IsEmpty());
     EXPECT_EQ(GetFirstCallAfter(m_callCount), "StopWhiteBalance");
     EXPECT_THAT(GetCallsAfter(m_callCount), Contains("Write BalanceRed 24"));
 }
@@ -680,27 +761,46 @@ TEST_F(CCheckedCameraTest, shouldGiveBackAFrameRateThatTheCameraTookWithoutAnAns
 TEST_F(CCheckedCameraTest, shouldGiveBackTheRestWhenTheCameraRefusesOneOfThem)
 {
     const std::unique_ptr<CCheckedCamera> pCamera = Check();
-    static_cast<void>(pCamera->Shoot(ShootingMode::Continuous));
-    static_cast<void>(pCamera->Change(CameraSetting::FrameRate, 3.0, ChangedBy::Program));
+    const auto setUp = [&pCamera] {
+        EXPECT_TRUE(pCamera->SyncClock().has_value());
+        EXPECT_TRUE(pCamera->Shoot(ShootingMode::Continuous).has_value());
+        EXPECT_TRUE(pCamera->Change(CameraSetting::FrameRate, 3.0, ChangedBy::Program).has_value());
+    };
 
+    setUp();
     m_fake.SetTaskResult(CameraTask::RestoreShooting, std::unexpected{REFUSED});
     EXPECT_FALSE(pCamera->Restore());
+    EXPECT_FALSE(m_fake.IsClockSyncOn());
     EXPECT_EQ(m_fake.GetValue(CameraSetting::FrameRate).value, 20.0);
-
-    static_cast<void>(pCamera->Change(CameraSetting::FrameRate, 3.0, ChangedBy::Program));
     m_fake.SetTaskResult(CameraTask::RestoreShooting, {});
+
+    setUp();
+    m_fake.SetTaskResult(CameraTask::WriteClockSync, std::unexpected{REFUSED});
+    EXPECT_FALSE(pCamera->Restore());
+    EXPECT_EQ(m_fake.GetShooting().sMode, "On");
+    EXPECT_EQ(m_fake.GetValue(CameraSetting::FrameRate).value, 20.0);
+    m_fake.SetTaskResult(CameraTask::WriteClockSync, {});
+
+    setUp();
     m_fake.SetWriteResult(CameraSetting::FrameRate, std::unexpected{REFUSED});
     EXPECT_FALSE(pCamera->Restore());
     EXPECT_EQ(m_fake.GetShooting().sMode, "On");
+    EXPECT_FALSE(m_fake.IsClockSyncOn());
 }
 
 TEST_F(CCheckedCameraTest, shouldGiveNothingMoreToACameraThatStopsAnswering)
 {
     const std::unique_ptr<CCheckedCamera> pCamera = Check();
+    static_cast<void>(pCamera->SyncClock());
     static_cast<void>(pCamera->Shoot(ShootingMode::Continuous));
     static_cast<void>(pCamera->Change(CameraSetting::FrameRate, 3.0, ChangedBy::Program));
-    const size_t callCount = m_fake.GetCalls().size();
 
+    size_t callCount = m_fake.GetCalls().size();
+    m_fake.SetTaskResult(CameraTask::WriteClockSync, std::unexpected{SILENT});
+    EXPECT_FALSE(pCamera->Restore());
+    EXPECT_THAT(GetCallsAfter(callCount), ElementsAre("RestoreShooting On Line0", "WriteClockSync false"));
+
+    callCount = m_fake.GetCalls().size();
     m_fake.SetTaskResult(CameraTask::RestoreShooting, std::unexpected{SILENT});
     EXPECT_FALSE(pCamera->Restore());
     EXPECT_THAT(GetCallsAfter(callCount), ElementsAre("RestoreShooting On Line0"));
@@ -747,6 +847,7 @@ protected:
     void SetUp() override
     {
         m_pCamera = Check();
+        static_cast<void>(m_pCamera->SyncClock());
         static_cast<void>(m_pCamera->Shoot(ShootingMode::Continuous));
         static_cast<void>(m_pCamera->Change(CameraSetting::FrameRate, 3.0, ChangedBy::Program));
         static_cast<void>(m_pCamera->Change(CameraSetting::Exposure, 9.5, ChangedBy::User));
@@ -762,6 +863,7 @@ protected:
     void Restart()
     {
         m_fake.SetShooting({.sMode = "On", .sSignalSource = "Line2"});
+        m_fake.SetClockSync(false);
         m_fake.SetValue(CameraSetting::Exposure, {.value = 50.0, .minimum = 0.01, .maximum = 16'000.0});
         m_fake.SetValue(CameraSetting::Gain, {.value = 1.0, .minimum = 0.0, .maximum = 20.8});
         m_fake.SetValue(CameraSetting::FrameRate, {.value = 15.0, .minimum = 0.06, .maximum = 20.0});
@@ -778,6 +880,14 @@ protected:
         EXPECT_EQ(m_fake.GetValue(CameraSetting::BalanceRed).value, 30.0);
         EXPECT_EQ(m_fake.GetValue(CameraSetting::BalanceBlue).value, 80.0);
         EXPECT_EQ(m_pCamera->GetSettings(), m_before);
+        EXPECT_TRUE(m_fake.IsClockSyncOn());
+    }
+
+    /** @brief Connect again, and expect that the camera matches its clock again or not, whatever else it takes. */
+    void ExpectClockSyncSentAgain(bool bSentAgain)
+    {
+        EXPECT_EQ(m_pCamera->Reattach(Connect()).bClockSync, !bSentAgain);
+        EXPECT_EQ(m_fake.IsClockSyncOn(), bSentAgain);
     }
 
     std::unique_ptr<CCheckedCamera> m_pCamera;
@@ -806,7 +916,10 @@ TEST_F(CLostCameraTest, shouldSendTheValuesAgainAndGoOnWithTheImages)
     Restart();
     const size_t observedCount = m_settingsObserver.GetCalls().size();
 
-    EXPECT_THAT(m_pCamera->Reattach(Connect()), IsEmpty());
+    const NotResent notResent = m_pCamera->Reattach(Connect());
+    EXPECT_THAT(notResent.settings, IsEmpty());
+    EXPECT_FALSE(notResent.bClockSync);
+    EXPECT_EQ(notResent.used, m_before);
     ExpectSentAgain();
     EXPECT_EQ(m_fake.GetShooting().sMode, "Off");
     EXPECT_TRUE(m_fake.SendFrame({.image = cv::Mat(2, 3, CV_8UC3), .receivedAt = START}));
@@ -827,6 +940,7 @@ TEST_F(CLostCameraTest, shouldLogWhatTheCameraHadWhenItCameBack)
                             "[info] camera_value_changed camera=Front name=frames_per_second from=15 to=3 by=program",
                             "[info] camera_value_changed camera=Front name=balance_red from=11 to=30 by=program",
                             "[info] camera_value_changed camera=Front name=balance_blue from=12 to=80 by=program",
+                            "[info] camera_value_changed camera=Front name=clock_sync from=false to=true by=program",
                             "[info] camera_value_changed camera=Front name=shooting_mode from=\"On Line2\" to=\"Off Line2\" by=program"));
 }
 
@@ -836,7 +950,7 @@ TEST_F(CLostCameraTest, shouldSendTheExposureTimeBeforeTheFrameRateThatItAllows)
     m_fake.SetValue(CameraSetting::FrameRate, {.value = 2.0, .minimum = 0.06, .maximum = 2.0});
     m_fake.SetFollower(CameraSetting::Exposure, CameraSetting::FrameRate, [](double) { return SettingValue{.value = 15.0, .minimum = 0.06, .maximum = 20.0}; });
 
-    EXPECT_THAT(m_pCamera->Reattach(Connect()), IsEmpty());
+    EXPECT_THAT(m_pCamera->Reattach(Connect()).settings, IsEmpty());
     ExpectSentAgain();
 }
 
@@ -846,7 +960,10 @@ TEST_F(CLostCameraTest, shouldTellWhichSettingsTheCameraDoesNotTakeAgain)
     m_fake.SetWriteResult(CameraSetting::Gain, std::unexpected{REFUSED});
     m_fake.SetWriteResult(CameraSetting::BalanceRed, std::unexpected{REFUSED});
 
-    EXPECT_THAT(m_pCamera->Reattach(Connect()), ElementsAre(CameraSetting::Gain, CameraSetting::BalanceRed));
+    const NotResent notResent = m_pCamera->Reattach(Connect());
+    EXPECT_THAT(notResent.settings, ElementsAre(CameraSetting::Gain, CameraSetting::BalanceRed));
+    EXPECT_FALSE(notResent.bClockSync);
+    EXPECT_EQ(notResent.used, m_pCamera->GetSettings());
     EXPECT_EQ(m_pCamera->GetSettings().gain.value, 1.0);
     EXPECT_EQ(m_pCamera->GetSettings().balance->red.value, 11.0);
     EXPECT_EQ(m_pCamera->GetSettings().exposure.value, 9.5);
@@ -858,15 +975,69 @@ TEST_F(CLostCameraTest, shouldSendTheSameValuesNextTimeWhenTheCameraStopsAnsweri
     Restart();
     m_fake.SetWriteResult(CameraSetting::Gain, std::unexpected{SILENT});
 
-    EXPECT_THAT(m_pCamera->Reattach(Connect()), ElementsAre(CameraSetting::Gain, CameraSetting::FrameRate, CameraSetting::BalanceRed, CameraSetting::BalanceBlue));
+    const NotResent notResent = m_pCamera->Reattach(Connect());
+    EXPECT_THAT(notResent.settings, ElementsAre(CameraSetting::Gain, CameraSetting::FrameRate, CameraSetting::BalanceRed, CameraSetting::BalanceBlue));
+    EXPECT_TRUE(notResent.bClockSync);
+    // A person gets to know what the camera really uses now.
+    EXPECT_EQ(notResent.used.gain.value, 1.0);
     EXPECT_EQ(m_fake.GetCalls().back(), "Write Gain 6");
     EXPECT_EQ(m_pCamera->GetSettings(), m_before);
     EXPECT_EQ(m_settingsObserver.GetCalls().back().settings, m_before);
 
     m_pCamera->Detach().reset();
     m_fake.SetWriteResult(CameraSetting::Gain, {});
-    EXPECT_THAT(m_pCamera->Reattach(Connect()), IsEmpty());
+    EXPECT_THAT(m_pCamera->Reattach(Connect()).settings, IsEmpty());
     ExpectSentAgain();
+}
+
+TEST_F(CLostCameraTest, shouldNotTurnTheClockSyncOnTwiceInACameraThatKeptItsPower)
+{
+    const size_t callCount = m_fake.GetCalls().size();
+
+    ExpectClockSyncSentAgain(true);
+    EXPECT_THAT(GetCallsAfter(callCount), Not(Contains(StartsWith("WriteClockSync"))));
+    EXPECT_TRUE(m_pCamera->Restore());
+    EXPECT_FALSE(m_fake.IsClockSyncOn());
+}
+
+TEST_F(CLostCameraTest, shouldTellThatTheCameraDoesNotMatchItsClockAgain)
+{
+    Restart();
+    for (const CameraTask task : {CameraTask::ReadClockSync, CameraTask::WriteClockSync})
+    {
+        m_fake.SetTaskResult(task, std::unexpected{REFUSED});
+        ExpectClockSyncSentAgain(false);
+        // Everything else works as before.
+        EXPECT_EQ(m_pCamera->GetSettings(), m_before);
+        EXPECT_EQ(m_fake.GetCalls().back(), "Read BalanceBlue");
+        EXPECT_TRUE(m_fake.SendFrame({.image = cv::Mat(2, 3, CV_8UC3), .receivedAt = START}));
+        m_fake.SetTaskResult(task, {});
+        m_pCamera->Detach().reset();
+    }
+
+    ExpectClockSyncSentAgain(true);
+}
+
+TEST_F(CLostCameraTest, shouldSendNothingMoreWhenTheCameraDoesNotAnswerAboutItsClock)
+{
+    Restart();
+    m_fake.SetTaskResult(CameraTask::WriteClockSync, std::unexpected{SILENT});
+
+    ExpectClockSyncSentAgain(false);
+    EXPECT_EQ(m_fake.GetCalls().back(), "WriteClockSync true");
+}
+
+TEST_F(CCheckedCameraTest, shouldLeaveAClockSyncOnThatWasOnBeforeAlsoAfterALoss)
+{
+    m_fake.SetClockSync(true);
+    const std::unique_ptr<CCheckedCamera> pCamera = Check();
+    pCamera->Detach().reset();
+    m_fake.SetClockSync(false);
+
+    EXPECT_FALSE(pCamera->Reattach(Connect()).bClockSync);
+    EXPECT_TRUE(m_fake.IsClockSyncOn());
+    EXPECT_TRUE(pCamera->Restore());
+    EXPECT_TRUE(m_fake.IsClockSyncOn());
 }
 
 TEST_F(CLostCameraTest, shouldSendNothingToACameraThatDoesNotAnswerAtAll)
@@ -875,7 +1046,9 @@ TEST_F(CLostCameraTest, shouldSendNothingToACameraThatDoesNotAnswerAtAll)
     const size_t callCount = m_fake.GetCalls().size();
     m_fake.SetResponding(false);
 
-    EXPECT_THAT(m_pCamera->Reattach(std::move(pConnection)), SizeIs(5));
+    const NotResent notResent = m_pCamera->Reattach(std::move(pConnection));
+    EXPECT_THAT(notResent.settings, SizeIs(5));
+    EXPECT_TRUE(notResent.bClockSync);
     EXPECT_THAT(GetCallsAfter(callCount), ElementsAre("ReadShooting"));
 }
 
@@ -886,6 +1059,7 @@ TEST_F(CLostCameraTest, shouldGiveBackTheValuesFromBeforeTheFirstConnection)
 
     EXPECT_TRUE(m_pCamera->Restore());
     EXPECT_EQ(m_fake.GetShooting(), (ShootingSetup{.sMode = "On", .sSignalSource = "Line0"}));
+    EXPECT_FALSE(m_fake.IsClockSyncOn());
     EXPECT_EQ(m_fake.GetValue(CameraSetting::FrameRate).value, 20.0);
     EXPECT_EQ(m_fake.GetValue(CameraSetting::Exposure).value, 9.5);
 }
@@ -966,7 +1140,7 @@ TEST_F(CCheckedCameraTest, shouldBeUsedWhileTheCameraSendsImagesFromAnotherThrea
     ASSERT_TRUE(hasImageAfter(numberOnRequest));
 
     pCamera->Detach().reset();
-    EXPECT_THAT(pCamera->Reattach(Connect()), IsEmpty());
+    EXPECT_THAT(pCamera->Reattach(Connect()).settings, IsEmpty());
     ASSERT_TRUE(hasImageAfter(pCamera->GetFeed().GetLatest().number));
     // The lost connection still brings images while this object goes away.
     const std::unique_ptr<ILiveCamera> pLost = pCamera->Detach();

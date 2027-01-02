@@ -3,6 +3,8 @@
 #include <chrono>
 #include <cstdint>
 #include <expected>
+#include <optional>
+#include <string>
 
 #include "CameraError.h"
 #include "CameraFormat.h"
@@ -73,6 +75,25 @@ public:
      * @return Nothing, or why the camera does not have that setup now.
      */
     [[nodiscard]] virtual std::expected<void, CameraError> RestoreShooting(const ShootingSetup& setup) = 0;
+
+    /**
+     * @brief Tell whether the camera matches its clock to those of other cameras.
+     * @return Whether it does, or why that could not be read.
+     */
+    [[nodiscard]] virtual std::expected<bool, CameraError> ReadClockSync() = 0;
+
+    /**
+     * @brief Let the camera match its clock to those of other cameras, which takes it about 20 seconds, or let it stop that.
+     * @param bOn Whether it does from now on.
+     * @return Nothing, or why the camera could not be told.
+     */
+    [[nodiscard]] virtual std::expected<void, CameraError> WriteClockSync(bool bOn) = 0;
+
+    /**
+     * @brief Read which clock the camera follows.
+     * @return Name of the clock, equal for all cameras that follow it, or nothing while the camera follows none yet or does not match its clock, or why it could not be read.
+     */
+    [[nodiscard]] virtual std::expected<std::optional<std::string>, CameraError> ReadClock() = 0;
 
     /**
      * @brief Set when the camera captures, start to receive its images and drop those that came before.

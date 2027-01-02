@@ -94,6 +94,9 @@ public:
     [[nodiscard]] std::expected<void, CameraError> StopWhiteBalance() override;
     [[nodiscard]] std::expected<ShootingSetup, CameraError> ReadShooting() override;
     [[nodiscard]] std::expected<void, CameraError> RestoreShooting(const ShootingSetup& setup) override;
+    [[nodiscard]] std::expected<bool, CameraError> ReadClockSync() override;
+    [[nodiscard]] std::expected<void, CameraError> WriteClockSync(bool bOn) override;
+    [[nodiscard]] std::expected<std::optional<std::string>, CameraError> ReadClock() override;
     [[nodiscard]] std::expected<void, CameraError> Shoot(ShootingMode mode, FrameHandler onFrame) override;
     [[nodiscard]] std::expected<void, CameraError> RequestImage() override;
     [[nodiscard]] std::expected<CameraFrame, CameraError> WaitForImage(std::chrono::milliseconds timeout) override;
@@ -252,6 +255,30 @@ std::expected<void, CameraError> CFakeLiveCamera::CConnection::RestoreShooting(c
     }
 
     return result;
+}
+
+std::expected<bool, CameraError> CFakeLiveCamera::CConnection::ReadClockSync()
+{
+    m_camera.Record("ReadClockSync");
+
+    const std::scoped_lock lock{m_camera.m_mutex};
+    return Check(CameraTask::ReadClockSync).transform([this] { return m_camera.m_bClockSync; });
+}
+
+std::expected<void, CameraError> CFakeLiveCamera::CConnection::WriteClockSync(bool bOn)
+{
+    m_camera.Record(std::format("WriteClockSync {}", bOn));
+
+    const std::scoped_lock lock{m_camera.m_mutex};
+    return Check(CameraTask::WriteClockSync).transform([this, bOn] { m_camera.m_bClockSync = bOn; });
+}
+
+std::expected<std::optional<std::string>, CameraError> CFakeLiveCamera::CConnection::ReadClock()
+{
+    m_camera.Record("ReadClock");
+
+    const std::scoped_lock lock{m_camera.m_mutex};
+    return Check(CameraTask::ReadClock).transform([this] { return m_camera.m_bClockSync ? m_camera.m_clock : std::nullopt; });
 }
 
 std::expected<void, CameraError> CFakeLiveCamera::CConnection::Shoot(ShootingMode mode, FrameHandler onFrame)
@@ -464,6 +491,18 @@ void CFakeLiveCamera::SetShooting(ShootingSetup setup)
     m_shooting = std::move(setup);
 }
 
+void CFakeLiveCamera::SetClockSync(bool bOn)
+{
+    const std::scoped_lock lock{m_mutex};
+    m_bClockSync = bOn;
+}
+
+void CFakeLiveCamera::SetClock(std::optional<std::string> clock)
+{
+    const std::scoped_lock lock{m_mutex};
+    m_clock = std::move(clock);
+}
+
 void CFakeLiveCamera::SetBalanced(double red, double blue)
 {
     const std::scoped_lock lock{m_mutex};
@@ -528,6 +567,12 @@ ShootingSetup CFakeLiveCamera::GetShooting() const
 {
     const std::scoped_lock lock{m_mutex};
     return m_shooting;
+}
+
+bool CFakeLiveCamera::IsClockSyncOn() const
+{
+    const std::scoped_lock lock{m_mutex};
+    return m_bClockSync;
 }
 
 std::vector<std::string> CFakeLiveCamera::GetCalls() const

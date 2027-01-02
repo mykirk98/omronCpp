@@ -114,7 +114,28 @@ static constexpr const char* CAMERA_NODES = R"(
     <EnumEntry Name="Once"><Value>1</Value></EnumEntry>
     <EnumEntry Name="Continuous"><Value>2</Value></EnumEntry>
     <pValue>BalanceWhiteAutoRegister</pValue>
-  </Enumeration>)";
+  </Enumeration>
+  <Boolean Name="PtpEnable"><pValue>PtpEnableRegister</pValue><OnValue>1</OnValue><OffValue>0</OffValue></Boolean>
+  <Command Name="PtpDataSetLatch"><pIsAvailable>PtpEnableRegister</pIsAvailable><pValue>PtpDataSetLatchDone</pValue><CommandValue>1</CommandValue></Command>
+  <Enumeration Name="PtpStatus">
+    <pIsAvailable>PtpEnableRegister</pIsAvailable>
+    <EnumEntry Name="Initializing"><Value>1</Value></EnumEntry>
+    <EnumEntry Name="Faulty"><Value>2</Value></EnumEntry>
+    <EnumEntry Name="Disabled"><Value>3</Value></EnumEntry>
+    <EnumEntry Name="Listening"><Value>4</Value></EnumEntry>
+    <EnumEntry Name="PreMaster"><Value>5</Value></EnumEntry>
+    <EnumEntry Name="Master"><Value>6</Value></EnumEntry>
+    <EnumEntry Name="Passive"><Value>7</Value></EnumEntry>
+    <EnumEntry Name="Uncalibrated"><Value>8</Value></EnumEntry>
+    <EnumEntry Name="Slave"><Value>9</Value></EnumEntry>
+    <pValue>LatchedPtpStatusRegister</pValue>
+  </Enumeration>
+  <Integer Name="PtpGrandmasterClockID"><pIsAvailable>PtpClockIsKnown</pIsAvailable><pValue>LatchedPtpClockRegister</pValue><Representation>HexNumber</Representation></Integer>
+  <IntSwissKnife Name="PtpClockIsKnown">
+    <pVariable Name="ON">PtpEnableRegister</pVariable>
+    <pVariable Name="STATUS">LatchedPtpStatusRegister</pVariable>
+    <Formula>(ON = 1) &amp;&amp; ((STATUS = 6) || (STATUS = 9))</Formula>
+  </IntSwissKnife>)";
 
 /**
  * @brief Place in the memory of the camera that holds the value of a setting.
@@ -146,7 +167,13 @@ static const std::vector<Register> REGISTERS{
     {.pszName = "HighestFrameRateRegister", .bFloat = true, .valuesAtStart = {21.954}},
     {.pszName = "BalanceRatioSelectorRegister"},
     {.pszName = "BalanceRatioRegister", .pszSelector = "BalanceRatioSelectorRegister", .bFloat = true, .valuesAtStart = {24, 5, 99}},
-    {.pszName = "BalanceWhiteAutoRegister"}};
+    {.pszName = "BalanceWhiteAutoRegister"},
+    {.pszName = "PtpEnableRegister"},
+    {.pszName = "PtpDataSetLatchDone"},
+    {.pszName = "PtpStatusRegister", .valuesAtStart = {1}},
+    {.pszName = "PtpClockRegister"},
+    {.pszName = "LatchedPtpStatusRegister", .valuesAtStart = {1}},
+    {.pszName = "LatchedPtpClockRegister"}};
 
 static constexpr const char* LINK_COMMAND_TIMEOUT = "LinkCommandTimeout";
 static constexpr const char* LINK_COMMAND_RETRY_COUNT = "LinkCommandRetryCount";
@@ -355,6 +382,7 @@ CFakeCamera::CFakeCamera(const std::string& sSerialNumber, const std::string& sH
         ShowSelectedCamera();
     });
     SetOnWrite(GEV_DEVICE_FORCE_IP, [this] { GetSelectedCamera().m_forcedAddress = GenApi::CIntegerPtr{GetNode(GEV_DEVICE_FORCE_IP_ADDRESS)}->GetValue(); });
+    SetOnWrite("PtpDataSetLatch", [this] { LatchClock(); });
 }
 
 CFakeCamera::~CFakeCamera()
@@ -481,9 +509,16 @@ void CFakeCamera::ChangeSetting(const std::string& sName, const std::string& sVa
     pSetting->FromString(sValue.c_str());
 }
 
-void CFakeCamera::StopAnswering() noexcept
+void CFakeCamera::SetClock(const std::string& sStatus, uint64_t clockID)
 {
-    m_bAnswering = false;
+    const GenApi::CEnumerationPtr pStatus{m_ownNodes._GetNode("PtpStatus")};
+    ChangeSetting("PtpStatusRegister", std::to_string(GenApi::CEnumEntryPtr{pStatus->GetEntryByName(sStatus.c_str())}->GetValue()));
+    ChangeSetting("PtpClockRegister", std::to_string(clockID));
+}
+
+void CFakeCamera::StopAnswering(int iAnswersLeft) noexcept
+{
+    m_answersLeft = iAnswersLeft;
 }
 
 std::chrono::duration<double> CFakeCamera::GetTimeWaited() const noexcept
@@ -574,10 +609,32 @@ void CFakeCamera::SwitchOn(const std::optional<std::string>& missingNode)
     m_ownNodes._Connect(m_pOwnAccess.get());
 }
 
+void CFakeCamera::LatchClock()
+{
+    m_ownNodes._InvalidateNodes();
+    // GenApi also calls this when the computer only forgets what it has read.
+    if (GenApi::CIntegerPtr{m_ownNodes._GetNode("PtpDataSetLatchDone")}->GetValue() == 0)
+    {
+        return;
+    }
+
+    for (const std::string sName : {"PtpStatusRegister", "PtpClockRegister"})
+    {
+        const GenApi::CValuePtr pNow{m_ownNodes._GetNode(sName.c_str())};
+        ChangeSetting("Latched" + sName, pNow->ToString().c_str());
+    }
+    ChangeSetting("PtpDataSetLatchDone", "0");
+}
+
 void CFakeCamera::Answer()
 {
-    if (m_bAnswering)
+    if (!m_answersLeft)
     {
+        return;
+    }
+    if (*m_answersLeft > 0)
+    {
+        --*m_answersLeft;
         return;
     }
     const std::chrono::duration<double, std::micro> timeout{GenApi::CFloatPtr{GetNode(LINK_COMMAND_TIMEOUT)}->GetValue()};

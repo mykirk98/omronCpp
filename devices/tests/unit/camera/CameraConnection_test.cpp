@@ -13,6 +13,7 @@
 #include <memory>
 #include <mutex>
 #include <numeric>
+#include <optional>
 #include <ostream>
 #include <stop_token>
 #include <string>
@@ -39,6 +40,8 @@ using testing::Contains;
 using testing::Each;
 using testing::HasSubstr;
 using testing::IsEmpty;
+using testing::Not;
+using testing::Optional;
 using testing::SizeIs;
 using testing::StartsWith;
 
@@ -657,6 +660,115 @@ TEST_F(CConnectedCameraTest, shouldReportTriggerThatCameraRejects)
     ExpectFailed(m_pConnection->WriteTrigger({.sMode = TRIGGER_MODE_ON, .sSource = "Nowhere"}), CameraFailureKind::Failed, "Cannot set TriggerSource to Nowhere");
 }
 
+TEST_F(CConnectedCameraTest, shouldSwitchClockSyncOnAndOff)
+{
+    EXPECT_EQ(m_pConnection->ReadClockSync(), false);
+
+    ASSERT_TRUE(m_pConnection->WriteClockSync(true));
+    EXPECT_EQ(m_camera.GetSetting("PtpEnable"), "1");
+    EXPECT_EQ(m_pConnection->ReadClockSync(), true);
+
+    ASSERT_TRUE(m_pConnection->WriteClockSync(false));
+    EXPECT_EQ(m_camera.GetSetting("PtpEnable"), "0");
+    EXPECT_EQ(m_pConnection->ReadClockSync(), false);
+}
+
+TEST_F(CConnectedCameraTest, shouldReportClockSyncThatCameraRejects)
+{
+    m_camera.LockSetting("PtpEnable");
+
+    ExpectFailed(m_pConnection->WriteClockSync(true), CameraFailureKind::Failed, "PtpEnable");
+}
+
+TEST_F(CConnectedCameraTest, shouldNameNoClockWhileClockSyncIsOff)
+{
+    m_camera.SetClock("Master", 7);
+
+    const std::expected<std::optional<std::string>, CameraFailure> clock = m_pConnection->ReadClock();
+
+    ASSERT_TRUE(clock) << clock.error().sCause;
+    EXPECT_EQ(*clock, std::nullopt);
+}
+
+/**
+ * @brief Fixture with a camera that matches its clock to those of others.
+ */
+class CClockSyncTest : public CConnectedCameraTest
+{
+protected:
+    // Numbers of real clocks need more bits than a floating-point number has for them.
+    static constexpr uint64_t CLOCK = 0x0011'22FF'FE33'4455;
+    static constexpr uint64_t OTHER_CLOCK = CLOCK + 1;
+
+    void SetUp() override
+    {
+        CConnectedCameraTest::SetUp();
+        ASSERT_TRUE(m_pConnection->WriteClockSync(true));
+    }
+
+    /**
+     * @brief Read the clock that the camera follows.
+     * @return Name of the clock, or nothing when the camera follows none or does not tell
+     */
+    std::optional<std::string> ReadClock() const
+    {
+        const std::expected<std::optional<std::string>, CameraFailure> clock = m_pConnection->ReadClock();
+        EXPECT_TRUE(clock) << clock.error().sCause;
+        return clock.value_or(std::nullopt);
+    }
+};
+
+TEST_F(CClockSyncTest, shouldNameSameClockForAllThatFollowIt)
+{
+    m_camera.SetClock("Master", CLOCK);
+    const std::optional<std::string> clockOfMaster = ReadClock();
+    m_camera.SetClock("Slave", CLOCK);
+    const std::optional<std::string> clockOfSlave = ReadClock();
+    m_camera.SetClock("Slave", OTHER_CLOCK);
+    const std::optional<std::string> otherClock = ReadClock();
+
+    EXPECT_THAT(clockOfMaster, Optional(Not(IsEmpty())));
+    EXPECT_EQ(clockOfSlave, clockOfMaster);
+    EXPECT_THAT(otherClock, Optional(Not(IsEmpty())));
+    EXPECT_NE(otherClock, clockOfMaster);
+}
+
+TEST_F(CClockSyncTest, shouldNameNoClockUntilCameraFollowsOne)
+{
+    EXPECT_EQ(ReadClock(), std::nullopt);
+    for (const std::string sStatus : {"Listening", "PreMaster", "Uncalibrated"})
+    {
+        m_camera.SetClock(sStatus, CLOCK);
+        EXPECT_EQ(ReadClock(), std::nullopt) << sStatus;
+    }
+
+    m_camera.SetClock("Slave", CLOCK);
+    EXPECT_NE(ReadClock(), std::nullopt);
+
+    m_camera.SetClock("Listening", CLOCK);
+    EXPECT_EQ(ReadClock(), std::nullopt);
+}
+
+/**
+ * @brief Fixture whose parameter is how often the camera still answers before its cable is pulled out.
+ */
+class CInterruptedClockTest : public CClockSyncTest, public testing::WithParamInterface<int>
+{
+};
+
+TEST_P(CInterruptedClockTest, shouldGiveUpWithinOneSecond)
+{
+    m_camera.SetClock("Slave", CLOCK);
+    m_camera.StopAnswering(GetParam());
+
+    ExpectFailed(m_pConnection->ReadClock(), CameraFailureKind::TimedOut, "The camera does not answer.");
+
+    EXPECT_LT(m_camera.GetTimeWaited(), std::chrono::seconds{1});
+}
+
+// It takes four answers to name a clock. The test of all calls below leaves out even the first.
+INSTANTIATE_TEST_SUITE_P(EachAnswer, CInterruptedClockTest, testing::Range(1, 4));
+
 TEST_F(CConnectedCameraTest, shouldHaveLostNoImageBeforeFirstStart)
 {
     ExpectLost(0);
@@ -753,6 +865,9 @@ INSTANTIATE_TEST_SUITE_P(EachCall, CSilentCameraTest,
                                          CameraCall{"StopWhiteBalance", [](CCameraConnection& connection) { return connection.StopWhiteBalance(); }},
                                          CameraCall{"ReadTrigger", [](CCameraConnection& connection) { return DropValue(connection.ReadTrigger()); }},
                                          CameraCall{"WriteTrigger", [](CCameraConnection& connection) { return connection.WriteTrigger({.sMode = TRIGGER_MODE_OFF, .sSource = "Line0"}); }},
+                                         CameraCall{"ReadClockSync", [](CCameraConnection& connection) { return DropValue(connection.ReadClockSync()); }},
+                                         CameraCall{"WriteClockSync", [](CCameraConnection& connection) { return connection.WriteClockSync(true); }},
+                                         CameraCall{"ReadClock", [](CCameraConnection& connection) { return DropValue(connection.ReadClock()); }},
                                          CameraCall{"StartContinuous", [](CCameraConnection& connection) { return connection.Start(CaptureMode::Continuous, [](const GrabbedFrame&) {}); }},
                                          CameraCall{"StartOnRequest", [](CCameraConnection& connection) { return connection.Start(CaptureMode::OnRequest, {}); }}),
                          [](const testing::TestParamInfo<CameraCall>& info) { return info.param.sName; });

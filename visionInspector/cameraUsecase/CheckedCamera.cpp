@@ -8,6 +8,7 @@
 #include <expected>
 #include <format>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -49,6 +50,12 @@ static std::expected<void, CameraError> ReadShooting(ILiveCamera& camera, Shooti
     return camera.ReadShooting().transform([&shooting](const ShootingSetup& setup) { shooting = setup; });
 }
 
+/** @brief Replace whether the camera matches its clock by what it tells, or leave it when it does not tell. */
+static std::expected<void, CameraError> ReadClockSync(ILiveCamera& camera, bool& bClockSync)
+{
+    return camera.ReadClockSync().transform([&bClockSync](bool bOn) { bClockSync = bOn; });
+}
+
 /** @brief Replace each value by what the camera tells, up to the first one that it does not tell. */
 static std::expected<void, CameraError> ReadSettings(ILiveCamera& camera, CameraSettings& settings)
 {
@@ -73,6 +80,13 @@ static bool IsSilent(const std::expected<Value, CameraError>& result) noexcept
     return !result && result.error().kind == CameraErrorKind::TimedOut;
 }
 
+/** @brief Do the next thing with the camera, also when it refused the last one, but nothing more when it did not answer. */
+template <typename Action>
+static std::expected<void, CameraError> UnlessSilent(const std::expected<void, CameraError>& last, Action action)
+{
+    return IsSilent(last) ? last : action();
+}
+
 CCheckedCamera::CCheckedCamera(CameraDescriptor camera, std::unique_ptr<ILiveCamera> pCamera, const CameraObservers& observers, ILogger& logger, Values values)
     : m_camera{std::move(camera)},
       m_observers{observers},
@@ -92,7 +106,9 @@ std::expected<std::unique_ptr<CCheckedCamera>, CameraError> CCheckedCamera::Crea
         values.settings.balance.emplace();
     }
 
-    const std::expected<void, CameraError> read = ReadShooting(*pCamera, values.shooting).and_then([&] { return ReadSettings(*pCamera, values.settings); });
+    const std::expected<void, CameraError> read = ReadShooting(*pCamera, values.shooting)
+                                                      .and_then([&] { return ReadClockSync(*pCamera, values.bClockSync); })
+                                                      .and_then([&] { return ReadSettings(*pCamera, values.settings); });
     if (!read)
     {
         return std::unexpected{read.error()};
@@ -170,6 +186,16 @@ std::expected<void, CameraError> CCheckedCamera::Shoot(ShootingMode mode)
     LogShooting(before);
     // The camera shoots, also when it does not say how.
     return IsSilent(read) ? read : std::expected<void, CameraError>{};
+}
+
+std::expected<void, CameraError> CCheckedCamera::SyncClock()
+{
+    return m_current.bClockSync ? std::expected<void, CameraError>{} : WriteClockSync(true);
+}
+
+std::optional<std::string> CCheckedCamera::ReadClock()
+{
+    return m_pCamera->ReadClock().value_or(std::nullopt);
 }
 
 std::expected<void, CameraError> CCheckedCamera::RequestImage()
@@ -295,24 +321,10 @@ bool CCheckedCamera::Restore()
         return false;
     }
 
-    const std::expected<void, CameraError> shooting = m_pCamera->RestoreShooting(m_initial.shooting);
-    if (shooting)
-    {
-        LogShooting(std::exchange(m_current.shooting, m_initial.shooting));
-    }
-    if (IsSilent(shooting))
-    {
-        return false;
-    }
-
-    if (m_frameRateChangedBy != ChangedBy::Program)
-    {
-        return stopped && shooting;
-    }
-
-    // A person may have set an exposure time that is too long for the first frame rate. Without the program, the camera would have lowered it that far on its own.
-    const double frameRate = std::min(m_initial.settings.frameRate.value, m_current.settings.frameRate.maximum);
-    return WriteBack(CameraSetting::FrameRate, frameRate) && stopped && shooting;
+    const std::expected<void, CameraError> shooting = RestoreShooting();
+    const std::expected<void, CameraError> clockSync = UnlessSilent(shooting, [this] { return RestoreClockSync(); });
+    const std::expected<void, CameraError> frameRate = UnlessSilent(clockSync, [this] { return RestoreFrameRate(); });
+    return stopped && shooting && clockSync && frameRate;
 }
 
 std::unique_ptr<ILiveCamera> CCheckedCamera::Detach()
@@ -325,7 +337,7 @@ std::unique_ptr<ILiveCamera> CCheckedCamera::Detach()
     return std::move(m_pCamera);
 }
 
-std::vector<CameraSetting> CCheckedCamera::Reattach(std::unique_ptr<ILiveCamera> pCamera)
+NotResent CCheckedCamera::Reattach(std::unique_ptr<ILiveCamera> pCamera)
 {
     m_pCamera = std::move(pCamera);
     m_format = m_pCamera->GetFormat();
@@ -334,49 +346,41 @@ std::vector<CameraSetting> CCheckedCamera::Reattach(std::unique_ptr<ILiveCamera>
 
     // A copy, because what the new connection tells replaces the values.
     const CameraSettings wanted = m_current.settings;
-    std::vector<CameraSetting> notTaken = SendAgain(wanted);
+    NotResent notResent = SendAgain(wanted);
     Notify();
-    return notTaken;
+    return notResent;
 }
 
-std::vector<CameraSetting> CCheckedCamera::SendAgain(const CameraSettings& wanted)
+NotResent CCheckedCamera::SendAgain(const CameraSettings& wanted)
 {
     // A camera that kept its power refuses values for the white balance as long as it adjusts it.
     std::expected<void, CameraError> result = StopAdjusting();
-    if (!IsSilent(result))
-    {
-        // A camera that was without power has other values now, which the log tells as those from before the change.
-        result = ReadShooting(*m_pCamera, m_current.shooting).and_then([this] { return ReadSettings(*m_pCamera, m_current.settings); });
-    }
+    // A camera that was without power has other values now, which the log tells as those from before the change.
+    result = UnlessSilent(result, [this] { return ReadShooting(*m_pCamera, m_current.shooting).and_then([this] { return ReadSettings(*m_pCamera, m_current.settings); }); });
 
-    std::vector<CameraSetting> notTaken;
+    NotResent notResent;
     for (const CameraSetting setting : ListSettings(wanted))
     {
-        if (!IsSilent(result))
-        {
-            result = WriteBack(setting, tuning::FindValue(wanted, setting)->value);
-        }
+        result = UnlessSilent(result, [&] { return WriteBack(setting, tuning::FindValue(wanted, setting)->value); });
         if (!result)
         {
-            notTaken.push_back(setting);
+            notResent.settings.push_back(setting);
         }
     }
 
-    if (!IsSilent(result))
-    {
-        result = Shoot(ShootingMode::Continuous);
-    }
-    if (!IsSilent(result))
-    {
-        result = ReadSettings(*m_pCamera, m_current.settings);
-    }
+    result = UnlessSilent(result, [this] { return SyncClockAgain(); });
+    notResent.bClockSync = !result;
+
+    result = UnlessSilent(result, [this] { return Shoot(ShootingMode::Continuous); });
+    result = UnlessSilent(result, [this] { return ReadSettings(*m_pCamera, m_current.settings); });
+    notResent.used = m_current.settings;
     if (IsSilent(result))
     {
         // The connection is about to be lost again, and the next one needs the same values.
         m_current.settings = wanted;
     }
 
-    return notTaken;
+    return notResent;
 }
 
 std::expected<void, CameraError> CCheckedCamera::Write(CameraSetting setting, double value, ChangedBy by)
@@ -408,6 +412,54 @@ std::expected<void, CameraError> CCheckedCamera::WriteBack(CameraSetting setting
     }
 
     return result;
+}
+
+std::expected<void, CameraError> CCheckedCamera::SyncClockAgain()
+{
+    // A camera that was without power does not match its clock any more, but one that only lost its cable still does.
+    const std::expected<void, CameraError> read = ReadClockSync(*m_pCamera, m_current.bClockSync);
+    if (!read)
+    {
+        return read;
+    }
+
+    m_bMaySyncClock = m_current.bClockSync;
+    return SyncClock();
+}
+
+std::expected<void, CameraError> CCheckedCamera::WriteClockSync(bool bOn)
+{
+    std::expected<void, CameraError> result = m_pCamera->WriteClockSync(bOn);
+    if (result)
+    {
+        LogChange(tuning::CLOCK_SYNC_KEY, std::format("{}", m_current.bClockSync), std::format("{}", bOn), ChangedBy::Program);
+        m_current.bClockSync = bOn;
+    }
+
+    // Without an answer the camera may have begun all the same.
+    m_bMaySyncClock = result ? bOn : m_bMaySyncClock || IsSilent(result);
+    return result;
+}
+
+std::expected<void, CameraError> CCheckedCamera::RestoreShooting()
+{
+    return m_pCamera->RestoreShooting(m_initial.shooting).transform([this] { LogShooting(std::exchange(m_current.shooting, m_initial.shooting)); });
+}
+
+std::expected<void, CameraError> CCheckedCamera::RestoreClockSync()
+{
+    return m_initial.bClockSync || !m_bMaySyncClock ? std::expected<void, CameraError>{} : WriteClockSync(false);
+}
+
+std::expected<void, CameraError> CCheckedCamera::RestoreFrameRate()
+{
+    if (m_frameRateChangedBy != ChangedBy::Program)
+    {
+        return {};
+    }
+
+    // A person may have set an exposure time that is too long for the first frame rate. Without the program, the camera would have lowered it that far on its own.
+    return WriteBack(CameraSetting::FrameRate, std::min(m_initial.settings.frameRate.value, m_current.settings.frameRate.maximum));
 }
 
 std::expected<void, CameraError> CCheckedCamera::StopAdjusting()

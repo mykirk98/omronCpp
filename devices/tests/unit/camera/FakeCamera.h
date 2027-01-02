@@ -176,7 +176,7 @@ public:
     void SetOnImageRead(std::function<void()> onImageRead);
 
     /**
-     * @brief Run code whenever a setting is written or a command is executed, such as code that requests a stop or delivers an image.
+     * @brief Run code whenever a setting is written or a command is executed, such as code that requests a stop or delivers an image, and for the camera also when the computer forgets the values that it has read.
      * @param sName Name of the node of the network interface or of the camera
      * @param onWrite Runs on the thread that writes, after the node has its new value
      */
@@ -247,9 +247,17 @@ public:
     void ChangeSetting(const std::string& sName, const std::string& sValue);
 
     /**
-     * @brief Leave everything that the camera is asked or told from now on unanswered, as after its cable was pulled out, which the SDK reports as a communication error.
+     * @brief Let the camera get on with matching its clock to those of others, which a computer can read while `PtpEnable` is on, and only as it was at the last `PtpDataSetLatch`.
+     * @param sStatus How far the camera is in its own words, `Initializing` at first; only a `Master` and a `Slave` tell their clock
+     * @param clockID Number of the clock that the camera follows, which is its own when it is the `Master`
      */
-    void StopAnswering() noexcept;
+    void SetClock(const std::string& sStatus, uint64_t clockID);
+
+    /**
+     * @brief Leave everything that the camera is asked or told from now on unanswered, as after its cable was pulled out, which the SDK reports as a communication error.
+     * @param iAnswersLeft How often the camera still answers before that, to pull the cable out in the middle of something
+     */
+    void StopAnswering(int iAnswersLeft = 0) noexcept;
 
     /**
      * @brief Get how long a computer would have waited for the answers that did not come.
@@ -318,6 +326,7 @@ private:
 
     GenApi::CNodePtr GetNode(const std::string& sName) const;
     void SwitchOn(const std::optional<std::string>& missingNode);
+    void LatchClock();
     void Answer();
     CPortCall UseInterface() const;
     void ConnectInterfaceMocks();
@@ -367,7 +376,7 @@ private:
     std::atomic<bool> m_bPluggedIn{true};
     std::atomic<bool> m_bListed{true}; // Whether the last search found the camera
     std::atomic<STGENTL_NAMESPACE::DEVICE_ACCESS_STATUS> m_accessStatus{STGENTL_NAMESPACE::DEVICE_ACCESS_STATUS_READWRITE};
-    bool m_bAnswering{true};
+    std::optional<int> m_answersLeft; // Nothing while the camera answers everything
     std::chrono::duration<double> m_timeWaited{0};
     std::atomic<bool> m_bConnected{false};
     int m_iConnectionCount{0};

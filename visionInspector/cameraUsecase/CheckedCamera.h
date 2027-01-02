@@ -42,6 +42,16 @@ enum class BalanceProgress
 };
 
 /**
+ * @brief What a camera did not get again after its connection was lost.
+ */
+struct NotResent
+{
+    std::vector<CameraSetting> settings; ///< Settings that it did not take, which a person gets to know
+    CameraSettings used;                 ///< Values that it told last, which are still those from before the loss when it has not answered since
+    bool bClockSync = false;             ///< It does not match its clock to those of others again, or did not answer about it, which only the log tells
+};
+
+/**
  * @brief A camera that a person checked in the list, also while its connection is lost, with the values it had before the program changed them. One thread at a time may use it, except for what `GetFeed` gives.
  */
 class CCheckedCamera final
@@ -101,6 +111,18 @@ public:
     [[nodiscard]] std::expected<void, CameraError> Shoot(ShootingMode mode);
 
     /**
+     * @brief Let the camera match its clock to those of others, on behalf of the program, unless it did that already when it was connected.
+     * @return Nothing, or why the camera could not be told, in which case `Restore` still ends it if the camera may have begun without an answer.
+     */
+    [[nodiscard]] std::expected<void, CameraError> SyncClock();
+
+    /**
+     * @brief Ask the camera which clock it follows, which it can change on its own at any time.
+     * @return Name of the clock, equal for all cameras that follow it, or nothing when the camera follows none yet, does not match its clock or does not tell.
+     */
+    [[nodiscard]] std::optional<std::string> ReadClock();
+
+    /**
      * @brief Ask a camera that shoots `OnRequest` for one image and drop every image that came before.
      * @return Nothing, or why the camera could not be asked.
      */
@@ -146,7 +168,7 @@ public:
     void ResetLostCount(std::chrono::steady_clock::time_point now);
 
     /**
-     * @brief Give the camera back what the program changed before it is disconnected: when it captures, and the frame rate unless a person changed that too. A camera that stops answering gets nothing more.
+     * @brief Give the camera back what the program changed before it is disconnected: when it captures, whether it matches its clock, and the frame rate unless a person changed that too. A camera that stops answering gets nothing more.
      * @return `false` when anything could not be given back, as always while the connection is lost.
      */
     [[nodiscard]] bool Restore();
@@ -158,17 +180,18 @@ public:
     [[nodiscard]] std::unique_ptr<ILiveCamera> Detach();
 
     /**
-     * @brief Go on with a new connection to the same camera: send the values from before the loss again, shoot `Continuous` and count lost images from zero. What `Restore` gives back stays as it was.
+     * @brief Go on with a new connection to the same camera: send the values from before the loss again, let it match its clock, shoot `Continuous` and count lost images from zero. What `Restore` gives back stays as it was.
      * @param pCamera New connection to the camera.
-     * @return Settings that the camera did not take again.
+     * @return What the camera did not get again, which is all that was left when it stopped answering.
      */
-    [[nodiscard]] std::vector<CameraSetting> Reattach(std::unique_ptr<ILiveCamera> pCamera);
+    [[nodiscard]] NotResent Reattach(std::unique_ptr<ILiveCamera> pCamera);
 
 private:
     /** @brief What the program reads from the camera and may change. */
     struct Values
     {
         ShootingSetup shooting;  ///< When the camera captures
+        bool bClockSync = false; ///< Whether it matches its clock to those of others
         CameraSettings settings; ///< Values that a person can change too
     };
 
@@ -187,8 +210,23 @@ private:
     /** @brief Send a value that the camera had before on behalf of the program, and log it. */
     [[nodiscard]] std::expected<void, CameraError> WriteBack(CameraSetting setting, double value);
 
-    /** @brief Send the values from before a loss to the new connection, shoot `Continuous` and tell which settings the camera did not take. */
-    [[nodiscard]] std::vector<CameraSetting> SendAgain(const CameraSettings& wanted);
+    /** @brief Send the values from before a loss to the new connection, let the camera match its clock, shoot `Continuous` and tell what the camera did not get. */
+    [[nodiscard]] NotResent SendAgain(const CameraSettings& wanted);
+
+    /** @brief See whether the camera that came back still matches its clock, and let it do so if not. */
+    [[nodiscard]] std::expected<void, CameraError> SyncClockAgain();
+
+    /** @brief Let the camera match its clock to those of others or not on behalf of the program, and log it. */
+    [[nodiscard]] std::expected<void, CameraError> WriteClockSync(bool bOn);
+
+    /** @brief Let the camera capture as it did before the program changed that. */
+    [[nodiscard]] std::expected<void, CameraError> RestoreShooting();
+
+    /** @brief End the matching of the clock if the program began it. */
+    [[nodiscard]] std::expected<void, CameraError> RestoreClockSync();
+
+    /** @brief Give the camera its first frame rate back if the program changed it and no person did after that. */
+    [[nodiscard]] std::expected<void, CameraError> RestoreFrameRate();
 
     /** @brief Make sure that the camera does not adjust its white balance. */
     [[nodiscard]] std::expected<void, CameraError> StopAdjusting();
@@ -219,6 +257,7 @@ private:
     std::optional<ChangedBy> m_frameRateChangedBy; // Nothing while the camera has its initial frame rate. A person counts more than the program.
     std::optional<Balance> m_balance;              // Nothing unless a person waits for the white balance.
     bool m_bMayAdjustBalance = false;              // The camera itself, until it answers that it does not. True also when nobody waits any more.
+    bool m_bMaySyncClock = m_current.bClockSync;   // The camera itself, until it answers that it does not.
     uint64_t m_lostCount = 0;                      // Since the camera was connected, as read last.
     uint64_t m_lostCountAtReset = 0;
     // Nothing before the first reset. What shows within LATE_LOSS_TIME after it is part of m_lostCountAtReset.

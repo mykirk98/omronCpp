@@ -108,6 +108,9 @@ public:
     MOCK_METHOD((std::expected<void, CameraError>), StopWhiteBalance, (), (override));
     MOCK_METHOD((std::expected<ShootingSetup, CameraError>), ReadShooting, (), (override));
     MOCK_METHOD((std::expected<void, CameraError>), RestoreShooting, (const ShootingSetup& setup), (override));
+    MOCK_METHOD((std::expected<bool, CameraError>), ReadClockSync, (), (override));
+    MOCK_METHOD((std::expected<void, CameraError>), WriteClockSync, (bool bOn), (override));
+    MOCK_METHOD((std::expected<std::optional<std::string>, CameraError>), ReadClock, (), (override));
     MOCK_METHOD((std::expected<void, CameraError>), Shoot, (ShootingMode mode, FrameHandler onFrame), (override));
     MOCK_METHOD((std::expected<void, CameraError>), RequestImage, (), (override));
     MOCK_METHOD((std::expected<CameraFrame, CameraError>), WaitForImage, (milliseconds timeout), (override));

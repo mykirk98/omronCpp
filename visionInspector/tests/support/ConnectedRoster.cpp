@@ -116,10 +116,10 @@ std::expected<std::unique_ptr<CCheckedCamera>, CameraError> CConnectedRoster::Tr
     return m_network.Open(camera, CONNECT_TIMEOUT, std::move(stopToken))
         .and_then([this, &camera](std::unique_ptr<ILiveCamera> pConnection) { return CCheckedCamera::Create(camera, std::move(pConnection), GetCameraObservers(), m_logger); })
         .and_then([](std::unique_ptr<CCheckedCamera> pCamera) -> std::expected<std::unique_ptr<CCheckedCamera>, CameraError> {
-            const std::expected<void, CameraError> shooting = pCamera->Shoot(ShootingMode::Continuous);
-            if (!shooting)
+            const std::expected<void, CameraError> started = pCamera->SyncClock().and_then([&pCamera] { return pCamera->Shoot(ShootingMode::Continuous); });
+            if (!started)
             {
-                return std::unexpected{shooting.error()};
+                return std::unexpected{started.error()};
             }
 
             return pCamera;

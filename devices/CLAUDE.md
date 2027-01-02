@@ -36,7 +36,7 @@ A file is named after its class without the `C` prefix: `CLightManager` is in `L
 | `CGigECamera` | Wraps a single camera: `Initialize` connects and makes it wait for software triggers, `Connect` leaves the trigger alone; hands frames to the queue or to a function |
 | `CCameraHub` | Runs the SDK for all cameras of the program: `Find` lists the cameras of every network, with the ports (network adapters) that found them and whether another program uses them, and `Open` connects to one by its serial number. Any thread may call them. Must outlive its connections. For code outside `devices/`, so its headers include none of the SDK |
 | `net::ReadLinkSpeed` (`LinkSpeed.h`) | Asks macOS how fast the network adapter with an address is, and sends nothing to the network |
-| `CCameraConnection` | One camera that `CCameraHub::Open` connected to, with none of its settings changed but the IP address. `Start` makes it capture continuously, handing every image to a function, or on request, one image for each `Trigger`. Also reads and writes exposure time, gain, frame rate and white balance (`CameraValue.h`), reads the trigger and puts it back, and tells how many images got lost on their way. Images come as `GrabbedFrame` with a `cv::Mat`. When the camera does not answer, which the SDK reports as a communication error (`GC_ERR_IO`) or a timeout, the functions that read or write a value, the white balance or the trigger, and `Trigger`, fail with `TimedOut` within a second. Also for code outside `devices/`, without the SDK in its headers |
+| `CCameraConnection` | One camera that `CCameraHub::Open` connected to, with none of its settings changed but the IP address. `Start` makes it capture continuously, handing every image to a function, or on request, one image for each `Trigger`. Also reads and writes exposure time, gain, frame rate and white balance (`CameraValue.h`), reads the trigger and puts it back, makes the camera match its clock to those of others and names the clock that it follows, and tells how many images got lost on their way. Images come as `GrabbedFrame` with a `cv::Mat`. When the camera does not answer, which the SDK reports as a communication error (`GC_ERR_IO`) or a timeout, the functions that read or write a value, the white balance, the trigger or the clock, and `Trigger`, fail with `TimedOut` within a second. Also for code outside `devices/`, without the SDK in its headers |
 | `CThreadSafeQueue<T>` | Mutex + condition-variable queue used between capture threads and the saver pool |
 | `CImageSaverThreadPool` | Fixed thread pool that dequeues `FrameData` and saves to disk |
 | `CImageProcess` | 프레임 정보 출력, 포맷 변환, 다중 포맷 저장 등 이미지 처리 유틸리티 |
@@ -69,6 +69,11 @@ Real cameras that another program controlled were `READONLY` for the SDK, so `Fi
 The camera numbers its images anew with each start, and begins again after its highest number. Images missing right before such a new beginning, or before the first image after it, are not counted.
 An image that arrives but is dropped by our own code is not lost.
 The SDK has its own count, `StreamLostFrameCount`, but on real cameras it stayed at 0 while the network port was overloaded.
+
+**Clocks of the cameras:**
+`CCameraConnection::WriteClockSync` switches `PtpEnable`. Cameras that can reach each other then agree on one clock, and a camera writes the time of that clock on its images.
+`ReadClock` executes `PtpDataSetLatch`, because `PtpStatus` and the settings beside it only tell what was true at that command, and gives the text of `PtpGrandmasterClockID` while the status is `Master` or `Slave`. Equal texts mean the same clock.
+Four real cameras needed about 22 seconds: about 10 without a clock, then a few in which each of several took its own for the common one. They were only ever switched on while they sent no images. With `PtpEnable` off, the settings beside it were not available. That was only seen through a connection that may not change anything, so either can be the reason, and `ReadClock` does not touch them then.
 
 **Logging:**
 The camera code writes to the `spdlog::logger` that it is given. `app/main.cpp` creates one whose messages another

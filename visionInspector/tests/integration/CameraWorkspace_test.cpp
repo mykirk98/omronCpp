@@ -345,6 +345,7 @@ protected:
         CFakeCameraNetwork untouched;
         CFakeLiveCamera& camera = m_network.GetCamera(sSerialNumber);
         camera.SetShooting(untouched.GetCamera(sSerialNumber).GetShooting());
+        camera.SetClockSync(untouched.GetCamera(sSerialNumber).IsClockSyncOn());
         for (const CameraSetting setting : {CameraSetting::Exposure, CameraSetting::Gain, CameraSetting::FrameRate, CameraSetting::BalanceRed, CameraSetting::BalanceBlue})
         {
             camera.SetValue(setting, untouched.GetCamera(sSerialNumber).GetValue(setting));
@@ -363,12 +364,12 @@ protected:
         EXPECT_THAT(m_program->ListCameras(CameraStatus::Lost), IsEmpty());
     }
 
-    /** @brief Write down when a camera captures and what its values are. */
+    /** @brief Write down when a camera captures, whether it matches its clock and what its values are. */
     [[nodiscard]] std::string Describe(const std::string& sSerialNumber)
     {
         const CFakeLiveCamera& camera = m_network.GetCamera(sSerialNumber);
         const auto getValue = [&camera](CameraSetting setting) { return camera.GetValue(setting).value; };
-        return std::format("{} {}, {} ms, {} dB, {} per second, red {}, blue {}", camera.GetShooting().sMode, camera.GetShooting().sSignalSource,
+        return std::format("{} {}, clock sync {}, {} ms, {} dB, {} per second, red {}, blue {}", camera.GetShooting().sMode, camera.GetShooting().sSignalSource, camera.IsClockSyncOn() ? "on" : "off",
                            getValue(CameraSetting::Exposure), getValue(CameraSetting::Gain), getValue(CameraSetting::FrameRate), getValue(CameraSetting::BalanceRed), getValue(CameraSetting::BalanceBlue));
     }
 
@@ -459,6 +460,7 @@ TEST_F(CCameraWorkspaceTest, shouldGoOnWithALostCameraAsBeforeTheLoss)
 TEST_F(CCameraWorkspaceTest, shouldLeaveTheCamerasAsTheyWereExceptForWhatAPersonChanged)
 {
     m_network.GetCamera("SERIAL6").SetShooting({.sMode = "Off", .sSignalSource = "Line1"});
+    m_network.GetCamera("SERIAL7").SetClockSync(true);
     std::map<std::string, std::string> expected = DescribeAll();
     m_program->Connect(CHECKED);
     m_program->PassTime(A_WHILE, CHECKED);
@@ -472,8 +474,8 @@ TEST_F(CCameraWorkspaceTest, shouldLeaveTheCamerasAsTheyWereExceptForWhatAPerson
     m_program->GetTuning().Set("SERIAL3", CameraSetting::FrameRate, 5.0, m_program->GetNow());
     m_program->Disconnect(CHECKED);
 
-    expected["SERIAL1"] = "On Line0, 10 ms, 6 dB, 70.78 per second, red 24, blue 94";
-    expected["SERIAL3"] = "On Line0, 12.5 ms, 0 dB, 5 per second, red 24, blue 94";
+    expected["SERIAL1"] = "On Line0, clock sync off, 10 ms, 6 dB, 70.78 per second, red 24, blue 94";
+    expected["SERIAL3"] = "On Line0, clock sync off, 12.5 ms, 0 dB, 5 per second, red 24, blue 94";
     EXPECT_EQ(DescribeAll(), expected);
     EXPECT_THAT(m_program->ListCameras(CameraStatus::Found), SizeIs(9));
     for (const std::string sSerialNumber : {"SERIAL5", "SERIAL8", "SERIAL9"})
@@ -585,6 +587,7 @@ TEST_F(CCameraWorkspaceTest, shouldLogWhatHappensWithACameraInItsOrder)
     m_program->Disconnect({"SERIAL3"});
 
     EXPECT_THAT(m_program->GetLogLines(), ElementsAre("[info] cameras_found count=9",
+                                                      "[info] camera_value_changed camera=5MP_1 name=clock_sync from=false to=true by=program",
                                                       "[info] camera_value_changed camera=5MP_1 name=shooting_mode from=\"On Line0\" to=\"Off Line0\" by=program",
                                                       "[info] camera_value_changed camera=5MP_1 name=frames_per_second from=21.95 to=3 by=program",
                                                       "[info] camera_connected camera=5MP_1",
@@ -596,6 +599,7 @@ TEST_F(CCameraWorkspaceTest, shouldLogWhatHappensWithACameraInItsOrder)
                                                       "[info] camera_value_changed camera=5MP_1 name=exposure_ms from=20 to=12.5 by=user",
                                                       "[info] preset_loaded preset=bright camera=5MP_1",
                                                       "[info] camera_value_changed camera=5MP_1 name=shooting_mode from=\"Off Line0\" to=\"On Line0\" by=program",
+                                                      "[info] camera_value_changed camera=5MP_1 name=clock_sync from=true to=false by=program",
                                                       "[info] camera_disconnected camera=5MP_1"));
 }
 

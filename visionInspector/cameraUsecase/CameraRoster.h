@@ -16,7 +16,6 @@
 
 #include "CameraDescriptor.h"
 #include "CameraRow.h"
-#include "CameraSettings.h"
 #include "CheckedCamera.h"
 #include "ILiveCamera.h"
 #include "NetworkSurvey.h"
@@ -159,13 +158,13 @@ public:
     void Refuse(const std::string& sSerialNumber);
 
     /**
-     * @brief End a `ReconnectTask` that worked: the camera gets the values from before the loss again and is `Connected`.
+     * @brief End a `ReconnectTask` that worked: the camera gets what it had before the loss again and is `Connected`.
      * @param sSerialNumber Serial number of the camera.
      * @param pCamera New connection to the camera, never null.
      * @param now Time from which its images are expected, which is that of this call and not that of the task.
-     * @return Settings that the camera did not take again, or nothing when its check was removed meanwhile, in which case the new connection has ended or ends with a `CloseTask`.
+     * @return What the camera did not get again, or nothing when its check was removed meanwhile, in which case the new connection has ended or ends with a `CloseTask`.
      */
-    [[nodiscard]] std::optional<std::vector<CameraSetting>> Readmit(const std::string& sSerialNumber, std::unique_ptr<ILiveCamera> pCamera, std::chrono::steady_clock::time_point now);
+    [[nodiscard]] std::optional<NotResent> Readmit(const std::string& sSerialNumber, std::unique_ptr<ILiveCamera> pCamera, std::chrono::steady_clock::time_point now);
 
     /**
      * @brief Give all cameras to the thread that does the tasks before the program ends, after removing every check and waiting until nobody uses a camera, not even a lent one.

@@ -4,7 +4,9 @@
 #include <cstdint>
 #include <expected>
 #include <memory>
+#include <optional>
 #include <stop_token>
+#include <string>
 #include <utility>
 
 #include "CameraConnection.h"
@@ -178,6 +180,21 @@ public:
     [[nodiscard]] std::expected<void, CameraError> RestoreShooting(const ShootingSetup& setup) override
     {
         return m_pConnection->WriteTrigger({.sMode = setup.sMode, .sSource = setup.sSignalSource}).transform_error(MakeError);
+    }
+
+    [[nodiscard]] std::expected<bool, CameraError> ReadClockSync() override
+    {
+        return m_pConnection->ReadClockSync().transform_error(MakeError);
+    }
+
+    [[nodiscard]] std::expected<void, CameraError> WriteClockSync(bool bOn) override
+    {
+        return m_pConnection->WriteClockSync(bOn).transform_error(MakeError);
+    }
+
+    [[nodiscard]] std::expected<std::optional<std::string>, CameraError> ReadClock() override
+    {
+        return m_pConnection->ReadClock().transform_error(MakeError);
     }
 
     [[nodiscard]] std::expected<void, CameraError> Shoot(ShootingMode mode, FrameHandler onFrame) override
