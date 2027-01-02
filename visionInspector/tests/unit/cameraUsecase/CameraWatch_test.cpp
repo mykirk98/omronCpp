@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <stop_token>
 #include <string>
 #include <thread>
@@ -347,6 +348,22 @@ TEST_F(CCameraWatchTest, shouldNotTellAPersonAboutImagesFromBeforeOrDuringAnInsp
     EXPECT_THAT(m_noticeObserver.GetVisible(), IsNotReceived("SERIAL1", 9));
 }
 
+TEST_F(CCameraWatchTest, shouldNotTellAPersonAboutImagesFromBeforeOrDuringASet)
+{
+    static constexpr steady_clock::time_point DONE = START + seconds{2};
+    m_connected.Connect("SERIAL1", START);
+    EXPECT_EQ(LookAfterLoss("SERIAL1", 2, START), 2);
+    ASSERT_TRUE(m_roster.BeginSet().has_value());
+    m_roster.EndSet(DONE);
+
+    EXPECT_EQ(LookAfterLoss("SERIAL1", 6, DONE), 6);
+    EXPECT_EQ(LookAfterLoss("SERIAL1", 8, DONE + seconds{1}), 8);
+    EXPECT_THAT(m_noticeObserver.GetCalls(), IsEmpty());
+
+    EXPECT_EQ(LookAfterLoss("SERIAL1", 9, DONE + seconds{2}), 9);
+    EXPECT_THAT(m_noticeObserver.GetVisible(), IsNotReceived("SERIAL1", 9));
+}
+
 TEST_F(CCameraWatchTest, shouldCountFromZeroWhenACameraIsCheckedAgain)
 {
     m_connected.Connect("SERIAL1", START);
@@ -473,6 +490,48 @@ TEST_F(CCameraWatchTest, shouldKeepACameraThatWasConnectedAfterTheTimeOfALateLoo
     m_watch.Tick(START - seconds{1});
 
     EXPECT_EQ(GetStatus("SERIAL1"), CameraStatus::Connected);
+}
+
+TEST_F(CCameraWatchTest, shouldTellNothingWhileASetIsCaptured)
+{
+    m_connected.Connect("SERIAL1", START);
+    SendImage("SERIAL1", START);
+    m_watch.Tick(START);
+    ASSERT_THAT(m_observer.GetStatsCalls(), SizeIs(1));
+    ASSERT_THAT(m_observer.GetBrightnessCalls(), SizeIs(1));
+    m_connected.GetCamera("SERIAL1").SetLostFrameCount(3);
+    ASSERT_TRUE(m_roster.BeginSet().has_value());
+
+    m_watch.Tick(START + seconds{1});
+    EXPECT_TRUE(m_roster.UseSet([this](std::span<CCheckedCamera* const>) { m_watch.Tick(START + seconds{6}); }));
+    EXPECT_THAT(m_observer.GetStatsCalls(), SizeIs(1));
+    EXPECT_THAT(m_observer.GetBrightnessCalls(), SizeIs(1));
+    EXPECT_THAT(m_noticeObserver.GetCalls(), IsEmpty());
+    EXPECT_EQ(GetStatus("SERIAL1"), CameraStatus::Connected);
+
+    m_roster.EndSet(START + seconds{6});
+    EXPECT_THAT(Look(START + seconds{6}).cameras, ElementsAre(FieldsAre("SERIAL1", 0.0, 3)));
+}
+
+TEST_F(CCameraWatchTest, shouldWaitFiveSecondsForAnImageAfterASet)
+{
+    static constexpr steady_clock::time_point DONE = START + seconds{6};
+    m_connected.Connect("SERIAL1", START);
+    m_connected.Connect("SERIAL2", START);
+    SendImage("SERIAL1", START);
+    SendImage("SERIAL2", START);
+    ASSERT_TRUE(m_roster.BeginSet().has_value());
+    m_roster.EndSet(DONE);
+
+    m_watch.Tick(DONE);
+    m_watch.Tick(DONE + milliseconds{4900});
+    EXPECT_EQ(GetStatus("SERIAL1"), CameraStatus::Connected);
+    EXPECT_EQ(GetStatus("SERIAL2"), CameraStatus::Connected);
+    SendImage("SERIAL2", DONE + milliseconds{4950});
+
+    m_watch.Tick(DONE + seconds{5});
+    EXPECT_EQ(GetStatus("SERIAL1"), CameraStatus::Lost);
+    EXPECT_EQ(GetStatus("SERIAL2"), CameraStatus::Connected);
 }
 
 TEST_F(CCameraWatchTest, shouldTellAPersonOnceWhenTheWhiteBalanceTakesTwoMinutes)

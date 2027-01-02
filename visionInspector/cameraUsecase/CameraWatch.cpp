@@ -27,7 +27,7 @@ static constexpr double BITS_PER_MEGABIT = 1'000'000.0;
 /** @brief Tell whether a camera should have sent an image for too long. */
 static bool IsSilent(const CFrameFeed& feed, std::chrono::steady_clock::time_point connectedAt, std::chrono::steady_clock::time_point now)
 {
-    // The last image can be from before the camera was connected again or came back from the inspection.
+    // The last image can be from before the camera was connected again, came back from the inspection or captured a set.
     const std::chrono::steady_clock::time_point waitingSince = std::max(feed.GetLastArrival().value_or(connectedAt), connectedAt);
     return now - waitingSince >= CCameraWatch::LOST_AFTER;
 }
@@ -71,7 +71,7 @@ void CCameraWatch::Tick(std::chrono::steady_clock::time_point now)
 {
     std::vector<CameraStats> cameras;
     std::map<int, double> bitsPerSecond; // By the number of the port.
-    m_roster.UseEachConnected([&](CCheckedCamera& camera, int iPortNumber, std::chrono::steady_clock::time_point connectedAt) {
+    const bool bUsedEach = m_roster.UseEachConnected([&](CCheckedCamera& camera, int iPortNumber, std::chrono::steady_clock::time_point connectedAt) {
         if (IsSilent(camera.GetFeed(), connectedAt, now))
         {
             GiveUp(camera.GetCamera(), now);
@@ -83,6 +83,12 @@ void CCameraWatch::Tick(std::chrono::steady_clock::time_point now)
         cameras.push_back({.sSerialNumber = camera.GetCamera().sSerialNumber, .receivedPerSecond = receivedPerSecond, .lostCount = CheckLostCount(camera, connectedAt, now)});
         bitsPerSecond[iPortNumber] += receivedPerSecond * static_cast<double>(camera.GetFormat().bytesPerFrame) * BITS_PER_BYTE;
     });
+    if (!bUsedEach)
+    {
+        // A set is being captured. Until it ends, a person still sees what was measured before, and not that no camera is connected.
+        return;
+    }
+
     m_observer.OnStats(cameras, ListLoads(m_roster.GetPorts(), bitsPerSecond));
     MeasureSelected();
 }
@@ -115,8 +121,8 @@ uint64_t CCameraWatch::CheckLostCount(CCheckedCamera& camera, std::chrono::stead
     }
     else if (connectedAt != losses.connectedAt)
     {
-        // The inspection had the camera, maybe for hours, and nobody saw when its images got lost there. A camera that was
-        // checked again looks the same when it has already lost as many as before, and then those few are not told either.
+        // The inspection had the camera, maybe for hours, or a set was captured, and nobody saw when its images got lost there. A
+        // camera that was checked again looks the same when it has already lost as many as before, and then those few are not told either.
         losses = {.connectedAt = connectedAt, .count = lostCount};
         m_notices.UpdateImagesNotReceived(notice);
     }

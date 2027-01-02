@@ -383,7 +383,7 @@ TEST_F(CSharedCameraGatewayTest, shouldReturnACameraThatItTookOver)
     EXPECT_EQ(GetStatus("SERIAL3"), CameraStatus::Connected);
     EXPECT_THAT(calls, AllOf(Contains("Shoot Continuous"), Not(Contains("Disconnect")), Not(Contains(StartsWith("Write")))));
     EXPECT_TRUE(m_connected.GetCamera("SERIAL3").SendFrame({.image = cv::Mat(2, 2, CV_8UC3)}));
-    m_roster.UseEachConnected([before](CCheckedCamera&, int, steady_clock::time_point connectedAt) { EXPECT_GE(connectedAt, before); });
+    EXPECT_TRUE(m_roster.UseEachConnected([before](CCheckedCamera&, int, steady_clock::time_point connectedAt) { EXPECT_GE(connectedAt, before); }));
     EXPECT_THAT(m_logger.GetLines(), ElementsAre("[info] camera_handed_over camera=5MP_1", "[info] camera_returned camera=5MP_1"));
 }
 
@@ -459,6 +459,32 @@ TEST_F(CSharedCameraGatewayTest, shouldTakeOverACameraOnceItIsConnected)
     EXPECT_TRUE(connection.has_value());
     EXPECT_EQ(GetStatus("SERIAL1"), CameraStatus::Inspecting);
     EXPECT_TRUE(m_connected.GetRow("SERIAL1").bChecked);
+}
+
+TEST_F(CSharedCameraGatewayTest, shouldTakeOverACameraOnceTheSetThatItCapturesHasEnded)
+{
+    m_connected.Connect("SERIAL1", steady_clock::now());
+    ASSERT_TRUE(m_roster.BeginSet().has_value());
+    std::future<Connection> waiting = StartToConnect();
+
+    EXPECT_THAT(m_connected.GetCamera("SERIAL1").GetCalls(), Not(Contains("Shoot OnRequest")));
+    EXPECT_EQ(GetStatus("SERIAL1"), CameraStatus::Connected);
+    m_roster.EndSet(steady_clock::now());
+
+    const Connection connection = waiting.get();
+    EXPECT_TRUE(connection.has_value());
+    EXPECT_EQ(GetStatus("SERIAL1"), CameraStatus::Inspecting);
+    EXPECT_THAT(m_connected.GetCamera("SERIAL1").GetCalls(), Contains("Shoot OnRequest"));
+}
+
+TEST_F(CSharedCameraGatewayTest, shouldNotWaitForTheEndOfASetLongerThanTheTimeout)
+{
+    m_connected.Connect("SERIAL1", steady_clock::now());
+    ASSERT_TRUE(m_roster.BeginSet().has_value());
+
+    EXPECT_EQ(GetErrorKind(Connect("SERIAL1", A_MOMENT)), CameraErrorKind::TimedOut);
+    EXPECT_EQ(GetStatus("SERIAL1"), CameraStatus::Connected);
+    EXPECT_THAT(m_logger.GetLines(), IsEmpty());
 }
 
 TEST_F(CSharedCameraGatewayTest, shouldConnectInTheTimeThatIsLeftWhenTheCameraWorkspaceCouldNot)

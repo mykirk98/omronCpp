@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <deque>
 #include <expected>
 #include <functional>
@@ -9,6 +10,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <span>
 #include <stop_token>
 #include <string>
 #include <variant>
@@ -19,6 +21,7 @@
 #include "CheckedCamera.h"
 #include "ILiveCamera.h"
 #include "NetworkSurvey.h"
+#include "SyncSet.h"
 
 class IRosterObserver;
 
@@ -63,6 +66,25 @@ struct ReconnectTask
 using LinkTask = std::variant<CloseTask, DropTask, ConnectTask, ReconnectTask>;
 
 /**
+ * @brief A checked camera at the time that a set was requested.
+ */
+struct SetMember
+{
+    CameraDescriptor camera;              ///< The camera
+    std::optional<MissingReason> missing; ///< `NotConnected` or `Inspecting` when it cannot capture with the others, or nothing when it does
+};
+
+/**
+ * @brief The cameras of a set, which do not change any more after it was requested.
+ */
+struct SetParty
+{
+    std::vector<SetMember> members;   ///< Every checked camera, in the order of the list
+    std::vector<std::string> portIds; ///< `PortInfo::sId` of each port with a camera that captures, in the order of their numbers
+    uint64_t checkRevision = 0;       ///< How often a camera was checked or lost its check so far, also by the program, so that an equal number means the same checked cameras
+};
+
+/**
  * @brief A port on which a camera of the list was found.
  */
 struct NumberedPort
@@ -78,8 +100,8 @@ enum class LendRefusal
 {
     NotChecked, ///< The program has no connection to it, so the inspection may connect on its own
     Lost,       ///< No images come from it
-    TimedOut,   ///< It was still being connected, disconnected or used at the deadline
-    Stopped     ///< A stop was requested while it was still being connected, disconnected or used
+    TimedOut,   ///< It was still being connected, disconnected or used, such as for a set, at the deadline
+    Stopped     ///< A stop was requested while it was still being connected, disconnected or used, such as for a set
 };
 
 /**
@@ -118,7 +140,7 @@ public:
     [[nodiscard]] bool Check(const std::string& sSerialNumber);
 
     /**
-     * @brief Remove the check of a camera, which is `Found` from then on, or once a try to connect to it has ended.
+     * @brief Remove the check of a camera, which is `Found` from then on, or once a try to connect to it has ended, but stays in a set that is being captured.
      * @param sSerialNumber Serial number of the camera.
      * @return `false` when it is not checked or `Inspecting`, which changes nothing.
      */
@@ -139,7 +161,7 @@ public:
     /**
      * @brief Take over the next task of the one thread that connects and disconnects: first what ends connections, then the cameras in the order in which they were checked, then the lost ones that are due.
      * @param now Time of this call.
-     * @return The task, or nothing when there is none now or another thread uses its camera. The caller must end every connection that it got from this object before it calls this again, because `Lend` stops waiting for that end then.
+     * @return The task, or nothing when there is none now, another thread uses its camera or a set is being captured, after which all that came up meanwhile follows. The caller must end every connection that it got from this object before it calls this again, because `Lend` stops waiting for that end then.
      */
     [[nodiscard]] std::optional<LinkTask> TakeLinkTask(std::chrono::steady_clock::time_point now);
 
@@ -167,7 +189,7 @@ public:
     [[nodiscard]] std::optional<NotResent> Readmit(const std::string& sSerialNumber, std::unique_ptr<ILiveCamera> pCamera, std::chrono::steady_clock::time_point now);
 
     /**
-     * @brief Give all cameras to the thread that does the tasks before the program ends, after removing every check and waiting until nobody uses a camera, not even a lent one.
+     * @brief Give all cameras to the thread that does the tasks before the program ends, after removing every check and waiting until nobody uses a camera, not even a lent one, but not for a set that `UseSet` has not begun to use.
      * @return Cameras to disconnect, also those that a `CloseTask` or a `DropTask` would have given.
      */
     [[nodiscard]] std::vector<std::unique_ptr<CCheckedCamera>> TakeAll();
@@ -175,16 +197,17 @@ public:
     /**
      * @brief Use a connected camera alone, after waiting for the thread that uses it now.
      * @param sSerialNumber Serial number of the camera.
-     * @param use Gets the camera, which it may use until it returns, whatever happens to the list meanwhile. It may call this object, except for `Use`, `UseEachConnected`, `Lend` and `TakeAll`, which could wait for it forever.
-     * @return `false` when the camera is not `Connected`, in which case `use` is not called.
+     * @param use Gets the camera, which it may use until it returns, whatever happens to the list meanwhile. It may call this object, except for `Use`, `UseEachConnected`, `UseSet`, `Lend` and `TakeAll`, which could wait for it forever.
+     * @return `false` when the camera is not `Connected` or a set is being captured, in which case this waits no longer and does not call `use`.
      */
     bool Use(const std::string& sSerialNumber, const std::function<void(CCheckedCamera& camera)>& use);
 
     /**
      * @brief Use every connected camera alone, one after the other in the order of the list.
      * @param use Gets the same as in `Use`, with the number of the port of the camera and the time from which its images are expected.
+     * @return `false` when a set is being captured, in which case this does not call `use`, or not any more when the set began meanwhile.
      */
-    void UseEachConnected(const std::function<void(CCheckedCamera& camera, int iPortNumber, std::chrono::steady_clock::time_point connectedAt)>& use);
+    [[nodiscard]] bool UseEachConnected(const std::function<void(CCheckedCamera& camera, int iPortNumber, std::chrono::steady_clock::time_point connectedAt)>& use);
 
     /**
      * @brief Tell that no images come from a `Connected` camera any more, which is `Lost` then.
@@ -194,7 +217,26 @@ public:
     void MarkLost(const std::string& sSerialNumber, std::chrono::steady_clock::time_point now);
 
     /**
-     * @brief Give a connected camera to the inspection workspace, which is `Inspecting` then, after waiting while it is being connected or disconnected or another thread uses it.
+     * @brief Begin a set with the cameras that are `Connected` now, which only `UseSet` gives to anybody until `EndSet`, without waiting for whoever uses one of them.
+     * @return The cameras, in which case `EndSet` has to follow whatever happens, or nothing when none is `Connected`, a checked one is `Connecting` or the last set has not ended.
+     */
+    [[nodiscard]] std::optional<SetParty> BeginSet();
+
+    /**
+     * @brief Use the cameras of the set from `BeginSet` alone and all at once, after waiting for every thread that uses one of them now.
+     * @param use Gets those that were `Connected` then, in the order of the list, also when their check was removed meanwhile. It may call the same as in `Use`.
+     * @return `false` when no set has begun or `TakeAll` has given its cameras away, in which case `use` is not called.
+     */
+    [[nodiscard]] bool UseSet(const std::function<void(std::span<CCheckedCamera* const> cameras)>& use);
+
+    /**
+     * @brief End the set from `BeginSet`, if there still is one, so that its cameras can be used as before and the tasks go on.
+     * @param now Time from which the images of its cameras are expected again.
+     */
+    void EndSet(std::chrono::steady_clock::time_point now);
+
+    /**
+     * @brief Give a connected camera to the inspection workspace, which is `Inspecting` then, after waiting while it is being connected or disconnected, belongs to a set that is being captured or another thread uses it.
      * @param sSerialNumber Serial number of the camera.
      * @param deadline Time at which the waiting ends.
      * @param stopToken A stop ends the waiting at once.
@@ -249,19 +291,33 @@ private:
         std::chrono::steady_clock::time_point connectedAt; ///< Time from which its images are expected
     };
 
+    /** @brief Why a thread may not use a camera now. */
+    enum class UseRefusal
+    {
+        NotConnected, ///< The camera is not `Connected`
+        CapturingSet  ///< A set is being captured, also when the camera is not part of it
+    };
+
     class CUseEnd;
 
     /** @brief Change the list, then tell the observer what changed and wake every thread that waits. */
     void Change(const std::function<void()>& change);
 
-    /** @brief Wait until this thread may use a camera, which others may not from then on, or tell that it is not connected. */
-    [[nodiscard]] std::optional<UsableCamera> BeginUse(const std::string& sSerialNumber);
+    /** @brief Wait until this thread may use a camera, which others may not from then on, or tell why it may not. */
+    [[nodiscard]] std::expected<UsableCamera, UseRefusal> BeginUse(const std::string& sSerialNumber);
 
     // The functions below are called with m_mutex locked.
+
+    /** @brief Put the cameras of a set that begins now together, when no checked one is being connected. */
+    [[nodiscard]] SetParty MakeParty() const;
+
     [[nodiscard]] Entry* Find(const std::string& sSerialNumber);
 
     /** @brief Find a camera to which the thread of the tasks is trying to connect for the first time. */
     [[nodiscard]] Entry* FindTried(const std::string& sSerialNumber);
+
+    /** @brief Tell whether the camera of a line belongs to the set that has not ended, which a line does not tell any more once its check was removed. */
+    [[nodiscard]] bool IsInSet(const Entry& entry) const;
 
     /** @brief Tell whether the program may still be connected to a camera that is not checked any more, so that nobody can connect to it. */
     [[nodiscard]] bool IsConnectionEnding(const std::string& sSerialNumber) const;
@@ -294,4 +350,8 @@ private:
     std::set<std::string> m_inspected;             // Serial numbers of the cameras to which the inspection connected on its own. Their lines may be gone.
     std::vector<CameraRow> m_toldRows;             // What the observer got last.
     std::optional<std::string> m_toldSelected;
+    uint64_t m_checkRevision = 0; // How often a camera was checked or lost its check.
+    // Those of the set that has not ended, in the order of the list, or nothing while there is none. One that loses its check
+    // moves to m_unchecked and stays, because nobody takes a task before the end of the set.
+    std::optional<std::vector<CCheckedCamera*>> m_setCameras;
 };

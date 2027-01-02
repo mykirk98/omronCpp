@@ -18,7 +18,7 @@ class IClock;
 class ILogger;
 
 /**
- * @brief Changes the settings of a camera for a person and keeps them as presets, but does nothing with a camera that is not `Connected`. Only one thread may use an object.
+ * @brief Changes the settings of a camera for a person and keeps them as presets, but does nothing with a camera that is not `Connected` or while a set is being captured. Only one thread may use an object.
  */
 class CCameraTuning final
 {
@@ -79,7 +79,7 @@ public:
      * @brief Save the values that a camera uses as a preset for its model, in place of the one with the same name.
      * @param sSerialNumber Serial number of the camera.
      * @param sName Name of the preset, which may have blanks at its ends.
-     * @return Presets of every model after that, or nothing when the camera is not `Connected` or the preset could not be saved, which is logged but not shown.
+     * @return Presets of every model after that, or nothing when the camera is not `Connected`, a set is being captured or the preset could not be saved, of which only the last is logged and none is shown.
      */
     [[nodiscard]] std::optional<std::vector<CCameraPreset>> SavePreset(const std::string& sSerialNumber, const std::string& sName);
 

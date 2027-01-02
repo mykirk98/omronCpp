@@ -32,7 +32,7 @@ public:
     CCameraWatch(CCameraRoster& roster, CCameraNoticeBoard& notices, ICameraWatchObserver& observer);
 
     /**
-     * @brief Look once at every connected camera and tell the observer about those that are connected after that, because one without images becomes `Lost`.
+     * @brief Look once at every connected camera and tell the observer about those that are connected after that, because one without images becomes `Lost`, but do nothing while a set is being captured.
      * @param now Time of this look, which may be over already when the thread was busy: images that arrived later do not count for the averages.
      */
     void Tick(std::chrono::steady_clock::time_point now);
@@ -57,7 +57,7 @@ private:
     /** @brief What the looks found of the images that a camera lost. */
     struct LossHistory
     {
-        std::chrono::steady_clock::time_point connectedAt; ///< Time that the roster told at the last look, which changes when the camera comes back from the inspection or is checked again
+        std::chrono::steady_clock::time_point connectedAt; ///< Time that the roster told at the last look, which changes when the camera comes back from the inspection, has captured a set or is checked again
         uint64_t count = 0;                                ///< Number of lost images at the last look
         std::deque<LossGrowth> growths = {};               ///< Those within `LOSS_WINDOW` before the last one, oldest first
     };
