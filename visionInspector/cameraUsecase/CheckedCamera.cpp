@@ -168,6 +168,8 @@ std::expected<void, CameraError> CCheckedCamera::Shoot(ShootingMode mode)
         }
     }
 
+    m_bMayHaveSignalKeys = m_bMayHaveSignalKeys || mode == ShootingMode::OnSignal;
+
     // After Detach the connection can outlive this object and still bring an image, which then goes nowhere.
     FrameHandler onFrame = [pWeakFeed = std::weak_ptr{m_pFeed}, &observer = m_observers.frames, sSerialNumber = m_camera.sSerialNumber](const CameraFrame& frame) {
         if (const std::shared_ptr<CFrameFeed> pFeed = pWeakFeed.lock())
@@ -443,7 +445,7 @@ std::expected<void, CameraError> CCheckedCamera::WriteClockSync(bool bOn)
 
 std::expected<void, CameraError> CCheckedCamera::RestoreShooting()
 {
-    return m_pCamera->RestoreShooting(m_initial.shooting).transform([this] { LogShooting(std::exchange(m_current.shooting, m_initial.shooting)); });
+    return m_pCamera->RestoreShooting(m_initial.shooting, m_bMayHaveSignalKeys).transform([this] { LogShooting(std::exchange(m_current.shooting, m_initial.shooting)); });
 }
 
 std::expected<void, CameraError> CCheckedCamera::RestoreClockSync()

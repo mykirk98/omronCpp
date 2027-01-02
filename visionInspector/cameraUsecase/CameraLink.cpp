@@ -171,7 +171,7 @@ std::expected<std::unique_ptr<CCheckedCamera>, CCameraLink::ConnectFailure> CCam
         return fail(camera.error());
     }
 
-    // The clock comes first, because real cameras were only ever told to match it while they sent no images.
+    // The clock comes first, because cameras need about 20 seconds to agree on one. The sample of the camera maker starts it before the capture too.
     if (const std::expected<void, CameraError> started = (*camera)->SyncClock().and_then([&camera] { return StartShooting(**camera); }); !started)
     {
         Restore(**camera);

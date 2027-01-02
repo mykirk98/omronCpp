@@ -13,6 +13,7 @@
 #include <stop_token>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <StApi_TL.h>
@@ -27,6 +28,7 @@
 #include "FakeCamera.h"
 #include "FakeSystem.h"
 #include "GrabbedFrame.h"
+#include "SignalKeys.h"
 #include "config.h"
 
 using testing::AllOf;
@@ -38,6 +40,7 @@ using testing::FieldsAre;
 using testing::HasSubstr;
 using testing::IsEmpty;
 using testing::Key;
+using testing::Not;
 using testing::SizeIs;
 using testing::StartsWith;
 using testing::UnorderedElementsAre;
@@ -640,4 +643,256 @@ TEST_F(CCameraHubThreadTest, shouldLetOnlyOneThreadUseNetworks)
 
     connecting.get();
     EXPECT_EQ(m_camera.GetConnectionCount(), ROUNDS);
+}
+
+/**
+ * @brief Fixture with connections to all three cameras, which wait for a signal. Two of them are on one port and the third one is on another.
+ */
+class CCameraHubSignalTest : public CCameraHubFindTest
+{
+protected:
+    void SetUp() override
+    {
+        for (const auto& [sSerialNumber, pConnection] : {NamedConnection{m_known.sSerialNumber, m_pConnection}, NamedConnection{"neighbor", m_pNeighbor}, NamedConnection{"distant", m_pDistant}})
+        {
+            OpenedConnection opened = m_hub.Open(sSerialNumber, SHORT_TIMEOUT, {});
+            ASSERT_TRUE(opened);
+            pConnection = *std::move(opened);
+            ASSERT_TRUE(pConnection->Start(CaptureMode::OnSignal, {}));
+        }
+        m_camera.SetOnWrite(ACTION_COMMAND, [this] { AddEvent("signal"); });
+        m_distantCamera.SetOnWrite(ACTION_COMMAND, [this] { AddEvent("distant signal"); });
+    }
+
+    /**
+     * @brief Send a signal through each of several ports.
+     * @param portIds IDs of the ports
+     * @return What the sending returned
+     */
+    std::expected<void, CameraFailure> SendSignals(const std::vector<std::string>& portIds)
+    {
+        return m_hub.SendSignals(portIds, [this](std::chrono::steady_clock::time_point) { AddEvent("sending"); });
+    }
+
+    /**
+     * @brief Expect that not all signals could be sent.
+     * @param sent What the sending returned
+     * @param sCause Part of the cause
+     */
+    static void ExpectNotSent(const std::expected<void, CameraFailure>& sent, const std::string& sCause)
+    {
+        ASSERT_FALSE(sent);
+        EXPECT_EQ(sent.error().kind, CameraFailureKind::Failed);
+        EXPECT_THAT(sent.error().sCause, HasSubstr(sCause));
+    }
+
+    /**
+     * @brief Tell whether a camera captured one image since the last call.
+     * @param connection Connection to the camera
+     */
+    static bool HasCaptured(CCameraConnection& connection)
+    {
+        return connection.WaitForImage(std::chrono::milliseconds{0}).has_value() && !connection.WaitForImage(std::chrono::milliseconds{0}).has_value();
+    }
+
+    void AddEvent(const std::string& sEvent)
+    {
+        const std::scoped_lock lock{m_eventMutex};
+        m_events.push_back(sEvent);
+    }
+
+    std::vector<std::string> GetEvents()
+    {
+        const std::scoped_lock lock{m_eventMutex};
+        return m_events;
+    }
+
+    static constexpr const char* ACTION_COMMAND = "ActionCommand";
+    const std::string m_sDistantPortId = "[Port of distant]";
+    std::unique_ptr<CCameraConnection> m_pConnection;
+    std::unique_ptr<CCameraConnection> m_pNeighbor;
+    std::unique_ptr<CCameraConnection> m_pDistant;
+
+private:
+    /**
+     * @brief Camera to connect to.
+     */
+    struct NamedConnection
+    {
+        std::string sSerialNumber;                       ///< Serial number of the camera
+        std::unique_ptr<CCameraConnection>& pConnection; ///< Gets the connection
+    };
+
+    std::mutex m_eventMutex;
+    std::vector<std::string> m_events;
+};
+
+TEST_F(CCameraHubSignalTest, shouldMakeAllCamerasOfPortCaptureWithOneSignal)
+{
+    ASSERT_TRUE(SendSignals({m_sPortId}));
+
+    EXPECT_THAT(GetEvents(), ElementsAre("sending", "signal"));
+    EXPECT_TRUE(HasCaptured(*m_pConnection));
+    EXPECT_TRUE(HasCaptured(*m_pNeighbor));
+    EXPECT_FALSE(HasCaptured(*m_pDistant));
+}
+
+TEST_F(CCameraHubSignalTest, shouldReachOnlyCamerasThatWaitForSignal)
+{
+    ASSERT_TRUE(m_pConnection->Start(CaptureMode::OnRequest, {}));
+    ASSERT_TRUE(m_pDistant->Start(CaptureMode::Continuous, [this](const GrabbedFrame&) { AddEvent("image"); }));
+
+    ASSERT_TRUE(SendSignals({m_sPortId, m_sDistantPortId}));
+
+    EXPECT_FALSE(HasCaptured(*m_pConnection));
+    EXPECT_TRUE(HasCaptured(*m_pNeighbor));
+    EXPECT_THAT(GetEvents(), Not(Contains("image")));
+}
+
+TEST_F(CCameraHubSignalTest, shouldSignalEachPortOnceInGivenOrder)
+{
+    ASSERT_TRUE(SendSignals({m_sDistantPortId, m_sPortId}));
+    EXPECT_THAT(GetEvents(), ElementsAre("sending", "distant signal", "signal"));
+
+    ASSERT_TRUE(SendSignals({m_sPortId, m_sDistantPortId}));
+    EXPECT_THAT(GetEvents(), ElementsAre("sending", "distant signal", "signal", "sending", "signal", "distant signal"));
+}
+
+// Whatever happens between two signals lets the cameras of the second port capture later.
+TEST_F(CCameraHubSignalTest, shouldGiveEachPortItsKeysBeforeFirstSignal)
+{
+    for (const auto& [pszNode, value] : SIGNAL_KEYS)
+    {
+        for (CFakeCamera& camera : {std::ref(m_camera), std::ref(m_distantCamera)})
+        {
+            camera.SetOnWrite(pszNode, [this] { AddEvent("key"); });
+        }
+    }
+
+    ASSERT_TRUE(SendSignals({m_sPortId, m_sDistantPortId}));
+
+    EXPECT_THAT(GetEvents(), ElementsAre("key", "key", "key", "key", "key", "key", "sending", "signal", "distant signal"));
+}
+
+TEST_F(CCameraHubSignalTest, shouldTellTimeOfFirstSignalByClockOfImages)
+{
+    std::vector<std::chrono::steady_clock::time_point> sendingTimes;
+    const std::chrono::steady_clock::time_point before = std::chrono::steady_clock::now();
+
+    ASSERT_TRUE(m_hub.SendSignals(std::vector{m_sPortId, m_sDistantPortId}, [&sendingTimes](std::chrono::steady_clock::time_point sentAt) { sendingTimes.push_back(sentAt); }));
+
+    ASSERT_THAT(sendingTimes, SizeIs(1));
+    EXPECT_GE(sendingTimes.front(), before);
+    EXPECT_LE(sendingTimes.front(), m_pConnection->WaitForImage(std::chrono::milliseconds{0}).value().receivedAt);
+}
+
+TEST_F(CCameraHubSignalTest, shouldWaitForSearchOfOtherThreadBeforeSending)
+{
+    std::latch searching{1};
+    std::latch released{1};
+    m_distantCamera.SetOnSearch([this, &searching, &released] {
+        searching.count_down();
+        released.wait();
+        AddEvent("search");
+    });
+    std::future<std::expected<HubSurvey, CameraFailure>> survey = std::async(std::launch::async, [this] { return Find(); });
+    searching.wait();
+
+    std::chrono::steady_clock::time_point sendingTime;
+    std::future<std::expected<void, CameraFailure>> sent = std::async(std::launch::async, [this, &sendingTime] {
+        return m_hub.SendSignals(std::vector{m_sPortId}, [this, &sendingTime](std::chrono::steady_clock::time_point sentAt) {
+            AddEvent("sending");
+            sendingTime = sentAt;
+        });
+    });
+    EXPECT_EQ(sent.wait_for(SHORT_TIMEOUT), std::future_status::timeout);
+    EXPECT_THAT(GetEvents(), IsEmpty());
+    const std::chrono::steady_clock::time_point releaseTime = std::chrono::steady_clock::now();
+    released.count_down();
+
+    EXPECT_TRUE(survey.get());
+    EXPECT_TRUE(sent.get());
+    EXPECT_THAT(GetEvents(), ElementsAre("search", "sending", "signal"));
+    EXPECT_GE(sendingTime, releaseTime);
+}
+
+TEST_F(CCameraHubSignalTest, shouldLetNoSearchOfOtherThreadComeBetweenSignals)
+{
+    std::future<std::expected<HubSurvey, CameraFailure>> survey;
+    m_camera.SetOnSearch([this] { AddEvent("search"); });
+    m_camera.SetOnWrite(ACTION_COMMAND, [this, &survey] {
+        survey = std::async(std::launch::async, [this] { return Find(); });
+        // The search gets as far as it can.
+        EXPECT_EQ(survey.wait_for(SHORT_TIMEOUT), std::future_status::timeout);
+    });
+
+    ASSERT_TRUE(SendSignals({m_sPortId, m_sDistantPortId}));
+
+    ASSERT_TRUE(survey.valid());
+    EXPECT_TRUE(survey.get());
+    EXPECT_THAT(GetEvents(), ElementsAre("sending", "signal", "distant signal", "search"));
+}
+
+TEST_F(CCameraHubSignalTest, shouldFindPortAgainAfterSearch)
+{
+    ASSERT_TRUE(Find());
+
+    ASSERT_TRUE(SendSignals({m_sPortId}));
+
+    EXPECT_TRUE(HasCaptured(*m_pConnection));
+}
+
+TEST_F(CCameraHubSignalTest, shouldReportUnknownPortWithoutSending)
+{
+    ExpectNotSent(SendSignals({"[unplugged]"}), "[unplugged]");
+
+    EXPECT_THAT(GetEvents(), IsEmpty());
+}
+
+TEST_F(CCameraHubSignalTest, shouldReportPortThatDoesNotTakeKeysWithoutSending)
+{
+    m_camera.LockSetting("ActionGroupKey");
+
+    ExpectNotSent(SendSignals({m_sPortId}), m_sPortId);
+
+    EXPECT_THAT(GetEvents(), IsEmpty());
+}
+
+TEST_F(CCameraHubSignalTest, shouldSendThroughOtherPortsWhenSomeAreUnknown)
+{
+    const std::expected<void, CameraFailure> sent = SendSignals({"[unplugged]", m_sPortId, "[broken]", m_sDistantPortId});
+
+    ExpectNotSent(sent, "[unplugged]");
+    ExpectNotSent(sent, "[broken]");
+    EXPECT_THAT(GetEvents(), ElementsAre("sending", "signal", "distant signal"));
+    EXPECT_TRUE(HasCaptured(*m_pConnection));
+    EXPECT_TRUE(HasCaptured(*m_pDistant));
+}
+
+TEST_F(CCameraHubSignalTest, shouldSendThroughOtherPortsWhenOneFails)
+{
+    m_camera.SetOnWrite(ACTION_COMMAND, [] { throw RUNTIME_EXCEPTION("the cable is out"); });
+
+    const std::expected<void, CameraFailure> sent = SendSignals({m_sPortId, m_sDistantPortId});
+
+    ExpectNotSent(sent, m_sPortId);
+    ExpectNotSent(sent, "the cable is out");
+    EXPECT_THAT(GetEvents(), Contains("sending").Times(1));
+    EXPECT_TRUE(HasCaptured(*m_pDistant));
+}
+
+TEST_F(CCameraHubSignalTest, shouldNotLogFailureThatItReturns)
+{
+    EXPECT_FALSE(SendSignals({"[unplugged]"}));
+
+    EXPECT_THAT(m_log.GetLines(), Each(StartsWith("[info] ")));
+}
+
+TEST_F(CCameraHubSystemTest, shouldNotOpenSystemForSignal)
+{
+    const std::expected<void, CameraFailure> sent = m_pHub->SendSignals(std::vector<std::string>{"[Port of first]"}, [](std::chrono::steady_clock::time_point) { ADD_FAILURE() << "There is no port to send through."; });
+
+    ASSERT_FALSE(sent);
+    EXPECT_EQ(sent.error().kind, CameraFailureKind::Failed);
+    EXPECT_EQ(m_iOpenings, 0);
 }

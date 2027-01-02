@@ -13,6 +13,8 @@
 #include <string>
 #include <vector>
 
+#include <opencv2/core.hpp>
+
 #include "CameraDescriptor.h"
 #include "CameraError.h"
 #include "CameraFormat.h"
@@ -36,6 +38,16 @@ enum class CameraTask
     Shoot,                 ///< `ILiveCamera::Shoot`
     RequestImage,          ///< `ILiveCamera::RequestImage`
     ReadLostFrameCount     ///< `ILiveCamera::ReadLostFrameCount`
+};
+
+/**
+ * @brief How a camera in memory answers a signal from its port.
+ */
+struct SignalAnswer
+{
+    std::chrono::nanoseconds lateness{0};       ///< Time that it starts its exposure after the other cameras of the port, which shows only in `CameraFrame::cameraTimeNs`
+    std::chrono::milliseconds arrivalTime{100}; ///< Time from the first signal until the computer has the image, which shows only in `CameraFrame::receivedAt`; nobody really waits for it
+    cv::Size imageSize{8, 8};                   ///< Size of the image, whatever the format of the camera says, so that tests are quick
 };
 
 /**
@@ -109,6 +121,12 @@ public:
      * @param onWrite Gets the setting and the value on the thread that writes, before the camera takes or refuses the value.
      */
     void SetOnWrite(std::function<void(CameraSetting setting, double value)> onWrite);
+
+    /**
+     * @brief Run code in the middle of every `ILiveCamera::Shoot`, such as code that waits, throws or calls `SetTaskResult` for this call.
+     * @param onShoot Gets the mode on the thread that calls, before the camera changes to it or refuses.
+     */
+    void SetOnShoot(std::function<void(ShootingMode mode)> onShoot);
 
     /**
      * @brief Set whether a setting can be read from now on.
@@ -190,6 +208,19 @@ public:
     void SetAnswer(ImageAnswer answer);
 
     /**
+     * @brief Set what the camera does for each signal that comes while it shoots `OnSignal`.
+     * @param answer How it answers, or nothing when it sends no image, in which case `ILiveCamera::WaitForImage` ends at once with `TimedOut` whatever its time limit is.
+     */
+    void SetSignalAnswer(std::optional<SignalAnswer> answer);
+
+    /**
+     * @brief Get a signal as every camera of a port does in `ICameraNetwork::SendSignals`, and capture an image if the camera is waiting for one.
+     * @param sentAt Time of the first signal.
+     * @param exposureStartNs Time at which the cameras of the port start their exposure, in ns of their own clock.
+     */
+    void ReceiveSignal(std::chrono::steady_clock::time_point sentAt, int64_t exposureStartNs);
+
+    /**
      * @brief Send an image now, on this thread, while disconnecting and `Shoot` wait until the program has taken it.
      * @param frame Image with the time at which the computer received it.
      * @return Whether the program got it, which it does while it is connected and the last `Shoot` was `Continuous`, also after `RestoreShooting`.
@@ -226,13 +257,19 @@ public:
     [[nodiscard]] ShootingSetup GetShooting() const;
 
     /**
+     * @brief Look at the key of a signal that the camera does not tell the program.
+     * @return The key, which is 0 at first and after `RestoreShooting` with the keys.
+     */
+    [[nodiscard]] int64_t GetSignalDeviceKey() const;
+
+    /**
      * @brief Tell whether the camera matches its clock to those of others, without leaving a line in `GetCalls`.
      */
     [[nodiscard]] bool IsClockSyncOn() const;
 
     /**
      * @brief Tell what the code under test did with the camera so far.
-     * @return One line for each call in their order, also for those that failed, such as `Open 30000ms`, `Write Exposure 12.5` or `Disconnect`.
+     * @return One line for each call in their order, also for those that failed, such as `Open 30000ms`, `Write Exposure 12.5`, `RestoreShooting On Line0`, `RestoreShooting On Line0 with keys` when it gets back those of a signal too, or `Disconnect`.
      */
     [[nodiscard]] std::vector<std::string> GetCalls() const;
 
@@ -252,6 +289,14 @@ private:
     {
         CameraSetting setting = CameraSetting::Exposure;           ///< Setting that changes
         std::function<SettingValue(double writtenValue)> getValue; ///< Gives its new value and range
+    };
+
+    /** @brief An image that the camera captured for a signal. It is drawn only when the program takes it, so the camera keeps no pixels. */
+    struct SignaledImage
+    {
+        int64_t cameraTimeNs = 0;                         ///< Time that the camera writes into it
+        std::chrono::steady_clock::time_point receivedAt; ///< Time that the computer received it
+        cv::Size size;                                    ///< Size in pixels
     };
 
     [[nodiscard]] std::expected<std::unique_ptr<ILiveCamera>, CameraError> Connect(std::chrono::milliseconds timeout, const std::stop_token& stopToken);
@@ -276,12 +321,15 @@ private:
     std::function<void()> m_onOpened;
     std::function<void()> m_onDisconnect;
     std::function<void(CameraSetting setting, double value)> m_onWrite;
+    std::function<void(ShootingMode mode)> m_onShoot;
     std::map<CameraSetting, std::expected<void, CameraError>> m_readResults;
     std::map<CameraSetting, std::expected<void, CameraError>> m_writeResults;
     std::map<CameraTask, std::expected<void, CameraError>> m_taskResults;
     std::map<CameraSetting, SettingValue> m_values;
     std::map<CameraSetting, Follower> m_followers;
-    ShootingSetup m_shooting{.sMode = "On", .sSignalSource = "Line0"}; // Neither value is one that Shoot sets, so a test sees whether it came back.
+    ShootingSetup m_shooting{.sMode = "On", .sSignalSource = "Line0", .signalGroupKey = 3, .signalGroupMask = 4}; // No mode of Shoot leaves the camera like this, so a test sees whether it came back.
+    int64_t m_signalDeviceKey = 0;
+    std::optional<ShootingMode> m_mode; // Of the last Shoot. Nothing until the first one of a connection.
     bool m_bClockSync = false;
     std::optional<std::string> m_clock; // Told only while m_bClockSync is set.
     bool m_bBalancing = false;
@@ -292,4 +340,6 @@ private:
     ImageAnswer m_answer;
     size_t m_requestCount = 0;
     bool m_bImageRequested = false;
+    std::optional<SignalAnswer> m_signalAnswer = SignalAnswer{};
+    std::optional<SignaledImage> m_signaledImage;
 };

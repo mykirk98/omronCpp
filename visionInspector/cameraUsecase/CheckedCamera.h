@@ -104,8 +104,8 @@ public:
     [[nodiscard]] std::expected<void, CameraError> Change(CameraSetting setting, double value, ChangedBy by);
 
     /**
-     * @brief Set when the camera captures, on behalf of the program. `OnRequest` first ends a running adjustment of the white balance.
-     * @param mode `Continuous` to fill `GetFeed`, or `OnRequest` to use `RequestImage`.
+     * @brief Set when the camera captures, on behalf of the program. `OnRequest` first ends a running adjustment of the white balance, while `OnSignal` lets it go on.
+     * @param mode `Continuous` to fill `GetFeed`, `OnRequest` to use `RequestImage`, or `OnSignal` to capture together with other cameras.
      * @return Nothing, or why the camera does not capture that way or did not answer.
      */
     [[nodiscard]] std::expected<void, CameraError> Shoot(ShootingMode mode);
@@ -129,7 +129,7 @@ public:
     [[nodiscard]] std::expected<void, CameraError> RequestImage();
 
     /**
-     * @brief Wait for the image that `RequestImage` asked for, which `GetFeed` does not get.
+     * @brief Wait for the image that `RequestImage` asked for or that a signal let the camera capture, which `GetFeed` does not get.
      * @param timeout Longest time to wait, after which the error is `TimedOut`.
      * @return The image, or why there is none.
      */
@@ -168,7 +168,7 @@ public:
     void ResetLostCount(std::chrono::steady_clock::time_point now);
 
     /**
-     * @brief Give the camera back what the program changed before it is disconnected: when it captures, whether it matches its clock, and the frame rate unless a person changed that too. A camera that stops answering gets nothing more.
+     * @brief Give the camera back what the program changed before it is disconnected: when it captures, the keys of a signal if it was ever told to shoot `OnSignal`, whether it matches its clock, and the frame rate unless a person changed that too. A camera that stops answering gets nothing more.
      * @return `false` when anything could not be given back, as always while the connection is lost.
      */
     [[nodiscard]] bool Restore();
@@ -258,6 +258,7 @@ private:
     std::optional<Balance> m_balance;              // Nothing unless a person waits for the white balance.
     bool m_bMayAdjustBalance = false;              // The camera itself, until it answers that it does not. True also when nobody waits any more.
     bool m_bMaySyncClock = m_current.bClockSync;   // The camera itself, until it answers that it does not.
+    bool m_bMayHaveSignalKeys = false;             // The camera itself, from the first try to shoot OnSignal on, which may have given it some of them also when it failed.
     uint64_t m_lostCount = 0;                      // Since the camera was connected, as read last.
     uint64_t m_lostCountAtReset = 0;
     // Nothing before the first reset. What shows within LATE_LOSS_TIME after it is part of m_lostCountAtReset.

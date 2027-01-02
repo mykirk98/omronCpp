@@ -34,6 +34,7 @@
 
 using std::chrono::milliseconds;
 using std::chrono::seconds;
+using std::chrono::steady_clock;
 using testing::ElementsAre;
 using testing::IsEmpty;
 using testing::SizeIs;
@@ -235,7 +236,8 @@ TEST_F(CFakeCameraNetworkTest, shouldWriteDownTheCallsForTheOtherValues)
         (void)pCamera->IsWhiteBalanceRunning();
         (void)pCamera->StopWhiteBalance();
         (void)pCamera->ReadShooting();
-        (void)pCamera->RestoreShooting({.sMode = "Off", .sSignalSource = "Software"});
+        (void)pCamera->RestoreShooting({.sMode = "Off", .sSignalSource = "Software"}, false);
+        (void)pCamera->RestoreShooting({.sMode = "Off", .sSignalSource = "Software"}, true);
         (void)pCamera->ReadClockSync();
         (void)pCamera->WriteClockSync(true);
         (void)pCamera->WriteClockSync(false);
@@ -245,7 +247,7 @@ TEST_F(CFakeCameraNetworkTest, shouldWriteDownTheCallsForTheOtherValues)
 
     EXPECT_THAT(m_color.GetCalls(),
                 ElementsAre("Open 30000ms", "StartWhiteBalance", "IsWhiteBalanceRunning", "StopWhiteBalance",
-                            "ReadShooting", "RestoreShooting Off Software", "ReadClockSync", "WriteClockSync true", "WriteClockSync false", "ReadClock", "ReadLostFrameCount", "Disconnect"));
+                            "ReadShooting", "RestoreShooting Off Software", "RestoreShooting Off Software with keys", "ReadClockSync", "WriteClockSync true", "WriteClockSync false", "ReadClock", "ReadLostFrameCount", "Disconnect"));
 }
 
 TEST_F(CFakeCameraNetworkTest, shouldKeepTheValuesOfACameraAfterItIsDisconnected)
@@ -463,7 +465,7 @@ TEST_F(CFakeCameraNetworkTest, shouldTimeOutEverywhereWhenTheCameraDoesNotAnswer
     EXPECT_EQ(GetErrorKind(pCamera->IsWhiteBalanceRunning()), CameraErrorKind::TimedOut);
     EXPECT_EQ(GetErrorKind(pCamera->StopWhiteBalance()), CameraErrorKind::TimedOut);
     EXPECT_EQ(GetErrorKind(pCamera->ReadShooting()), CameraErrorKind::TimedOut);
-    EXPECT_EQ(GetErrorKind(pCamera->RestoreShooting({})), CameraErrorKind::TimedOut);
+    EXPECT_EQ(GetErrorKind(pCamera->RestoreShooting({}, true)), CameraErrorKind::TimedOut);
     EXPECT_EQ(GetErrorKind(pCamera->ReadClockSync()), CameraErrorKind::TimedOut);
     EXPECT_EQ(GetErrorKind(pCamera->WriteClockSync(true)), CameraErrorKind::TimedOut);
     EXPECT_EQ(GetErrorKind(pCamera->ReadClock()), CameraErrorKind::TimedOut);
@@ -486,7 +488,7 @@ TEST_F(CFakeCameraNetworkTest, shouldFailOnlyWhereTheTestWantsIt)
         {CameraTask::IsWhiteBalanceRunning, [&pCamera] { return GetErrorKind(pCamera->IsWhiteBalanceRunning()); }},
         {CameraTask::StopWhiteBalance, [&pCamera] { return GetErrorKind(pCamera->StopWhiteBalance()); }},
         {CameraTask::ReadShooting, [&pCamera] { return GetErrorKind(pCamera->ReadShooting()); }},
-        {CameraTask::RestoreShooting, [&pCamera] { return GetErrorKind(pCamera->RestoreShooting({})); }},
+        {CameraTask::RestoreShooting, [&pCamera] { return GetErrorKind(pCamera->RestoreShooting({}, true)); }},
         {CameraTask::ReadClockSync, [&pCamera] { return GetErrorKind(pCamera->ReadClockSync()); }},
         {CameraTask::WriteClockSync, [&pCamera] { return GetErrorKind(pCamera->WriteClockSync(true)); }},
         {CameraTask::ReadClock, [&pCamera] { return GetErrorKind(pCamera->ReadClock()); }},
@@ -547,7 +549,7 @@ TEST_F(CFakeCameraNetworkTest, shouldGetTheShootingSetupBackThatItHad)
     EXPECT_NE(continuous, *before);
     EXPECT_NE(onRequest, *before);
     EXPECT_NE(onRequest, continuous);
-    EXPECT_TRUE(pCamera->RestoreShooting(*before).has_value());
+    EXPECT_TRUE(pCamera->RestoreShooting(*before, false).has_value());
     EXPECT_EQ(m_grey.GetShooting(), *before);
 }
 
@@ -634,7 +636,7 @@ TEST_F(CFakeCameraNetworkTest, shouldStillSendImagesAfterTheShootingSetupIsResto
     const ShootingSetup before = m_grey.GetShooting();
     EXPECT_TRUE(pCamera->Shoot(ShootingMode::Continuous, [&count](const CameraFrame&) { ++count; }).has_value());
 
-    EXPECT_TRUE(pCamera->RestoreShooting(before).has_value());
+    EXPECT_TRUE(pCamera->RestoreShooting(before, false).has_value());
     EXPECT_TRUE(m_grey.SendFrame({}));
     pCamera.reset();
     EXPECT_FALSE(m_grey.SendFrame({}));
@@ -686,6 +688,51 @@ TEST_F(CFakeCameraNetworkTest, shouldAnswerEachRequestAsTheTestSets)
     EXPECT_EQ(pCamera->WaitForImage(seconds{5})->image.at<uint8_t>(0, 0), 1);
 }
 
+TEST_F(CFakeCameraNetworkTest, shouldRunTheCodeOfTheTestInEveryShoot)
+{
+    const std::unique_ptr<ILiveCamera> pCamera = Connect(m_grey);
+
+    m_grey.SetOnShoot([](ShootingMode) { throw std::runtime_error{"broken"}; });
+    EXPECT_THROW((void)pCamera->Shoot(ShootingMode::Continuous, {}), std::runtime_error);
+
+    // The code can use the camera, which has not changed yet, and decide what it does with this call.
+    const ShootingSetup before = m_grey.GetShooting();
+    m_grey.SetOnShoot([this, &before](ShootingMode mode) {
+        EXPECT_EQ(m_grey.GetShooting(), before);
+        m_grey.SetTaskResult(CameraTask::Shoot, mode == ShootingMode::OnSignal ? std::expected<void, CameraError>{std::unexpect, REFUSED} : std::expected<void, CameraError>{});
+    });
+    EXPECT_EQ(GetErrorKind(pCamera->Shoot(ShootingMode::OnSignal, {})), CameraErrorKind::Failed);
+    EXPECT_EQ(GetErrorKind(pCamera->Shoot(ShootingMode::Continuous, {})), std::nullopt);
+}
+
+TEST_F(CFakeCameraNetworkTest, shouldHaveOtherKeysOfASignalOnlyAfterItShotOnSignal)
+{
+    const std::unique_ptr<ILiveCamera> pCamera = Connect(m_grey);
+    const ShootingSetup before = m_grey.GetShooting();
+    for (const ShootingMode mode : {ShootingMode::Continuous, ShootingMode::OnRequest})
+    {
+        EXPECT_TRUE(pCamera->Shoot(mode, {}).has_value());
+        EXPECT_EQ(m_grey.GetShooting().signalGroupKey, before.signalGroupKey);
+        EXPECT_EQ(m_grey.GetShooting().signalGroupMask, before.signalGroupMask);
+        EXPECT_EQ(m_grey.GetSignalDeviceKey(), 0);
+    }
+
+    EXPECT_TRUE(pCamera->Shoot(ShootingMode::OnSignal, {}).has_value());
+    const ShootingSetup onSignal = m_grey.GetShooting();
+    EXPECT_NE(onSignal.signalGroupKey, before.signalGroupKey);
+    EXPECT_NE(onSignal.signalGroupMask, before.signalGroupMask);
+    EXPECT_NE(m_grey.GetSignalDeviceKey(), 0);
+
+    // They stay until the camera gets its own back.
+    EXPECT_TRUE(pCamera->Shoot(ShootingMode::Continuous, {}).has_value());
+    EXPECT_TRUE(pCamera->RestoreShooting(before, false).has_value());
+    EXPECT_EQ(m_grey.GetShooting(), (ShootingSetup{.sMode = before.sMode, .sSignalSource = before.sSignalSource, .signalGroupKey = onSignal.signalGroupKey, .signalGroupMask = onSignal.signalGroupMask}));
+    EXPECT_NE(m_grey.GetSignalDeviceKey(), 0);
+    EXPECT_TRUE(pCamera->RestoreShooting(before, true).has_value());
+    EXPECT_EQ(m_grey.GetShooting(), before);
+    EXPECT_EQ(m_grey.GetSignalDeviceKey(), 0);
+}
+
 TEST_F(CFakeCameraNetworkTest, shouldTakeRequestsOnlyWhenItShootsOnRequest)
 {
     const std::unique_ptr<ILiveCamera> pCamera = Connect(m_grey);
@@ -697,6 +744,9 @@ TEST_F(CFakeCameraNetworkTest, shouldTakeRequestsOnlyWhenItShootsOnRequest)
 
     EXPECT_EQ(GetErrorKind(pCamera->RequestImage()), CameraErrorKind::Failed);
     EXPECT_EQ(GetErrorKind(pCamera->WaitForImage(seconds{5})), CameraErrorKind::Failed);
+
+    EXPECT_TRUE(pCamera->Shoot(ShootingMode::OnSignal, {}).has_value());
+    EXPECT_EQ(GetErrorKind(pCamera->RequestImage()), CameraErrorKind::Failed);
 }
 
 TEST_F(CFakeCameraNetworkTest, shouldDropTheRequestedImageWhenTheShootingStartsAgain)
@@ -723,4 +773,162 @@ TEST_F(CFakeCameraNetworkTest, shouldCountTheLostImagesOfEachConnection)
     pCamera.reset();
     pCamera = Connect(m_grey);
     EXPECT_EQ(*pCamera->ReadLostFrameCount(), 0U);
+}
+
+/** @brief Three cameras that wait for a signal: a grey one and a color one on the first port, and a color one on the second. */
+class CFakeSignalTest : public CFakeCameraNetworkTest
+{
+protected:
+    void SetUp() override
+    {
+        for (ILiveCamera* const pCamera : {m_pGrey.get(), m_pColor.get(), m_pDistant.get()})
+        {
+            ASSERT_TRUE(pCamera->Shoot(ShootingMode::OnSignal, {}).has_value());
+        }
+    }
+
+    /** @brief Send a signal through each of several ports and remember the time of the first one. */
+    std::expected<void, CameraError> SendSignals(const std::vector<std::string>& portIds)
+    {
+        return m_network.SendSignals(portIds, [this](steady_clock::time_point sentAt) {
+            ++m_sendingCount;
+            m_sentAt = sentAt;
+        });
+    }
+
+    /** @brief Take the image that a camera has already sent, which has to be there. */
+    [[nodiscard]] static CameraFrame TakeImage(ILiveCamera& camera)
+    {
+        return camera.WaitForImage(milliseconds{0}).value();
+    }
+
+    /** @brief Tell whether the next image of a camera is missing. */
+    [[nodiscard]] static bool IsImageMissing(ILiveCamera& camera)
+    {
+        return GetErrorKind(camera.WaitForImage(milliseconds{0})) == CameraErrorKind::TimedOut;
+    }
+
+    const std::string m_sPortId = "adapter-b";
+    const std::string m_sDistantPortId = "adapter-a";
+    CFakeLiveCamera& m_distant = m_network.GetCamera("SERIAL6");
+    std::unique_ptr<ILiveCamera> m_pGrey = Connect(m_grey);
+    std::unique_ptr<ILiveCamera> m_pColor = Connect(m_color);
+    std::unique_ptr<ILiveCamera> m_pDistant = Connect(m_distant);
+    size_t m_sendingCount = 0;
+    steady_clock::time_point m_sentAt;
+};
+
+TEST_F(CFakeSignalTest, shouldGiveOneImageOfEachCameraThatWaitsAtThePort)
+{
+    EXPECT_TRUE(SendSignals({m_sPortId}).has_value());
+
+    EXPECT_EQ(m_sendingCount, 1U);
+    EXPECT_EQ(TakeImage(*m_pGrey).image.type(), CV_8UC1);
+    EXPECT_EQ(TakeImage(*m_pColor).image.type(), CV_8UC3);
+    EXPECT_TRUE(IsImageMissing(*m_pGrey));
+    EXPECT_TRUE(IsImageMissing(*m_pColor));
+    EXPECT_TRUE(IsImageMissing(*m_pDistant));
+}
+
+TEST_F(CFakeSignalTest, shouldGiveNoImageOfACameraThatDoesNotWaitForASignal)
+{
+    EXPECT_TRUE(m_pGrey->Shoot(ShootingMode::OnRequest, {}).has_value());
+    m_pColor.reset();
+    m_distant.SetResponding(false);
+
+    EXPECT_TRUE(SendSignals({m_sPortId, m_sDistantPortId}).has_value());
+
+    EXPECT_TRUE(IsImageMissing(*m_pGrey));
+    m_pColor = Connect(m_color);
+    EXPECT_TRUE(m_pColor->Shoot(ShootingMode::OnSignal, {}).has_value());
+    EXPECT_TRUE(IsImageMissing(*m_pColor));
+    m_distant.SetResponding(true);
+    EXPECT_TRUE(IsImageMissing(*m_pDistant));
+}
+
+TEST_F(CFakeSignalTest, shouldGiveNoImageOfACameraThatTheTestKeepsFromAnswering)
+{
+    m_grey.SetSignalAnswer(std::nullopt);
+    EXPECT_TRUE(SendSignals({m_sPortId}).has_value());
+    EXPECT_EQ(GetErrorKind(m_pGrey->WaitForImage(seconds{5})), CameraErrorKind::TimedOut);
+    EXPECT_FALSE(IsImageMissing(*m_pColor));
+
+    m_grey.SetSignalAnswer(SignalAnswer{});
+    EXPECT_TRUE(SendSignals({m_sPortId}).has_value());
+    EXPECT_FALSE(IsImageMissing(*m_pGrey));
+}
+
+TEST_F(CFakeSignalTest, shouldWriteTheEndOfTheExposureIntoTheImage)
+{
+    m_grey.SetValue(CameraSetting::Exposure, {.value = 13.936, .minimum = 0.01, .maximum = 16'000.0});
+    m_color.SetValue(CameraSetting::Exposure, {.value = 111.289, .minimum = 0.01, .maximum = 16'000.0});
+    EXPECT_TRUE(SendSignals({m_sPortId}).has_value());
+    const int64_t greyStartNs = TakeImage(*m_pGrey).cameraTimeNs - 13'936'000;
+    EXPECT_EQ(TakeImage(*m_pColor).cameraTimeNs - 111'289'000, greyStartNs);
+    EXPECT_EQ(std::to_string(greyStartNs).size(), 19U);
+
+    m_color.SetSignalAnswer(SignalAnswer{.lateness = std::chrono::microseconds{340}});
+    EXPECT_TRUE(SendSignals({m_sPortId}).has_value());
+    const int64_t laterStartNs = TakeImage(*m_pGrey).cameraTimeNs - 13'936'000;
+    EXPECT_GT(laterStartNs, greyStartNs);
+    EXPECT_EQ(TakeImage(*m_pColor).cameraTimeNs - 111'289'000, laterStartNs + 340'000);
+}
+
+TEST_F(CFakeSignalTest, shouldTellWhenTheImageArrivedWithoutWaitingForIt)
+{
+    m_grey.SetSignalAnswer(SignalAnswer{.arrivalTime = seconds{2}, .imageSize = {20, 10}});
+    const steady_clock::time_point before = steady_clock::now();
+
+    EXPECT_TRUE(SendSignals({m_sPortId}).has_value());
+    const CameraFrame frame = TakeImage(*m_pGrey);
+
+    EXPECT_LT(steady_clock::now() - before, seconds{2});
+    EXPECT_EQ(frame.receivedAt - m_sentAt, seconds{2});
+    EXPECT_EQ(frame.image.size(), cv::Size(20, 10));
+    EXPECT_GT(TakeImage(*m_pColor).receivedAt, m_sentAt);
+}
+
+TEST_F(CFakeSignalTest, shouldDropTheImageOfASignalWhenTheShootingStartsAgain)
+{
+    EXPECT_TRUE(SendSignals({m_sPortId}).has_value());
+
+    EXPECT_TRUE(m_pGrey->Shoot(ShootingMode::OnSignal, {}).has_value());
+
+    EXPECT_TRUE(IsImageMissing(*m_pGrey));
+}
+
+TEST_F(CFakeSignalTest, shouldWriteDownThePortsInTheOrderOfTheirSignals)
+{
+    const size_t callCount = m_network.GetCalls().size();
+
+    (void)SendSignals({m_sPortId, m_sDistantPortId});
+    (void)SendSignals({m_sDistantPortId});
+    (void)m_pGrey->WaitForImage(seconds{5});
+
+    const std::vector<std::string> calls = m_network.GetCalls();
+    EXPECT_THAT(std::vector<std::string>(calls.begin() + static_cast<std::ptrdiff_t>(callCount), calls.end()), ElementsAre("SendSignals adapter-b adapter-a", "SendSignals adapter-a", "SERIAL1 WaitForImage 5000ms"));
+}
+
+TEST_F(CFakeSignalTest, shouldStillSendThroughTheOtherPortWhenOneFails)
+{
+    m_network.SetSignalResult(m_sDistantPortId, std::unexpected{REFUSED});
+
+    EXPECT_EQ(GetErrorKind(SendSignals({m_sPortId, m_sDistantPortId})), CameraErrorKind::Failed);
+    EXPECT_EQ(m_sendingCount, 1U);
+    EXPECT_FALSE(IsImageMissing(*m_pGrey));
+    EXPECT_TRUE(IsImageMissing(*m_pDistant));
+
+    m_network.SetSignalResult(m_sDistantPortId, {});
+    EXPECT_EQ(GetErrorKind(SendSignals({m_sPortId, m_sDistantPortId})), std::nullopt);
+    EXPECT_FALSE(IsImageMissing(*m_pDistant));
+}
+
+TEST_F(CFakeSignalTest, shouldNotTellThatItSendsWhenNoPortCan)
+{
+    m_network.SetSignalResult(m_sPortId, std::unexpected{REFUSED});
+
+    EXPECT_EQ(GetErrorKind(SendSignals({m_sPortId})), CameraErrorKind::Failed);
+    EXPECT_EQ(GetErrorKind(SendSignals({"adapter-c"})), CameraErrorKind::Failed);
+    EXPECT_EQ(m_sendingCount, 0U);
+    EXPECT_TRUE(IsImageMissing(*m_pGrey));
 }

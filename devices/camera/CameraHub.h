@@ -2,7 +2,9 @@
 
 #include <chrono>
 #include <expected>
+#include <functional>
 #include <memory>
+#include <span>
 #include <stop_token>
 #include <string>
 #include <vector>
@@ -55,6 +57,14 @@ public:
      * @return The connection, never null, or the failure, which is not logged
      */
     [[nodiscard]] std::expected<std::unique_ptr<CCameraConnection>, CameraFailure> Open(const std::string& sSerialNumber, std::chrono::milliseconds timeout, std::stop_token stopToken);
+
+    /**
+     * @brief Wait until no other thread uses the networks, then make all cameras that wait `OnSignal` at some ports capture together, with one signal through each port right after the other.
+     * @param portIds `NetworkPort::sId` of each port, at least one, in the order of their signals
+     * @param onSending Runs once just before the first signal, or never when no port can send one, and gets that time on the clock of `GrabbedFrame::receivedAt`; it must return quickly, because other threads wait for the networks meanwhile, and not use this hub, which would wait forever
+     * @return Nothing, or the failure, which is not logged and names each port that sent no signal; all others sent theirs
+     */
+    [[nodiscard]] std::expected<void, CameraFailure> SendSignals(std::span<const std::string> portIds, const std::function<void(std::chrono::steady_clock::time_point sentAt)>& onSending);
 
 private:
     class CNetworks;

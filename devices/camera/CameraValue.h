@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 
 /**
@@ -30,8 +31,10 @@ struct CameraValueState
  */
 struct TriggerState
 {
-    std::string sMode;   ///< Whether it waits for a trigger, such as `On`
-    std::string sSource; ///< Where the trigger comes from, such as `Software`
+    std::string sMode;     ///< Whether it waits for a trigger, such as `On`
+    std::string sSource;   ///< Where the trigger comes from, such as `Software`
+    int64_t groupKey = 0;  ///< Number that a signal has to carry for the camera to obey it
+    int64_t groupMask = 0; ///< Bits of which a signal has to carry at least one; the third key of a signal is not here, because the camera does not tell it
 };
 
 /**
@@ -40,7 +43,8 @@ struct TriggerState
 enum class CaptureMode
 {
     Continuous, ///< One image after another
-    OnRequest   ///< One image each time it is asked to
+    OnRequest,  ///< One image each time it is asked to
+    OnSignal    ///< One image for each signal of its network port, together with the other cameras that wait for one there
 };
 
 /**

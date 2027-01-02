@@ -3,7 +3,9 @@
 #include <chrono>
 #include <expected>
 #include <memory>
+#include <span>
 #include <stop_token>
+#include <string>
 
 #include <spdlog/fwd.h>
 
@@ -35,6 +37,8 @@ public:
     [[nodiscard]] std::expected<NetworkSurvey, CameraError> Find(std::chrono::milliseconds timeout, std::stop_token stopToken) override;
 
     [[nodiscard]] std::expected<std::unique_ptr<ILiveCamera>, CameraError> Open(const CameraDescriptor& camera, std::chrono::milliseconds timeout, std::stop_token stopToken) override;
+
+    [[nodiscard]] std::expected<void, CameraError> SendSignals(std::span<const std::string> portIds, const SignalHandler& onSending) override;
 
 private:
     const std::unique_ptr<CCameraHub> m_pHub;

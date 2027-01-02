@@ -27,6 +27,7 @@
 #include "GrabbedFrame.h"
 #include "ImageProcess.h"
 #include "NodeMapUtil.h"
+#include "SignalKeys.h"
 #include "config.h"
 
 // Names that the camera gives its settings, beside those in `config.h`.
@@ -42,6 +43,7 @@ static constexpr const char* BALANCE_RATIO_SELECTOR = "BalanceRatioSelector";
 static constexpr const char* BALANCE_WHITE_AUTO = "BalanceWhiteAuto";
 static constexpr const char* BALANCE_WHITE_AUTO_ONCE = "Once";
 static constexpr const char* BALANCE_WHITE_AUTO_OFF = "Off";
+static constexpr const char* TRIGGER_SOURCE_ACTION = "Action0";
 static constexpr const char* PTP_ENABLE = "PtpEnable";
 static constexpr const char* PTP_DATA_SET_LATCH = "PtpDataSetLatch";
 static constexpr const char* PTP_STATUS = "PtpStatus";
@@ -132,9 +134,40 @@ static std::invoke_result_t<Access> UseSetting(const char* pszNode, Access acces
     }
 }
 
+/**
+ * @brief Write one of several settings, and let the caller go on with the others when the camera rejects it.
+ * @param pFirstRejection Gets the exception of the SDK unless it holds that of an earlier setting
+ * @param write Writes the setting
+ * @throws GenICam::GenericException when the camera does not answer, because then every other setting would cost the time of another timeout
+ */
+template <typename Write>
+static void TryToWrite(std::exception_ptr& pFirstRejection, Write write)
+{
+    try
+    {
+        write();
+    }
+    catch (const GenICam::GenericException& e)
+    {
+        if (IsUnanswered(e))
+        {
+            throw;
+        }
+        if (!pFirstRejection)
+        {
+            pFirstRejection = std::current_exception();
+        }
+    }
+}
+
 static int64_t ReadInteger(GenApi::INodeMap& nodeMap, const char* pszNode)
 {
     return UseSetting(pszNode, [&nodeMap, pszNode] { return GenApi::CIntegerPtr(nodeMap.GetNode(pszNode))->GetValue(); });
+}
+
+static void WriteInteger(GenApi::INodeMap& nodeMap, const char* pszNode, int64_t value)
+{
+    UseSetting(pszNode, [&nodeMap, pszNode, value] { GenApi::CIntegerPtr(nodeMap.GetNode(pszNode))->SetValue(value); });
 }
 
 static std::string ReadText(GenApi::INodeMap& nodeMap, const char* pszNode)
@@ -489,20 +522,38 @@ public:
     {
         GenApi::INodeMap& nodeMap = RefreshNodeMap();
         CNodeMapUtil::SetEnumeration(&nodeMap, TRIGGER_SELECTOR, TRIGGER_SELECTOR_FRAME_START);
-        return TriggerState{.sMode = ReadText(nodeMap, TRIGGER_MODE), .sSource = ReadText(nodeMap, TRIGGER_SOURCE)};
+        return TriggerState{.sMode = ReadText(nodeMap, TRIGGER_MODE), .sSource = ReadText(nodeMap, TRIGGER_SOURCE), .groupKey = ReadInteger(nodeMap, ACTION_GROUP_KEY), .groupMask = ReadInteger(nodeMap, ACTION_GROUP_MASK)};
     }
 
     /**
-     * @brief Change what makes the camera capture.
+     * @brief Change what makes the camera capture, as much of it as the camera accepts.
      * @param trigger The trigger in the words of the camera
-     * @throws GenICam::GenericException when the camera does not accept it
+     * @param bSignalKeys Whether to change the keys of a signal too
+     * @throws GenICam::GenericException when the camera rejects something, after the rest was changed, or at once when it does not answer
      */
-    void WriteTrigger(const TriggerState& trigger)
+    void WriteTrigger(const TriggerState& trigger, bool bSignalKeys)
     {
-        GenApi::CNodeMapPtr pNodeMap(&RefreshNodeMap());
+        GenApi::INodeMap& nodeMap = RefreshNodeMap();
+        CNodeMapUtil::SetEnumeration(&nodeMap, TRIGGER_SELECTOR, TRIGGER_SELECTOR_FRAME_START);
+
+        std::exception_ptr pFirstRejection;
         // The camera lets the source change only while the mode is on.
-        CNodeMapUtil::SetTriggerMode(pNodeMap, TRIGGER_SELECTOR_FRAME_START, TRIGGER_MODE_ON, trigger.sSource.c_str());
-        CNodeMapUtil::SetEnumeration(pNodeMap, TRIGGER_MODE, trigger.sMode.c_str());
+        TryToWrite(pFirstRejection, [&nodeMap] { CNodeMapUtil::SetEnumeration(&nodeMap, TRIGGER_MODE, TRIGGER_MODE_ON); });
+        if (bSignalKeys)
+        {
+            // Before the source, because real cameras took everything back in this order. `Continuous` had left the source at `Action0`, or at `Software` after images on request.
+            TryToWrite(pFirstRejection, [&nodeMap, &trigger] { WriteInteger(nodeMap, ACTION_GROUP_MASK, trigger.groupMask); });
+            TryToWrite(pFirstRejection, [&nodeMap, &trigger] { WriteInteger(nodeMap, ACTION_GROUP_KEY, trigger.groupKey); });
+            // The camera does not tell this one, so nobody knows what it was before.
+            TryToWrite(pFirstRejection, [&nodeMap] { WriteInteger(nodeMap, ACTION_DEVICE_KEY, 0); });
+        }
+        TryToWrite(pFirstRejection, [&nodeMap, &trigger] { CNodeMapUtil::SetEnumeration(&nodeMap, TRIGGER_SOURCE, trigger.sSource.c_str()); });
+        TryToWrite(pFirstRejection, [&nodeMap, &trigger] { CNodeMapUtil::SetEnumeration(&nodeMap, TRIGGER_MODE, trigger.sMode.c_str()); });
+
+        if (pFirstRejection)
+        {
+            std::rethrow_exception(pFirstRejection);
+        }
     }
 
     /**
@@ -577,6 +628,10 @@ public:
             m_camera.SetUpSoftwareTrigger();
             m_inbox.Open({});
             break;
+        case CaptureMode::OnSignal:
+            SetUpSignal();
+            m_inbox.Open({});
+            break;
         }
 
         // Not earlier, because images of the capture before may come until here.
@@ -637,6 +692,16 @@ private:
         GenApi::INodeMap& nodeMap = RefreshNodeMap();
         CNodeMapUtil::SetEnumeration(&nodeMap, TRIGGER_SELECTOR, TRIGGER_SELECTOR_FRAME_START);
         CNodeMapUtil::SetEnumeration(&nodeMap, TRIGGER_MODE, TRIGGER_MODE_OFF);
+    }
+
+    void SetUpSignal()
+    {
+        GenApi::CNodeMapPtr pNodeMap(&RefreshNodeMap());
+        CNodeMapUtil::SetTriggerMode(pNodeMap, TRIGGER_SELECTOR_FRAME_START, TRIGGER_MODE_ON, TRIGGER_SOURCE_ACTION);
+        for (const SignalKey& key : SIGNAL_KEYS)
+        {
+            WriteInteger(*pNodeMap, key.pszNode, key.value);
+        }
     }
 
     // Destroyed from the last to the first: the camera before the inbox and the counter that get its images.
@@ -705,9 +770,9 @@ std::expected<TriggerState, CameraFailure> CCameraConnection::ReadTrigger()
     return Attempt([this] { return m_pSession->ReadTrigger(); });
 }
 
-std::expected<void, CameraFailure> CCameraConnection::WriteTrigger(const TriggerState& trigger)
+std::expected<void, CameraFailure> CCameraConnection::WriteTrigger(const TriggerState& trigger, bool bSignalKeys)
 {
-    return Attempt([this, &trigger] { m_pSession->WriteTrigger(trigger); });
+    return Attempt([this, &trigger, bSignalKeys] { m_pSession->WriteTrigger(trigger, bSignalKeys); });
 }
 
 std::expected<bool, CameraFailure> CCameraConnection::ReadClockSync()

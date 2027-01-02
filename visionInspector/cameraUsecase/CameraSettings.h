@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <optional>
 #include <string>
 
@@ -66,7 +67,8 @@ enum class ChangedBy
 enum class ShootingMode
 {
     Continuous, ///< One image after the other, without being asked
-    OnRequest   ///< Only when the program asks for an image
+    OnRequest,  ///< Only when the program asks for an image
+    OnSignal    ///< Only when a signal comes from its port, together with the other cameras that wait for one there
 };
 
 /**
@@ -74,8 +76,10 @@ enum class ShootingMode
  */
 struct ShootingSetup
 {
-    std::string sMode;         ///< Whether the camera waits for a signal before it captures
-    std::string sSignalSource; ///< Where that signal comes from
+    std::string sMode;           ///< Whether the camera waits for a signal before it captures
+    std::string sSignalSource;   ///< Where that signal comes from
+    int64_t signalGroupKey = 0;  ///< Number that a signal from the port has to carry for the camera to obey it
+    int64_t signalGroupMask = 0; ///< Bits of which such a signal has to carry at least one; the camera does not tell the third key of a signal, so it is not here
 
     bool operator==(const ShootingSetup&) const = default;
 };

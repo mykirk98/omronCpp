@@ -2,11 +2,13 @@
 
 #include <array>
 #include <chrono>
+#include <cstdint>
 #include <expected>
 #include <format>
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <stop_token>
 #include <string>
 #include <string_view>
@@ -18,6 +20,7 @@
 #include "CameraFormat.h"
 #include "CameraSettings.h"
 #include "FakeLiveCamera.h"
+#include "ICameraNetwork.h"
 #include "ILiveCamera.h"
 #include "NetworkSurvey.h"
 
@@ -44,6 +47,15 @@ struct CameraPlan
     std::string_view portId;       ///< Port that it is found on
     const CameraModel& model;      ///< Its model
 };
+
+/**
+ * @brief What a signal does at a port.
+ */
+struct PortExposure
+{
+    std::string sPortId; ///< ID of the port
+    int64_t startNs;     ///< Time at which its cameras start their exposure, in ns of their clock
+};
 } // namespace
 
 static const CameraModel GREY_1MP{.name = "MODEL-1M", .format = {.iWidth = 1440, .iHeight = 1080, .kind = PixelKind::Mono8, .sPixelFormat = "Mono8", .bytesPerFrame = 1'555'200}, .fastestFrameRate = 70.78, .balanceMaximum = 255.0};
@@ -54,6 +66,11 @@ static const CameraModel COLOR_12MP{.name = "MODEL-12C", .format = {.iWidth = 40
 // The ids come in another order than the names, so a test sees which of the two gives a port its number.
 static constexpr std::string_view FIRST_PORT_ID = "adapter-b";
 static constexpr std::string_view SECOND_PORT_ID = "adapter-a";
+
+// As many digits as the clock of a real camera has, which a floating-point number cannot hold.
+static constexpr int64_t FIRST_PORT_CLOCK_NS = 1'798'900'123'456'789'012;
+static constexpr int64_t SECOND_PORT_CLOCK_NS = 1'700'000'987'654'321'098;
+static constexpr int64_t TIME_BETWEEN_SIGNALS_NS = 1'000'000'000;
 
 // In the order in which a search finds them, which is not that of their names. The serial numbers are in the order of the names.
 static const std::array<CameraPlan, 9> CAMERAS{{
@@ -74,8 +91,21 @@ static CameraDescriptor MakeDescriptor(const CameraPlan& plan)
     return {.sSerialNumber = std::string{plan.serialNumber}, .sModelName = std::string{plan.model.name}, .sTableName = std::string{plan.tableName}};
 }
 
+/** @brief Give a signal to every camera of a port. */
+static void SendSignal(CFakeCameraNetwork& network, const PortExposure& exposure, std::chrono::steady_clock::time_point sentAt)
+{
+    for (const CameraPlan& plan : CAMERAS)
+    {
+        if (plan.portId == exposure.sPortId)
+        {
+            network.GetCamera(std::string{plan.serialNumber}).ReceiveSignal(sentAt, exposure.startNs);
+        }
+    }
+}
+
 CFakeCameraNetwork::CFakeCameraNetwork()
-    : m_findResult{GetSurvey()}
+    : m_findResult{GetSurvey()},
+      m_signalPorts{{std::string{FIRST_PORT_ID}, {.clockNs = FIRST_PORT_CLOCK_NS}}, {std::string{SECOND_PORT_ID}, {.clockNs = SECOND_PORT_CLOCK_NS}}}
 {
     for (const CameraPlan& plan : CAMERAS)
     {
@@ -122,6 +152,12 @@ void CFakeCameraNetwork::SetOnFind(std::function<void(const std::stop_token& sto
 {
     const std::scoped_lock lock{m_mutex};
     m_onFind = std::move(onFind);
+}
+
+void CFakeCameraNetwork::SetSignalResult(const std::string& sPortId, std::expected<void, CameraError> result)
+{
+    const std::scoped_lock lock{m_mutex};
+    m_signalPorts.at(sPortId).result = std::move(result);
 }
 
 std::vector<std::string> CFakeCameraNetwork::GetCalls() const
@@ -178,6 +214,56 @@ std::expected<std::unique_ptr<ILiveCamera>, CameraError> CFakeCameraNetwork::Ope
     }
 
     return found->second.Open(timeout, stopToken);
+}
+
+std::expected<void, CameraError> CFakeCameraNetwork::SendSignals(std::span<const std::string> portIds, const SignalHandler& onSending)
+{
+    std::string sCall = "SendSignals";
+    for (const std::string& sPortId : portIds)
+    {
+        sCall += " " + sPortId;
+    }
+    Record(std::move(sCall));
+
+    std::expected<void, CameraError> result;
+    std::vector<PortExposure> exposures;
+    for (const std::string& sPortId : portIds)
+    {
+        const std::expected<int64_t, CameraError> startNs = TakeExposureStart(sPortId);
+        if (startNs)
+        {
+            exposures.push_back({.sPortId = sPortId, .startNs = *startNs});
+        }
+        else if (result)
+        {
+            result = std::unexpected{startNs.error()};
+        }
+    }
+    if (exposures.empty())
+    {
+        return result;
+    }
+
+    const std::chrono::steady_clock::time_point sentAt = std::chrono::steady_clock::now();
+    onSending(sentAt);
+    for (const PortExposure& exposure : exposures)
+    {
+        SendSignal(*this, exposure, sentAt);
+    }
+
+    return result;
+}
+
+std::expected<int64_t, CameraError> CFakeCameraNetwork::TakeExposureStart(const std::string& sPortId)
+{
+    const std::scoped_lock lock{m_mutex};
+    const auto found = m_signalPorts.find(sPortId);
+    if (found == m_signalPorts.end())
+    {
+        return std::unexpected{CameraError{.kind = CameraErrorKind::Failed, .sCause = "no such port"}};
+    }
+
+    return found->second.result.transform([&port = found->second] { return std::exchange(port.clockNs, port.clockNs + TIME_BETWEEN_SIGNALS_NS); });
 }
 
 void CFakeCameraNetwork::Record(std::string sCall)

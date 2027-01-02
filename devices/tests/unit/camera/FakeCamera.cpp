@@ -17,6 +17,7 @@
 #include <regex>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -56,7 +57,12 @@ static constexpr const char* INTERFACE_NODES = R"(
   <Integer Name="GevDeviceForceIPAddress"><Value>0</Value><Representation>IPV4Address</Representation></Integer>
   <Integer Name="GevDeviceForceSubnetMask"><Value>0</Value><Representation>IPV4Address</Representation></Integer>
   <Command Name="GevDeviceForceIP"><pValue>GevDeviceForceIPDone</pValue><CommandValue>1</CommandValue></Command>
-  <Integer Name="GevDeviceForceIPDone"><Value>0</Value></Integer>)";
+  <Integer Name="GevDeviceForceIPDone"><Value>0</Value></Integer>
+  <Integer Name="ActionDeviceKey"><Value>0</Value></Integer>
+  <Integer Name="ActionGroupKey"><Value>0</Value></Integer>
+  <Integer Name="ActionGroupMask"><Value>0</Value></Integer>
+  <Command Name="ActionCommand"><pValue>ActionCommandDone</pValue><CommandValue>1</CommandValue></Command>
+  <Integer Name="ActionCommandDone"><Value>0</Value></Integer>)";
 
 // Only settings below `Root` that are streamable can be saved in a file. A node with `pValue` keeps its value in the register of that name.
 static constexpr const char* CAMERA_NODES = R"(
@@ -81,6 +87,9 @@ static constexpr const char* CAMERA_NODES = R"(
     <pValue>TriggerSourceRegister</pValue>
   </Enumeration>
   <IntSwissKnife Name="TriggerModeIsOff"><pVariable Name="MODE">TriggerModeRegister</pVariable><Formula>MODE = 0</Formula></IntSwissKnife>
+  <Integer Name="ActionDeviceKey"><ImposedAccessMode>WO</ImposedAccessMode><pValue>ActionDeviceKeyRegister</pValue></Integer>
+  <Integer Name="ActionGroupKey"><pValue>ActionGroupKeyRegister</pValue></Integer>
+  <Integer Name="ActionGroupMask"><pValue>ActionGroupMaskRegister</pValue></Integer>
   <Integer Name="GevCurrentIPAddress"><Value>0xA9FE0101</Value><Representation>IPV4Address</Representation></Integer>
   <Integer Name="GevHeartbeatTimeout"><Value>3000</Value></Integer>
   <Command Name="TriggerSoftware"><pValue>TriggerSoftwareDone</pValue><CommandValue>1</CommandValue></Command>
@@ -151,12 +160,20 @@ struct Register
 static constexpr size_t REGISTER_SIZE = 8;
 static constexpr size_t REGISTERS_PER_SETTING = 4;
 
+// What the nodes of the camera above make of `FrameStart`, `On` and `Action0`.
+static constexpr size_t FRAME_START_VALUE = 1;
+static constexpr uint64_t TRIGGER_ON_VALUE = 1;
+static constexpr uint64_t ACTION_SOURCE_VALUE = 2;
+
 // The numbers of a real camera, STC-MCS500POE, except for the size of the image.
 static const std::vector<Register> REGISTERS{
     {.pszName = "TriggerSelectorRegister"},
     {.pszName = "TriggerModeRegister", .pszSelector = "TriggerSelectorRegister"},
     {.pszName = "TriggerSourceRegister", .pszSelector = "TriggerSelectorRegister"},
     {.pszName = "TriggerSoftwareDone"},
+    {.pszName = "ActionDeviceKeyRegister"},
+    {.pszName = "ActionGroupKeyRegister"},
+    {.pszName = "ActionGroupMaskRegister"},
     {.pszName = "WidthRegister", .valuesAtStart = {IMAGE_WIDTH}},
     {.pszName = "HeightRegister", .valuesAtStart = {IMAGE_HEIGHT}},
     {.pszName = "PayloadSizeRegister", .valuesAtStart = {IMAGE_WIDTH * IMAGE_HEIGHT}},
@@ -227,6 +244,21 @@ static std::vector<uint8_t> MakeMemory()
         }
     }
     return memory;
+}
+
+/**
+ * @brief Read a whole number from the memory of a camera.
+ * @param memory Bytes of all registers
+ * @param sName Name of the register, which must be one of `REGISTERS`
+ * @param position Position of the selector, for a register that holds several values
+ * @return Number that the register holds now
+ */
+static uint64_t ReadRegister(const std::vector<uint8_t>& memory, std::string_view sName, size_t position = 0)
+{
+    const auto index = static_cast<size_t>(std::ranges::find(REGISTERS, sName, &Register::pszName) - REGISTERS.begin());
+    uint64_t value = 0;
+    std::memcpy(&value, &memory.at((index * REGISTERS_PER_SETTING + position) * REGISTER_SIZE), REGISTER_SIZE);
+    return value;
 }
 
 static uint32_t ToNumber(const std::string& sAddress)
@@ -383,6 +415,10 @@ CFakeCamera::CFakeCamera(const std::string& sSerialNumber, const std::string& sH
     });
     SetOnWrite(GEV_DEVICE_FORCE_IP, [this] { GetSelectedCamera().m_forcedAddress = GenApi::CIntegerPtr{GetNode(GEV_DEVICE_FORCE_IP_ADDRESS)}->GetValue(); });
     SetOnWrite("PtpDataSetLatch", [this] { LatchClock(); });
+    SetOnWrite("ActionCommand", [this] {
+        const CPortCall call = UseInterface();
+        SendSignal();
+    });
 }
 
 CFakeCamera::~CFakeCamera()
@@ -626,6 +662,29 @@ void CFakeCamera::LatchClock()
     ChangeSetting("PtpDataSetLatchDone", "0");
 }
 
+void CFakeCamera::SendSignal()
+{
+    const auto read = [this](const char* pszName) { return static_cast<uint64_t>(GenApi::CIntegerPtr{m_interfaceNodes._GetNode(pszName)}->GetValue()); };
+    const uint64_t deviceKey = read("ActionDeviceKey");
+    const uint64_t groupKey = read("ActionGroupKey");
+    const uint64_t groupMask = read("ActionGroupMask");
+    TakeSignal(deviceKey, groupKey, groupMask);
+    for (CFakeCamera& neighbor : m_neighbors)
+    {
+        neighbor.TakeSignal(deviceKey, groupKey, groupMask);
+    }
+}
+
+void CFakeCamera::TakeSignal(uint64_t deviceKey, uint64_t groupKey, uint64_t groupMask)
+{
+    const bool bMeant = ReadRegister(m_registers, "ActionDeviceKeyRegister") == deviceKey && ReadRegister(m_registers, "ActionGroupKeyRegister") == groupKey && (ReadRegister(m_registers, "ActionGroupMaskRegister") & groupMask) != 0;
+    const bool bWaiting = m_bCapturing && ReadRegister(m_registers, "TriggerModeRegister", FRAME_START_VALUE) == TRIGGER_ON_VALUE && ReadRegister(m_registers, "TriggerSourceRegister", FRAME_START_VALUE) == ACTION_SOURCE_VALUE;
+    if (bMeant && bWaiting)
+    {
+        DeliverImage(++m_signaledImages, StApi::StPFNC_Mono8);
+    }
+}
+
 void CFakeCamera::Answer()
 {
     if (!m_answersLeft)
@@ -689,10 +748,13 @@ void CFakeCamera::ConnectDeviceMocks()
     ON_CALL(m_device, AcquisitionStart).WillByDefault([this] {
         Answer();
         ++m_iStartCount;
+        m_bCapturing = true;
+        m_signaledImages = 0;
         RecordCommand("AcquisitionStart");
     });
     ON_CALL(m_device, AcquisitionStop).WillByDefault([this] {
         Answer();
+        m_bCapturing = false;
         RecordCommand("AcquisitionStop");
     });
     ON_CALL(m_device, Release).WillByDefault([this] {
