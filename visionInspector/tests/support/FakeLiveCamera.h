@@ -48,6 +48,7 @@ struct SignalAnswer
     std::chrono::nanoseconds lateness{0};       ///< Time that it starts its exposure after the other cameras of the port, which shows only in `CameraFrame::cameraTimeNs`
     std::chrono::milliseconds arrivalTime{100}; ///< Time from the first signal until the computer has the image, which shows only in `CameraFrame::receivedAt`; nobody really waits for it
     cv::Size imageSize{8, 8};                   ///< Size of the image, whatever the format of the camera says, so that tests are quick
+    std::expected<void, CameraError> result{};  ///< Nothing when the program can use the image, or why not, which `ILiveCamera::WaitForImage` then tells at once, as for an image that cannot be converted
 };
 
 /**
@@ -297,6 +298,7 @@ private:
         int64_t cameraTimeNs = 0;                         ///< Time that the camera writes into it
         std::chrono::steady_clock::time_point receivedAt; ///< Time that the computer received it
         cv::Size size;                                    ///< Size in pixels
+        std::expected<void, CameraError> result;          ///< Nothing when the program can use it, or why not
     };
 
     [[nodiscard]] std::expected<std::unique_ptr<ILiveCamera>, CameraError> Connect(std::chrono::milliseconds timeout, const std::stop_token& stopToken);
