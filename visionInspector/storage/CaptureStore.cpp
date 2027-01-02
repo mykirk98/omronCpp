@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <span>
 #include <string>
 #include <system_error>
 
@@ -43,6 +44,20 @@ static std::expected<std::filesystem::path, std::string> CreateNewFolder(const s
     }
 
     return folder;
+}
+
+/** @brief Create a folder for every camera in the folder of a time, which it gives back, or tell the cause for the log. */
+static std::expected<std::filesystem::path, std::string> CreateCameraFolders(const std::filesystem::path& timeFolder, std::span<const std::string> cameraNames)
+{
+    for (const std::string& sCameraName : cameraNames)
+    {
+        if (const std::expected<void, std::string> created = CreateFolders(timeFolder / sCameraName); !created)
+        {
+            return std::unexpected{created.error()};
+        }
+    }
+
+    return timeFolder;
 }
 
 /** @brief Tell how many bytes OpenCV writes to the BMP file of an image. */
@@ -97,12 +112,15 @@ uint64_t CCaptureStore::GetAvailableBytes() const
 
 std::expected<std::filesystem::path, StorageFailure> CCaptureStore::CreateFolder(const LocalTime& startedAt, const std::string& sCameraName)
 {
+    return CreateSetFolder(startedAt, std::span{&sCameraName, 1})
+        .transform([&sCameraName](const std::filesystem::path& timeFolder) { return timeFolder / sCameraName; });
+}
+
+std::expected<std::filesystem::path, StorageFailure> CCaptureStore::CreateSetFolder(const LocalTime& startedAt, std::span<const std::string> cameraNames)
+{
     return CreateFolders(m_capturesFolder)
         .and_then([&] { return CreateNewFolder(m_capturesFolder, files::FormatTimeName(startedAt)); })
-        .and_then([&](const std::filesystem::path& timeFolder) {
-            const std::filesystem::path folder = timeFolder / sCameraName;
-            return CreateFolders(folder).transform([&folder] { return folder; });
-        })
+        .and_then([cameraNames](const std::filesystem::path& timeFolder) { return CreateCameraFolders(timeFolder, cameraNames); })
         .transform_error([this](const std::string& sCause) { return StorageFailure{.folder = m_capturesFolder, .sCause = sCause}; });
 }
 

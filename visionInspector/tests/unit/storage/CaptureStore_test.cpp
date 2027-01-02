@@ -3,8 +3,12 @@
 #include <cstddef>
 #include <expected>
 #include <filesystem>
+#include <format>
 #include <fstream>
+#include <latch>
 #include <string>
+#include <thread>
+#include <vector>
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
@@ -19,9 +23,11 @@
 #include "TempFolder.h"
 
 using testing::ElementsAre;
+using testing::EndsWith;
 using testing::IsEmpty;
 using testing::StartsWith;
 using testing::UnorderedElementsAre;
+using testing::UnorderedElementsAreArray;
 
 static constexpr LocalTime STARTED_AT{.iYear = 2026, .iMonth = 12, .iDay = 27, .iHour = 13, .iMinute = 3, .iSecond = 26, .iUtcOffsetMinutes = 540};
 
@@ -126,6 +132,116 @@ TEST_F(CCaptureStoreTest, shouldTellThatTheFolderOfTheCameraCannotBeCreated)
     ASSERT_FALSE(created.has_value());
     EXPECT_EQ(created.error().folder, m_captures);
     EXPECT_EQ(created.error().sCause, "cannot create " + (m_captures / "2026-12-27_13-03-26" / sCameraName).string() + ": File name too long");
+}
+
+TEST_F(CCaptureStoreTest, shouldCreateOneFolderForAllCamerasOfASet)
+{
+    const std::vector<std::string> cameraNames{"12MP_2", "12MP_3", "MODEL-12 (SERIAL1)"};
+
+    const std::filesystem::path folder = m_store.CreateSetFolder(STARTED_AT, cameraNames).value();
+
+    EXPECT_EQ(folder, m_captures / "2026-12-27_13-03-26");
+    EXPECT_THAT(ListNames(m_captures), ElementsAre("2026-12-27_13-03-26"));
+    EXPECT_THAT(ListNames(folder), UnorderedElementsAreArray(cameraNames));
+}
+
+TEST_F(CCaptureStoreTest, shouldSaveTheImagesOfSetsInTheFoldersOfTheirCameras)
+{
+    const std::filesystem::path folder = m_store.CreateSetFolder(STARTED_AT, std::vector<std::string>{"12MP_2", "12MP_3", "12MP_4"}).value();
+
+    EXPECT_EQ(m_store.Save(folder / "12MP_2", "SERIAL1", 1, MakeImage({5, 3}, CV_8UC1)).value(), folder / "12MP_2" / "SERIAL1-1.bmp");
+    EXPECT_EQ(m_store.Save(folder / "12MP_3", "SERIAL2", 1, MakeImage({5, 3}, CV_8UC3)).value(), folder / "12MP_3" / "SERIAL2-1.bmp");
+    EXPECT_EQ(m_store.Save(folder / "12MP_2", "SERIAL1", 2, MakeImage({5, 3}, CV_8UC1)).value(), folder / "12MP_2" / "SERIAL1-2.bmp");
+
+    EXPECT_THAT(ListNames(folder / "12MP_2"), UnorderedElementsAre("SERIAL1-1.bmp", "SERIAL1-2.bmp"));
+    EXPECT_THAT(ListNames(folder / "12MP_3"), ElementsAre("SERIAL2-1.bmp"));
+    // The folder of a camera that no image came from stays.
+    EXPECT_THAT(ListNames(folder / "12MP_4"), IsEmpty());
+}
+
+TEST_F(CCaptureStoreTest, shouldNumberTheTimeOfSetsInsteadOfUsingAFolderThatExists)
+{
+    const std::vector<std::string> cameraNames{"12MP_2", "12MP_3"};
+    const std::filesystem::path first = m_store.CreateFolder(STARTED_AT, "12MP_2").value();
+    std::ofstream{first / "SERIAL1-1.bmp"} << "the first";
+
+    EXPECT_EQ(m_store.CreateSetFolder(STARTED_AT, cameraNames).value(), m_captures / "2026-12-27_13-03-26-2");
+    EXPECT_EQ(m_store.CreateSetFolder(STARTED_AT, cameraNames).value(), m_captures / "2026-12-27_13-03-26-3");
+    EXPECT_EQ(m_store.CreateFolder(STARTED_AT, "12MP_2").value(), m_captures / "2026-12-27_13-03-26-4" / "12MP_2");
+
+    EXPECT_EQ(ReadText(first / "SERIAL1-1.bmp"), "the first");
+    EXPECT_THAT(ListNames(m_captures / "2026-12-27_13-03-26"), ElementsAre("12MP_2"));
+    EXPECT_THAT(ListNames(m_captures / "2026-12-27_13-03-26-2"), UnorderedElementsAreArray(cameraNames));
+    EXPECT_THAT(ListNames(m_captures / "2026-12-27_13-03-26-3"), UnorderedElementsAreArray(cameraNames));
+}
+
+TEST_F(CCaptureStoreTest, shouldGiveEveryFolderToOnlyOneOfTheThreadsThatAskAtTheSameTime)
+{
+    static constexpr int ROUND_COUNT = 50;
+    static constexpr int THREAD_COUNT = 8;
+
+    for (int iRound = 0; iRound < ROUND_COUNT; ++iRound)
+    {
+        const std::filesystem::path captures = m_folder / std::to_string(iRound) / "SentechExperiments";
+        CCaptureStore store{captures};
+        std::vector<std::expected<std::filesystem::path, StorageFailure>> timeFolders(THREAD_COUNT);
+        {
+            std::latch allReady{THREAD_COUNT};
+            std::vector<std::jthread> threads;
+            for (int i = 0; i < THREAD_COUNT; ++i)
+            {
+                threads.emplace_back([&, i] {
+                    const std::vector<std::string> cameraNames{std::format("camera {}", i)};
+                    allReady.arrive_and_wait();
+                    // The inspection workspace may start a capture while the camera workspace starts a set.
+                    timeFolders[i] = i % 2 == 0 ? store.CreateSetFolder(STARTED_AT, cameraNames) : store.CreateFolder(STARTED_AT, cameraNames.front()).transform(&std::filesystem::path::parent_path);
+                });
+            }
+        }
+
+        int iCreatedCount = 0;
+        for (int i = 0; i < THREAD_COUNT; ++i)
+        {
+            if (timeFolders[i])
+            {
+                ++iCreatedCount;
+                EXPECT_THAT(ListNames(*timeFolders[i]), ElementsAre(std::format("camera {}", i)));
+            }
+            else
+            {
+                EXPECT_EQ(timeFolders[i].error().folder, captures);
+                EXPECT_THAT(timeFolders[i].error().sCause, EndsWith(": it exists by now"));
+            }
+        }
+        EXPECT_GE(iCreatedCount, 1);
+    }
+}
+
+TEST_F(CCaptureStoreTest, shouldTellThatTheStoragePlaceOfSetsCannotBeCreated)
+{
+    std::ofstream{m_folder / "Pictures"} << "a file";
+
+    const std::expected<std::filesystem::path, StorageFailure> created = m_store.CreateSetFolder(STARTED_AT, std::vector<std::string>{"12MP_2", "12MP_3"});
+
+    ASSERT_FALSE(created.has_value());
+    EXPECT_EQ(created.error().folder, m_captures);
+    EXPECT_THAT(created.error().sCause, StartsWith("cannot create " + m_captures.string() + ": "));
+}
+
+TEST_F(CCaptureStoreTest, shouldTellThatTheFolderOfOneCameraOfASetCannotBeCreated)
+{
+    // Longer than a name can be, which only the folder of this camera meets.
+    const std::string sLongName(300, 'a');
+
+    for (const std::vector<std::string>& cameraNames : {std::vector<std::string>{sLongName, "12MP_2", "12MP_3"}, std::vector<std::string>{"12MP_2", "12MP_3", sLongName}})
+    {
+        const std::expected<std::filesystem::path, StorageFailure> created = m_store.CreateSetFolder(STARTED_AT, cameraNames);
+
+        ASSERT_FALSE(created.has_value());
+        EXPECT_EQ(created.error().folder, m_captures);
+        EXPECT_THAT(created.error().sCause, StartsWith("cannot create " + m_captures.string()));
+        EXPECT_THAT(created.error().sCause, EndsWith("/" + sLongName + ": File name too long"));
+    }
 }
 
 TEST_F(CCaptureStoreTest, shouldReadTheSamePixelsAsWereSaved)

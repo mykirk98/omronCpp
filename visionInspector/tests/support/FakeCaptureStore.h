@@ -9,7 +9,9 @@
 #include <limits>
 #include <map>
 #include <mutex>
+#include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -26,7 +28,7 @@ class CFakeCaptureStore final : public ICaptureStore
 {
 public:
     /**
-     * @param calls List that gets a line such as `Save /captures/2026-12-27_13-03-26/nut/A1-3.bmp` for every call; read it only while nobody calls a fake that shares it.
+     * @param calls List that gets a line such as `Save /captures/2026-12-27_13-03-26/nut/A1-3.bmp` or `CreateSetFolder 2026-12-27_13-03-26 nut, bolt` for every call; read it only while nobody calls a fake that shares it.
      */
     explicit CFakeCaptureStore(std::vector<std::string>& calls)
         : m_calls{calls}
@@ -44,7 +46,7 @@ public:
     }
 
     /**
-     * @brief Set whether creating a folder works from now on.
+     * @brief Set whether creating a folder, for one capture or for sets, works from now on.
      * @param result Nothing when it works, or why it does not.
      */
     void SetCreateFolderResult(std::expected<void, StorageFailure> result)
@@ -64,7 +66,7 @@ public:
     }
 
     /**
-     * @brief Run code in the middle of every save, such as code that looks at the image or throws.
+     * @brief Run code in the middle of every save, such as code that looks at the image, throws or calls `SetSaveResult` for this save.
      * @param onSave Gets the image, which the store does not keep, on the thread that saves; set it while nothing is being saved.
      */
     void SetOnSave(std::function<void(const cv::Mat& image)> onSave)
@@ -74,29 +76,38 @@ public:
 
     [[nodiscard]] uint64_t GetAvailableBytes() const override
     {
-        m_calls.emplace_back("GetAvailableBytes");
         const std::scoped_lock lock{m_mutex};
+        m_calls.emplace_back("GetAvailableBytes");
         return m_availableBytes;
     }
 
     [[nodiscard]] std::expected<std::filesystem::path, StorageFailure> CreateFolder(const LocalTime& startedAt, const std::string& sCameraName) override
     {
-        const std::string sTime = std::format("{:04}-{:02}-{:02}_{:02}-{:02}-{:02}", startedAt.iYear, startedAt.iMonth, startedAt.iDay, startedAt.iHour, startedAt.iMinute, startedAt.iSecond);
-        m_calls.push_back(std::format("CreateFolder {} {}", sTime, sCameraName));
         const std::scoped_lock lock{m_mutex};
-        if (!m_createFolderResult)
+        return CreateTimeFolder("CreateFolder", startedAt, sCameraName).transform([&sCameraName](const std::filesystem::path& timeFolder) { return timeFolder / sCameraName; });
+    }
+
+    [[nodiscard]] std::expected<std::filesystem::path, StorageFailure> CreateSetFolder(const LocalTime& startedAt, std::span<const std::string> cameraNames) override
+    {
+        std::string sNames;
+        for (const std::string& sCameraName : cameraNames)
         {
-            return std::unexpected{m_createFolderResult.error()};
+            sNames += (sNames.empty() ? "" : ", ") + sCameraName;
         }
 
-        const size_t folderCount = ++m_folderCounts[sTime];
-        return std::filesystem::path{"/captures"} / (folderCount == 1 ? sTime : std::format("{}-{}", sTime, folderCount)) / sCameraName;
+        const std::scoped_lock lock{m_mutex};
+        return CreateTimeFolder("CreateSetFolder", startedAt, sNames);
     }
 
     [[nodiscard]] std::expected<std::filesystem::path, StorageFailure> Save(const std::filesystem::path& folder, const std::string& sSerialNumber, size_t number, const cv::Mat& image) override
     {
         const std::filesystem::path file = folder / std::format("{}-{}.bmp", sSerialNumber, number);
-        m_calls.push_back(std::format("Save {}", file.string()));
+        {
+            const std::scoped_lock lock{m_mutex};
+            m_calls.push_back(std::format("Save {}", file.string()));
+        }
+
+        // Without the lock, because this code may change what the save answers.
         if (m_onSave)
         {
             m_onSave(image);
@@ -107,6 +118,20 @@ public:
     }
 
 private:
+    /** @brief Note a call and give it a folder that no other call got, or the failure that the test set; the caller holds the lock. */
+    std::expected<std::filesystem::path, StorageFailure> CreateTimeFolder(std::string_view sFunction, const LocalTime& startedAt, const std::string& sCameraNames)
+    {
+        const std::string sTime = std::format("{:04}-{:02}-{:02}_{:02}-{:02}-{:02}", startedAt.iYear, startedAt.iMonth, startedAt.iDay, startedAt.iHour, startedAt.iMinute, startedAt.iSecond);
+        m_calls.push_back(std::format("{} {} {}", sFunction, sTime, sCameraNames));
+        if (!m_createFolderResult)
+        {
+            return std::unexpected{m_createFolderResult.error()};
+        }
+
+        const size_t folderCount = ++m_folderCounts[sTime];
+        return std::filesystem::path{"/captures"} / (folderCount == 1 ? sTime : std::format("{}-{}", sTime, folderCount));
+    }
+
     std::vector<std::string>& m_calls;
     mutable std::mutex m_mutex;
     uint64_t m_availableBytes = std::numeric_limits<uint64_t>::max();
