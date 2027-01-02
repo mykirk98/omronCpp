@@ -5,10 +5,17 @@
 #include <cstdint>
 #include <filesystem>
 #include <format>
+#include <future>
+#include <iterator>
 #include <map>
 #include <optional>
+#include <ranges>
+#include <set>
+#include <sstream>
+#include <stdexcept>
 #include <stop_token>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -42,6 +49,10 @@
 #include "FakeLogger.h"
 #include "FakeRosterObserver.h"
 #include "FakeSessionObserver.h"
+#include "FakeSetListObserver.h"
+#include "ImageFiles.h"
+#include "ImageList.h"
+#include "InspectionItem.h"
 #include "InspectionSession.h"
 #include "LiveCapture.h"
 #include "LocalTime.h"
@@ -52,9 +63,12 @@
 #include "ReferenceFiles.h"
 #include "ReferenceShelf.h"
 #include "RoomyCaptureStore.h"
+#include "SetCapture.h"
+#include "SetRecordFile.h"
 #include "SettingsFile.h"
 #include "SettingsKeeper.h"
 #include "SharedCameraGateway.h"
+#include "SyncSet.h"
 #include "TempFolder.h"
 #include "UsedMemory.h"
 #include "VirtualLight.h"
@@ -75,17 +89,29 @@ using testing::Not;
 using testing::Optional;
 using testing::Pair;
 using testing::SizeIs;
+using testing::StartsWith;
 using testing::UnorderedElementsAreArray;
 using testing::VariantWith;
 
-static constexpr LocalTime NOW{.iYear = 2026, .iMonth = 12, .iDay = 30, .iHour = 9, .iMinute = 30, .iSecond = 5, .iUtcOffsetMinutes = 540};
+static constexpr LocalTime NOW{.iYear = 2026, .iMonth = 12, .iDay = 30, .iHour = 9, .iMinute = 30, .iSecond = 5, .iUtcOffsetMinutes = 540, .iMillisecond = 412};
 static constexpr milliseconds STEP{250};         // The program looks after the cameras this often, and here each of them sends one image meanwhile.
 static constexpr double IMAGES_PER_SECOND = 4.0; // What comes of that.
 static constexpr int IMAGE_SIDE = 200;           // In pixels of 1 byte, so many that images which pile up show in the memory.
 static constexpr seconds A_WHILE{60};            // Longer than the computer can need to connect, however busy it is, because that counts as time too.
+static constexpr milliseconds A_MOMENT{20};      // In which another thread gets as far as it can.
 
 // In the order in which they are checked, which is neither that of the names nor that of the search. SERIAL5, SERIAL8 and SERIAL9 are left out.
 static const std::vector<std::string> CHECKED{"SERIAL6", "SERIAL2", "SERIAL7", "SERIAL4", "SERIAL1", "SERIAL3"};
+
+// Four cameras on the same port, also in another order than that of the list, where they are 1MP_1, 1MP_2, 5MP_1 and 5MP_2.
+static const std::vector<std::string> SET_CAMERAS{"SERIAL3", "SERIAL1", "SERIAL4", "SERIAL2"};
+
+// The byte order mark and the names of the columns, from docs/camera/spec.md, section 6.5.
+static constexpr std::string_view BYTE_ORDER_MARK{"\xEF\xBB\xBF"};
+static constexpr std::string_view COLUMN_NAMES{"set,camera,serial,image,missing,requested_at,clock,camera_time,exposure_ms,gain_db"};
+
+/** @brief One line of `sets.csv`: the value of every column, by the name of the column. */
+using CsvLine = std::map<std::string, std::string>;
 
 namespace
 {
@@ -98,7 +124,7 @@ public:
     /**
      * @param network Cameras, which must outlive this object.
      * @param programFolder Full path of the folder that the program keeps its files in.
-     * @param capturesFolder Full path of the folder that the images of the inspection go to.
+     * @param capturesFolder Full path of the folder that the images of the inspection and of the sets go to.
      */
     CCameraProgram(CFakeCameraNetwork& network, const std::filesystem::path& programFolder, const std::filesystem::path& capturesFolder)
         : m_network{network},
@@ -184,6 +210,22 @@ public:
     [[nodiscard]] CaptureOutcome Capture(const std::string& sSerialNumber, std::stop_token stopToken)
     {
         return m_liveCapture.Run(m_network.GetCamera(sSerialNumber).GetCamera(), m_captureObserver, std::move(stopToken));
+    }
+
+    /** @brief Capture a set as the button of the camera workspace does, which has to be possible now and which another thread may do beside the inspection. */
+    void CaptureSet()
+    {
+        EXPECT_TRUE(m_setCapture.Request());
+        m_setCapture.Run(m_now);
+    }
+
+    /**
+     * @brief Read the list of the sets.
+     * @return Every set that a person sees.
+     */
+    [[nodiscard]] std::vector<SyncSet> GetSets() const
+    {
+        return m_setListObserver.GetSets();
     }
 
     /**
@@ -287,10 +329,12 @@ private:
     CFakeFrameObserver m_frameObserver;
     CFakeCameraNoticeObserver m_noticeObserver;
     CFakeCameraWatchObserver m_watchObserver;
+    CFakeSetListObserver m_setListObserver;
     CPresetFile m_presetFile;
     CReferenceFiles m_referenceFiles;
     CSettingsFile m_settingsFile;
     CRoomyCaptureStore m_captureStore;
+    CSetRecordFile m_setRecords;
 
     CCameraNoticeBoard m_notices{m_noticeObserver, m_logger};
     CPresetShelf m_presets{m_presetFile};
@@ -298,6 +342,7 @@ private:
     CCameraLink m_link{m_roster, m_notices, m_network, {.settings = m_settingsObserver, .frames = m_frameObserver}, m_logger};
     CCameraTuning m_tuning{m_roster, m_presets, m_notices, m_clock, m_logger};
     CCameraWatch m_watch{m_roster, m_notices, m_watchObserver};
+    CSetCapture m_setCapture{m_roster, m_notices, m_setListObserver, {.network = m_network, .store = m_captureStore, .records = m_setRecords, .clock = m_clock, .logger = m_logger}};
     CSharedCameraGateway m_gateway{m_network, m_roster, m_notices, m_logger};
     CCameraSearch m_search{m_gateway, m_logger};
 
@@ -319,6 +364,78 @@ static std::vector<std::string> ListOthers(const std::string& sSerialNumber)
     std::vector<std::string> others = CHECKED;
     std::erase(others, sSerialNumber);
     return others;
+}
+
+/** @brief Split a line of a CSV file, whose values must hold no comma. */
+static std::vector<std::string> SplitCells(std::string_view line)
+{
+    std::vector<std::string> cells;
+    for (const auto cell : std::views::split(line, ','))
+    {
+        cells.emplace_back(cell.begin(), cell.end());
+    }
+
+    return cells;
+}
+
+/** @brief Read the record of the sets in a folder and expect that it begins with the names of the columns. */
+static std::vector<CsvLine> ReadRecord(const std::filesystem::path& folder)
+{
+    std::istringstream stream{ReadText(folder / "sets.csv")};
+    std::string sLine;
+    std::getline(stream, sLine);
+    EXPECT_EQ(sLine, std::string{BYTE_ORDER_MARK}.append(COLUMN_NAMES));
+
+    const std::vector<std::string> columns = SplitCells(COLUMN_NAMES);
+    std::vector<CsvLine> lines;
+    while (std::getline(stream, sLine))
+    {
+        const std::vector<std::string> cells = SplitCells(sLine);
+        if (cells.size() != columns.size())
+        {
+            throw std::runtime_error{"This line does not have a cell for every column: " + sLine};
+        }
+
+        CsvLine& line = lines.emplace_back();
+        for (size_t i = 0; i < columns.size(); ++i)
+        {
+            line[columns[i]] = cells[i];
+        }
+    }
+
+    return lines;
+}
+
+/** @brief Get the value that each line has in a column. */
+static std::vector<std::string> GetColumn(const std::vector<CsvLine>& lines, const std::string& sColumn)
+{
+    std::vector<std::string> values;
+    for (const CsvLine& line : lines)
+    {
+        values.push_back(line.at(sColumn));
+    }
+
+    return values;
+}
+
+/** @brief List the images of a folder as the dataset mode of the inspection workspace does. */
+static std::set<std::string> ListImages(const std::filesystem::path& folder)
+{
+    std::set<std::string> images;
+    for (const InspectionItem& item : images::MakeDatasetItems(CImageFiles{}, folder, {}).value().items)
+    {
+        images.insert(item.file.string());
+    }
+
+    return images;
+}
+
+/** @brief Pick the lines that start with a text. */
+static std::vector<std::string> Filter(const std::vector<std::string>& lines, std::string_view start)
+{
+    std::vector<std::string> found;
+    std::ranges::copy_if(lines, std::back_inserter(found), [start](const std::string& sLine) { return sLine.starts_with(start); });
+    return found;
 }
 
 /** @brief Nine cameras, whose values stay when the program ends, and the program, which was just started and has found them. */
@@ -385,6 +502,37 @@ protected:
         return descriptions;
     }
 
+    /** @brief Write down for each of the nine cameras which signals from its port it obeys, by its serial number. */
+    [[nodiscard]] std::map<std::string, std::string> DescribeSignalKeys()
+    {
+        std::map<std::string, std::string> descriptions;
+        for (const FoundCamera& found : CFakeCameraNetwork::GetSurvey().cameras)
+        {
+            const CFakeLiveCamera& camera = m_network.GetCamera(found.camera.sSerialNumber);
+            descriptions[found.camera.sSerialNumber] = std::format("group {}, mask {}, device {}", camera.GetShooting().signalGroupKey, camera.GetShooting().signalGroupMask, camera.GetSignalDeviceKey());
+        }
+
+        return descriptions;
+    }
+
+    /** @brief Let cameras follow the same clock as soon as the program lets them match theirs. */
+    void ShareClock(const std::vector<std::string>& serialNumbers, const std::string& sClock)
+    {
+        for (const std::string& sSerialNumber : serialNumbers)
+        {
+            m_network.GetCamera(sSerialNumber).SetClock(sClock);
+        }
+    }
+
+    /** @brief Capture one set after the other. */
+    void CaptureSets(size_t count)
+    {
+        for (size_t i = 0; i < count; ++i)
+        {
+            m_program->CaptureSet();
+        }
+    }
+
     /** @brief List the serial numbers of the cameras in the order in which the program used them, each time that it went on to another one. */
     [[nodiscard]] std::vector<std::string> ListUsedCameras() const
     {
@@ -405,6 +553,7 @@ protected:
     const CTempFolder m_folder;
     const std::filesystem::path m_programFolder = m_folder.GetPath() / "VisionInspector";
     const std::filesystem::path m_capturesFolder = m_folder.GetPath() / "captures";
+    const std::filesystem::path m_setFolder = m_capturesFolder / "2026-12-30_09-30-05"; ///< Folder of the first sets
     CFakeCameraNetwork m_network;
     std::optional<CCameraProgram> m_program{std::in_place, m_network, m_programFolder, m_capturesFolder};
 };
@@ -644,4 +793,148 @@ TEST_F(CCameraWorkspaceTest, shouldLeaveEveryCameraAsItWasWhenTheProgramEnds)
     }
     EXPECT_THAT(m_network.GetCamera("SERIAL4").GetCalls(), Contains("StopWhiteBalance"));
     EXPECT_THAT(m_network.GetCamera("SERIAL5").GetCalls(), IsEmpty());
+}
+
+// The limits of docs/camera/spec.md, sections 6.4 and 11.3.
+TEST_F(CCameraWorkspaceTest, shouldSaveAHundredSetsWithoutMoreMemoryForMoreSets)
+{
+    static constexpr size_t FEW = 10;
+    static constexpr size_t MANY = 100;
+    static constexpr int64_t LIMIT = 100'000'000;
+    for (const std::string& sSerialNumber : SET_CAMERAS)
+    {
+        // The pixels that a single color camera sends between the two take more than the limit.
+        m_network.GetCamera(sSerialNumber).SetSignalAnswer(SignalAnswer{.imageSize = {1000, 500}});
+    }
+    ShareClock(SET_CAMERAS, "clock");
+    m_program->Connect(SET_CAMERAS);
+
+    CaptureSets(FEW);
+    const int64_t usedMemory = GetUsedMemory();
+    CaptureSets(MANY - FEW);
+
+    EXPECT_LE(GetUsedMemory() - usedMemory, LIMIT);
+    EXPECT_THAT(m_program->GetSets(), SizeIs(MANY));
+    const std::vector<CsvLine> lines = ReadRecord(m_setFolder);
+    EXPECT_THAT(lines, AllOf(SizeIs(MANY * SET_CAMERAS.size()), Each(AllOf(Contains(Pair("missing", "")), Contains(Pair("clock", "1"))))));
+    const std::vector<std::string> images = GetColumn(lines, "image");
+    EXPECT_EQ(images.back(), (m_setFolder / "5MP_2" / "SERIAL4-100.bmp").string());
+    // Each line has another image, and the folder has these and no others.
+    EXPECT_THAT(ListImages(m_setFolder), SizeIs(lines.size()));
+    EXPECT_EQ(ListImages(m_setFolder), std::set<std::string>(images.begin(), images.end()));
+    EXPECT_EQ(m_program->GetNotice(), std::nullopt);
+}
+
+TEST_F(CCameraWorkspaceTest, shouldCaptureASetWithoutTheCameraThatIsLost)
+{
+    m_program->Connect(SET_CAMERAS);
+    m_program->PassTime(A_WHILE, SET_CAMERAS);
+    m_network.GetCamera("SERIAL3").SetResponding(false);
+    m_program->PassTime(CCameraWatch::LOST_AFTER, {"SERIAL1", "SERIAL2", "SERIAL4"});
+    ASSERT_THAT(m_program->ListCameras(CameraStatus::Lost), ElementsAre("SERIAL3"));
+
+    m_program->CaptureSet();
+
+    const std::string sFirst = (m_setFolder / "1MP_1" / "SERIAL1-1.bmp").string();
+    const std::string sSecond = (m_setFolder / "1MP_2" / "SERIAL2-1.bmp").string();
+    const std::string sFourth = (m_setFolder / "5MP_2" / "SERIAL4-1.bmp").string();
+    const std::vector<CsvLine> lines = ReadRecord(m_setFolder);
+    EXPECT_THAT(GetColumn(lines, "serial"), ElementsAre("SERIAL1", "SERIAL2", "SERIAL3", "SERIAL4"));
+    EXPECT_THAT(GetColumn(lines, "missing"), ElementsAre("", "", "NOT_CONNECTED", ""));
+    EXPECT_THAT(GetColumn(lines, "image"), ElementsAre(sFirst, sSecond, "", sFourth));
+    EXPECT_THAT(ListImages(m_setFolder), ElementsAre(sFirst, sSecond, sFourth));
+    EXPECT_THAT(ListNames(m_setFolder / "5MP_1"), IsEmpty());
+}
+
+TEST_F(CCameraWorkspaceTest, shouldCaptureASetThroughTwoPortsWithAClockEach)
+{
+    ShareClock({"SERIAL1", "SERIAL2"}, "clock of port 1");
+    ShareClock({"SERIAL6", "SERIAL7"}, "clock of port 2");
+    m_network.GetCamera("SERIAL2").SetSignalAnswer(SignalAnswer{.lateness = std::chrono::microseconds{120}});
+    m_network.GetCamera("SERIAL7").SetSignalAnswer(SignalAnswer{.lateness = std::chrono::microseconds{340}});
+    m_program->Connect({"SERIAL6", "SERIAL2", "SERIAL7", "SERIAL1"});
+
+    m_program->CaptureSet();
+
+    // The one with the name en5 is port 1, although its ID comes last.
+    EXPECT_THAT(Filter(m_network.GetCalls(), "SendSignals"), ElementsAre("SendSignals adapter-b adapter-a"));
+    const std::vector<CsvLine> lines = ReadRecord(m_setFolder);
+    EXPECT_THAT(GetColumn(lines, "camera"), ElementsAre("1MP_1", "1MP_2", "12MP_1", "12MP_2"));
+    EXPECT_THAT(GetColumn(lines, "clock"), ElementsAre("1", "1", "2", "2"));
+    EXPECT_THAT(ListImages(m_setFolder), SizeIs(4));
+    ASSERT_THAT(m_program->GetSets(), SizeIs(1));
+    const SetSpread spread = sets::MeasureSpread(m_program->GetSets().front());
+    EXPECT_TRUE(spread.bSplit);
+    EXPECT_THAT(spread.milliseconds, Optional(0.34));
+}
+
+TEST_F(CCameraWorkspaceTest, shouldInspectWithACameraOfASetOnlyAfterTheSetIsSaved)
+{
+    // These outlive the threads below, also when the test fails before those end.
+    std::atomic<bool> bCapturing = false;
+    std::atomic<bool> bReleased = false;
+    std::stop_source inspectionEnd;
+    m_program->Connect({"SERIAL1", "SERIAL3"});
+    m_network.GetCamera("SERIAL1").SetOnShoot([&bCapturing, &bReleased](ShootingMode mode) {
+        if (mode == ShootingMode::OnSignal)
+        {
+            bCapturing = true;
+            EXPECT_TRUE(WaitUntil([&bReleased] { return bReleased.load(); }));
+        }
+    });
+    m_network.GetCamera("SERIAL3").SetAnswer([&inspectionEnd](size_t) {
+        // One image is enough.
+        inspectionEnd.request_stop();
+        return CameraFrame{.image = cv::Mat(8, 8, CV_8UC3, cv::Scalar::all(128.0)), .receivedAt = steady_clock::now()};
+    });
+
+    std::future<void> set = std::async(std::launch::async, [this] { m_program->CaptureSet(); });
+    ASSERT_TRUE(WaitUntil([&bCapturing] { return bCapturing.load(); }));
+    std::future<CaptureOutcome> inspection = std::async(std::launch::async, [this, &inspectionEnd] { return m_program->Capture("SERIAL3", inspectionEnd.get_token()); });
+    // All that it does between this line of the log and the wait for the camera takes no time.
+    EXPECT_TRUE(WaitUntil([this] { return !Filter(m_program->GetLogLines(), "[info] capture_started").empty(); }));
+    EXPECT_EQ(inspection.wait_for(A_MOMENT), std::future_status::timeout);
+    bReleased = true;
+
+    set.get();
+    EXPECT_EQ(inspection.get().capturedCount, 1);
+    std::vector<std::string> steps = m_program->GetLogLines();
+    std::erase_if(steps, [](const std::string& sLine) { return !sLine.starts_with("[info] set_") && !sLine.starts_with("[info] camera_handed_over"); });
+    EXPECT_THAT(steps, ElementsAre(StartsWith("[info] set_requested"), StartsWith("[info] set_image_received"), StartsWith("[info] set_image_received"), StartsWith("[info] set_saved"), "[info] camera_handed_over camera=5MP_1"));
+    EXPECT_THAT(ListNames(m_setFolder / "5MP_1"), ElementsAre("SERIAL3-1.bmp"));
+    EXPECT_THAT(ListNames(m_capturesFolder / "2026-12-30_09-30-05-2" / "5MP_1"), ElementsAre("SERIAL3-1.bmp"));
+}
+
+TEST_F(CCameraWorkspaceTest, shouldLeaveEveryCameraAsItWasWhenTheProgramEndsAfterASet)
+{
+    // As another program could have left them.
+    m_network.GetCamera("SERIAL6").SetShooting({.sMode = "Off", .sSignalSource = "Line1", .signalGroupKey = 7, .signalGroupMask = 9});
+    m_network.GetCamera("SERIAL7").SetClockSync(true);
+    const std::map<std::string, std::string> first = DescribeAll();
+    const std::map<std::string, std::string> firstKeys = DescribeSignalKeys();
+    m_program->Connect(CHECKED);
+
+    m_program->CaptureSet();
+    for (const std::string& sSerialNumber : CHECKED)
+    {
+        EXPECT_NE(Describe(sSerialNumber), first.at(sSerialNumber));
+        EXPECT_NE(DescribeSignalKeys().at(sSerialNumber), firstKeys.at(sSerialNumber));
+    }
+
+    m_program->GetLink().CloseAll();
+    EXPECT_EQ(DescribeAll(), first);
+    EXPECT_EQ(DescribeSignalKeys(), firstKeys);
+}
+
+TEST_F(CCameraWorkspaceTest, shouldLogTheStepsOfASetInTheirOrder)
+{
+    m_network.GetCamera("SERIAL3").SetSignalAnswer(SignalAnswer{.arrivalTime = milliseconds{1234}});
+    m_program->Connect({"SERIAL3", "SERIAL1"});
+
+    m_program->CaptureSet();
+
+    EXPECT_THAT(Filter(m_program->GetLogLines(), "[info] set_"), ElementsAre("[info] set_requested set=1",
+                                                                             "[info] set_image_received set=1 camera=1MP_1 received_at=2026-12-30T09:30:05.512+09:00",
+                                                                             "[info] set_image_received set=1 camera=5MP_1 received_at=2026-12-30T09:30:06.646+09:00",
+                                                                             "[info] set_saved set=1 saved_count=2 folder=" + m_setFolder.string()));
 }
