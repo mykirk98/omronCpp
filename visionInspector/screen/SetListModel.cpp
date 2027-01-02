@@ -20,6 +20,7 @@
 #include "CameraEvents.h"
 #include "ImageProvider.h"
 #include "LocalTime.h"
+#include "SetText.h"
 #include "SyncSet.h"
 
 using namespace Qt::StringLiterals;
@@ -51,12 +52,6 @@ struct Badge
 static bool IsComplete(const SyncSet& set) noexcept
 {
     return sets::CountSaved(set) == set.shots.size();
-}
-
-/** @brief Write the number of a set as wide as those of the first 999 sets. */
-static QString GetNumberText(const SyncSet& set)
-{
-    return QString::fromStdString(std::format("{:03}", set.number));
 }
 
 /** @brief Write how far apart cameras captured, or a dash when that could not be measured. */
@@ -97,7 +92,7 @@ static QList<bool> GetMissingFlags(const SyncSet& set)
 static QString GetCaption(const SyncSet& set)
 {
     const LocalTime& time = set.requestedAt;
-    return u"묶음 "_s + GetNumberText(set) + QString::fromStdString(std::format(" · {:02}:{:02}:{:02}.{:03}", time.iHour, time.iMinute, time.iSecond, time.iMillisecond));
+    return u"묶음 "_s + GetSetNumberText(set.number) + QString::fromStdString(std::format(" · {:02}:{:02}:{:02}.{:03}", time.iHour, time.iMinute, time.iSecond, time.iMillisecond));
 }
 
 CSetListModel::CSetListModel(const CCameraEvents& events)
@@ -169,7 +164,7 @@ QString CSetListModel::GetViewedText() const
     }
 
     const SyncSet& set = m_lines[*m_viewed].set;
-    return u"묶음 %1의 이미지 %2장"_s.arg(GetNumberText(set)).arg(sets::CountSaved(set));
+    return u"묶음 %1의 이미지 %2장"_s.arg(GetSetNumberText(set.number)).arg(sets::CountSaved(set));
 }
 
 QVariantList CSetListModel::GetViewedImages() const
@@ -209,7 +204,7 @@ QVariant CSetListModel::data(const QModelIndex& index, int iRole) const
     switch (static_cast<Role>(iRole))
     {
     case Role::NumberText:
-        return GetNumberText(line.set);
+        return GetSetNumberText(line.set.number);
     case Role::MissingFlags:
         return QVariant::fromValue(GetMissingFlags(line.set));
     case Role::BadgeText:
