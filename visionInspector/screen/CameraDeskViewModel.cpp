@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <filesystem>
 #include <functional>
 #include <optional>
@@ -36,6 +37,9 @@
 #include "FrameRouter.h"
 #include "JobThread.h"
 #include "Notice.h"
+#include "PathText.h"
+#include "SetCapture.h"
+#include "SetListModel.h"
 #include "VideoCellModel.h"
 
 using namespace Qt::StringLiterals;
@@ -62,6 +66,12 @@ static QVariantMap DescribeLoad(const PortLoad& port)
     return {{u"text"_s, u"%1 / %2 Mbps"_s.arg(loadText, GetSpeedText(*port.limitMegabitsPerSecond))}, {u"share"_s, std::min(share, 1.0)}, {u"high"_s, share > HIGH_SHARE}, {u"limited"_s, true}};
 }
 
+/** @brief Count the checked cameras that are doing something. */
+static size_t CountChecked(const std::vector<CameraRow>& rows, CameraStatus status)
+{
+    return static_cast<size_t>(std::ranges::count_if(rows, [status](const CameraRow& row) { return row.bChecked && row.status == status; }));
+}
+
 CCameraDeskViewModel::CCameraDeskViewModel(CJobThread& cameraThread, CJobThread& linkThread, const CameraDeskUseCases& useCases, const CameraDeskParts& parts, std::filesystem::path logFile)
     : m_cameraThread{cameraThread},
       m_linkThread{linkThread},
@@ -78,6 +88,14 @@ CCameraDeskViewModel::CCameraDeskViewModel(CJobThread& cameraThread, CJobThread&
     connect(&m_parts.cameras, &CCameraViewModel::SearchFailed, this, [this] { PostJob([this] { ShowUnexpectedError(); }, [] {}); });
     connect(&m_parts.events, &CCameraEvents::RosterChanged, this, &CCameraDeskViewModel::ShowRows);
     connect(&m_parts.events, &CCameraEvents::StatsChanged, this, [this](const std::vector<CameraStats>&, const std::vector<PortLoad>& ports) { ShowLoads(ports); });
+    // m_parts.settings was made first, so it hears first that a capture is over and sends the values that it held back. The
+    // frame rates are halved after that.
+    connect(&m_parts.events, &CCameraEvents::CaptureChanged, this, &CCameraDeskViewModel::ShowCapture);
+    connect(&m_parts.events, &CCameraEvents::SetsCleared, this, [this](const std::filesystem::path& folder) {
+        m_setFolder = GetPathText(folder);
+        emit Changed();
+    });
+    connect(&m_parts.sets, &CSetListModel::HeadChanged, this, &CCameraDeskViewModel::Changed);
     connect(&m_parts.notice, &CCameraNoticeViewModel::ActionRequested, this, &CCameraDeskViewModel::FinishNotice);
 }
 
@@ -93,6 +111,7 @@ void CCameraDeskViewModel::StartUp()
 void CCameraDeskViewModel::BeginShutdown()
 {
     m_workTimer.stop();
+    // A set that the camera thread has decided on already comes first. One that it decides on later finds no camera any more.
     m_linkThread.Post([this](const std::stop_token&) { m_useCases.link.CloseAll(); }, [this] { ShowUnexpectedError(); });
 }
 
@@ -131,6 +150,23 @@ void CCameraDeskViewModel::Select(const QString& serial)
     });
 }
 
+void CCameraDeskViewModel::CaptureSet()
+{
+    m_parts.settings.SendWaiting();
+    ++m_iRequesting;
+    const auto request = [this] {
+        if (m_useCases.setCapture.Request())
+        {
+            // Not from the thread of the window, which may be past BeginShutdown before it hears of the request.
+            m_linkThread.Post([this](const std::stop_token&) { m_useCases.setCapture.Run(std::chrono::steady_clock::now()); }, [this] { ShowUnexpectedError(); });
+        }
+    };
+    PostJob(request, [this] {
+        --m_iRequesting;
+        HalveFrameRates();
+    });
+}
+
 CCameraListModel* CCameraDeskViewModel::GetList() const noexcept
 {
     return &m_parts.list;
@@ -144,6 +180,11 @@ CVideoCellModel* CCameraDeskViewModel::GetCells() const noexcept
 CCameraSettingsViewModel* CCameraDeskViewModel::GetSettings() const noexcept
 {
     return &m_parts.settings;
+}
+
+CSetListModel* CCameraDeskViewModel::GetSets() const noexcept
+{
+    return &m_parts.sets;
 }
 
 CCameraNoticeViewModel* CCameraDeskViewModel::GetNotice() const noexcept
@@ -173,16 +214,47 @@ QVariantList CCameraDeskViewModel::GetPortLoads() const
 
 bool CCameraDeskViewModel::CanFind() const noexcept
 {
-    return GetCameraActions({.bSearching = m_parts.cameras.IsSearching()}).bFind;
+    return GetActions().bFind;
+}
+
+bool CCameraDeskViewModel::CanCaptureSet() const noexcept
+{
+    return GetActions().bCaptureSet;
+}
+
+QString CCameraDeskViewModel::GetCaptureText() const
+{
+    return m_connectedCount == 0 ? u"동시 촬영"_s : u"동시 촬영 (%1대)"_s.arg(m_connectedCount);
 }
 
 QString CCameraDeskViewModel::GetStatusText() const
 {
+    if (m_capturingSetNumber)
+    {
+        // As wide as the numbers in the list of the sets.
+        return u"묶음 %1 찍는 중"_s.arg(*m_capturingSetNumber, 3, 10, u'0');
+    }
+
     if (m_parts.cameras.IsSearching())
     {
         return u"카메라를 찾는 중"_s;
     }
 
+    return m_setFolder.isEmpty() ? GetCamerasText() : u"%1 · 이미지 저장: %2"_s.arg(GetCamerasText(), m_setFolder);
+}
+
+QString CCameraDeskViewModel::GetSetCountText() const
+{
+    return u"묶음 %1개"_s.arg(m_parts.sets.rowCount());
+}
+
+CameraActions CCameraDeskViewModel::GetActions() const noexcept
+{
+    return GetCameraActions({.bSearching = m_parts.cameras.IsSearching(), .bCapturingSet = m_capturingSetNumber.has_value(), .connectedCount = m_connectedCount, .connectingCount = m_connectingCount});
+}
+
+QString CCameraDeskViewModel::GetCamerasText() const
+{
     if (m_cameraCount == 0)
     {
         return u"카메라를 찾지 못함"_s;
@@ -222,7 +294,9 @@ void CCameraDeskViewModel::ShowSearch()
 void CCameraDeskViewModel::ShowRows(const std::vector<CameraRow>& rows, const std::optional<std::string>& selectedSerialNumber)
 {
     m_cameraCount = rows.size();
-    m_connectedCount = static_cast<size_t>(std::ranges::count(rows, CameraStatus::Connected, &CameraRow::status));
+    m_connectedCount = CountChecked(rows, CameraStatus::Connected);
+    // A camera that lost its check while it is being connected stays `Connecting` until that has ended, but belongs to no set.
+    m_connectingCount = CountChecked(rows, CameraStatus::Connecting);
     m_toldSelected = selectedSerialNumber;
     if (m_iSelecting == 0)
     {
@@ -259,6 +333,26 @@ void CCameraDeskViewModel::ShowSelected(const std::optional<std::string>& serial
     emit Changed();
 }
 
+void CCameraDeskViewModel::ShowCapture(const std::optional<size_t>& capturingSetNumber)
+{
+    m_capturingSetNumber = capturingSetNumber;
+    HalveFrameRates();
+    emit Changed();
+}
+
+void CCameraDeskViewModel::HalveFrameRates()
+{
+    if (m_capturingSetNumber || m_iRequesting > 0)
+    {
+        return;
+    }
+
+    for (const std::string& sSerialNumber : std::exchange(m_toHalve, {}))
+    {
+        PostJob([this, sSerialNumber] { m_useCases.tuning.HalveFrameRate(sSerialNumber, std::chrono::steady_clock::now()); }, [] {});
+    }
+}
+
 void CCameraDeskViewModel::FinishNotice(const CameraNotice& notice)
 {
     // Not in a job, because one that runs now may show another notice, which nobody would have read then.
@@ -269,7 +363,8 @@ void CCameraDeskViewModel::FinishNotice(const CameraNotice& notice)
     }
     else if (const auto* const pNotReceived = std::get_if<ImagesNotReceived>(&notice))
     {
-        PostJob([this, sSerialNumber = pNotReceived->camera.sSerialNumber] { m_useCases.tuning.HalveFrameRate(sSerialNumber, std::chrono::steady_clock::now()); }, [] {});
+        m_toHalve.push_back(pNotReceived->camera.sSerialNumber);
+        HalveFrameRates();
     }
 }
 

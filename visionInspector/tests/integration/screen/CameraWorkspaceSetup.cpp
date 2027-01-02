@@ -1,6 +1,7 @@
 #include "CameraWorkspaceSetup.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
@@ -10,7 +11,9 @@
 #include <format>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
+#include <span>
 #include <stop_token>
 #include <string>
 #include <utility>
@@ -27,6 +30,7 @@
 
 #include "Brightness.h"
 #include "CameraDescriptor.h"
+#include "CameraError.h"
 #include "CameraFormat.h"
 #include "CameraFrame.h"
 #include "CameraNotice.h"
@@ -35,10 +39,13 @@
 #include "CameraViewModel.h"
 #include "CheckedCamera.h"
 #include "FakeCameraNetwork.h"
+#include "FakeCaptureStore.h"
 #include "FakeImageReader.h"
 #include "FakeLiveCamera.h"
 #include "ICameraGateway.h"
+#include "ICameraNetwork.h"
 #include "IClock.h"
+#include "ILiveCamera.h"
 #include "ILogger.h"
 #include "LocalTime.h"
 #include "NetworkSurvey.h"
@@ -63,7 +70,10 @@ static const QString GREY = u"SERIAL5"_s;
 static const QString LARGE = u"SERIAL6"_s;
 static const std::string USED_ELSEWHERE = "SERIAL9";
 
+// The sets of both kinds look the same, those of the cameras and those of `AddSet`.
 static const std::filesystem::path SET_FOLDER = "/captures/2026-12-29_14-03-11";
+static constexpr LocalTime SET_FOLDER_TIME{.iYear = 2026, .iMonth = 12, .iDay = 29, .iHour = 14, .iMinute = 3, .iSecond = 11, .iUtcOffsetMinutes = 540};
+static constexpr int64_t SPREAD_NS = 340'000;
 
 /**
  * @brief How a set for the tests of the list and the images looks.
@@ -94,6 +104,7 @@ std::optional<MockupState> FindMockupState(const QString& name)
         {u"camera-found"_s, MockupState::Found},
         {u"camera-grid"_s, MockupState::Grid},
         {u"camera-single"_s, MockupState::Single},
+        {u"camera-sync"_s, MockupState::Sync},
         {u"camera-lost"_s, MockupState::Lost},
         {u"camera-dropped"_s, MockupState::Dropped},
         {u"camera-inspecting"_s, MockupState::Inspecting},
@@ -165,6 +176,15 @@ static std::vector<CCameraPreset> MakePresets()
     return presets;
 }
 
+/** @brief Get what a search finds, in which the four cameras share a port as in the mockup. */
+static NetworkSurvey GetMockupSurvey()
+{
+    NetworkSurvey survey = CFakeCameraNetwork::GetSurvey();
+    const auto find = [&survey](const QString& serial) { return std::ranges::find(survey.cameras, serial.toStdString(), [](const FoundCamera& found) { return found.camera.sSerialNumber; }); };
+    find(LARGE)->sPortId = find(SMALL)->sPortId;
+    return survey;
+}
+
 /** @brief Find every camera in the order of the list. */
 static std::vector<FoundCamera> GetSortedCameras()
 {
@@ -198,7 +218,6 @@ static SyncSet MakeSet(size_t number, const std::vector<FoundCamera>& cameras, S
 {
     constexpr double EXPOSURE_MS = 8.0;
     constexpr int64_t EXPOSURE_END_NS = 1'798'866'206'420'345'601;
-    constexpr int64_t SPREAD_NS = 340'000;
 
     SyncSet set{.number = number, .requestedAt = GetSetTime(number), .shots = {}};
     for (const FoundCamera& found : cameras)
@@ -225,6 +244,77 @@ static SyncSet MakeSet(size_t number, const std::vector<FoundCamera>& cameras, S
     return set;
 }
 
+/** @brief Get how a camera answers a signal, which is late for every third one and so for two of the four. */
+static SignalAnswer GetSignalAnswer(const std::string& sSerialNumber)
+{
+    return {.lateness = std::chrono::nanoseconds{(sSerialNumber.back() - '0') % 3 == 0 ? SPREAD_NS : 0}};
+}
+
+namespace
+{
+/**
+ * @brief A clock that goes on only when somebody asks it, so that the sets of the cameras have the times of `GetSetTime`.
+ */
+class CSetClock final : public IClock
+{
+public:
+    [[nodiscard]] LocalTime Now() const override
+    {
+        // The first one asks for the name of the folder, and every other one for the time of a set as long as there is only that folder.
+        const size_t earlierCount = m_questionCount++;
+        return earlierCount == 0 ? SET_FOLDER_TIME : GetSetTime(earlierCount);
+    }
+
+private:
+    mutable std::atomic<size_t> m_questionCount = 0;
+};
+
+/**
+ * @brief The cameras on the ports of `GetMockupSurvey`, which the signals of a `CFakeCameraNetwork` know nothing about.
+ */
+class CMockupNetwork final : public ICameraNetwork
+{
+public:
+    /**
+     * @param network Has the cameras; must outlive this object.
+     */
+    explicit CMockupNetwork(CFakeCameraNetwork& network)
+        : m_network{network}
+    {
+    }
+
+    [[nodiscard]] std::expected<NetworkSurvey, CameraError> Find(milliseconds timeout, std::stop_token stopToken) override
+    {
+        return m_network.Find(timeout, std::move(stopToken));
+    }
+
+    [[nodiscard]] std::expected<std::unique_ptr<ILiveCamera>, CameraError> Open(const CameraDescriptor& camera, milliseconds timeout, std::stop_token stopToken) override
+    {
+        return m_network.Open(camera, timeout, std::move(stopToken));
+    }
+
+    [[nodiscard]] std::expected<void, CameraError> SendSignals(std::span<const std::string> portIds, const SignalHandler& onSending) override
+    {
+        const steady_clock::time_point sentAt = steady_clock::now();
+        onSending(sentAt);
+        for (const FoundCamera& found : GetMockupSurvey().cameras)
+        {
+            if (std::ranges::contains(portIds, found.sPortId))
+            {
+                m_network.GetCamera(found.camera.sSerialNumber).ReceiveSignal(sentAt, EXPOSURE_START_NS);
+            }
+        }
+
+        return {};
+    }
+
+private:
+    static constexpr int64_t EXPOSURE_START_NS = 1'798'866'206'412'345'601; ///< The same for every set, because only the differences within one are shown
+
+    CFakeCameraNetwork& m_network;
+};
+} // namespace
+
 /** @brief Change the value of a setting, but not its range, as if another program had done it. */
 static void ChangeValue(CFakeLiveCamera& camera, CameraSetting setting, double value)
 {
@@ -236,9 +326,12 @@ static void ChangeValue(CFakeLiveCamera& camera, CameraSetting setting, double v
 CCameraWorkspaceSetup::CCameraWorkspaceSetup(const IClock& clock, ILogger& logger, CFakeImageReader& imageFiles, const std::filesystem::path& logFile)
     : m_imageFiles{imageFiles},
       m_logFile{logFile},
+      m_pSetNetwork{std::make_unique<CMockupNetwork>(m_network)},
+      m_pSetClock{std::make_unique<CSetClock>()},
       m_notices{m_events, logger},
       m_link{m_roster, m_notices, m_network, {.settings = m_events, .frames = m_frames}, logger},
       m_tuning{m_roster, m_presets, m_notices, clock, logger},
+      m_setCapture{m_roster, m_notices, m_events, {.network = *m_pSetNetwork, .store = m_captureStore, .records = m_setRecords, .clock = *m_pSetClock, .logger = logger}},
       m_gateway{m_network, m_roster, m_notices, logger},
       m_cameraThread{logger},
       m_linkThread{logger},
@@ -250,6 +343,8 @@ CCameraWorkspaceSetup::CCameraWorkspaceSetup(const IClock& clock, ILogger& logge
         m_stats = cameras;
         ++m_iLooks;
     });
+    connect(&m_events, &CCameraEvents::SetAdded, this, &CCameraWorkspaceSetup::KeepSetImages);
+    connect(&m_events, &CCameraEvents::CaptureChanged, this, [this](const std::optional<size_t>& capturingSetNumber) { m_iEndedCaptures += capturingSetNumber ? 0 : 1; });
     m_imageTimer.setInterval(IMAGE_INTERVAL);
     connect(&m_imageTimer, &QTimer::timeout, this, [this] { SendImages(steady_clock::now() + HEAD_START); });
 }
@@ -257,6 +352,11 @@ CCameraWorkspaceSetup::CCameraWorkspaceSetup(const IClock& clock, ILogger& logge
 CFakeCameraNetwork& CCameraWorkspaceSetup::GetNetwork() noexcept
 {
     return m_network;
+}
+
+CFakeCaptureStore& CCameraWorkspaceSetup::GetCaptureStore() noexcept
+{
+    return m_captureStore;
 }
 
 ICameraGateway& CCameraWorkspaceSetup::GetGateway() noexcept
@@ -276,15 +376,17 @@ CSetListModel* CCameraWorkspaceSetup::GetSets() noexcept
 
 void CCameraWorkspaceSetup::PrepareState(MockupState state)
 {
-    NetworkSurvey survey = CFakeCameraNetwork::GetSurvey();
-    const auto find = [&survey](const QString& serial) { return std::ranges::find(survey.cameras, serial.toStdString(), [](const FoundCamera& found) { return found.camera.sSerialNumber; }); };
-    // In the mockup, the four cameras share a port.
-    find(LARGE)->sPortId = find(SMALL)->sPortId;
+    const NetworkSurvey survey = GetMockupSurvey();
     m_network.SetFindResult(state == MockupState::None ? NetworkSurvey{} : survey);
 
     for (const FoundCamera& found : survey.cameras)
     {
-        ChangeValue(m_network.GetCamera(found.camera.sSerialNumber), CameraSetting::Exposure, 8.0);
+        const std::string& sSerialNumber = found.camera.sSerialNumber;
+        CFakeLiveCamera& camera = m_network.GetCamera(sSerialNumber);
+        ChangeValue(camera, CameraSetting::Exposure, 8.0);
+        // Cameras agree on a clock with those on the same port.
+        camera.SetClock(found.sPortId);
+        camera.SetSignalAnswer(GetSignalAnswer(sSerialNumber));
     }
     m_network.GetCamera(USED_ELSEWHERE).SetInUse(true);
 
@@ -301,8 +403,8 @@ void CCameraWorkspaceSetup::StartUp(CCameraViewModel& cameras)
 {
     m_pCameras = &cameras;
     m_desk.emplace(m_cameraThread, m_linkThread,
-                   CameraDeskUseCases{.link = m_link, .roster = m_roster, .watch = m_watch, .tuning = m_tuning, .notices = m_notices},
-                   CameraDeskParts{.events = m_events, .cameras = cameras, .list = m_list, .cells = m_cells, .settings = m_settings, .notice = m_notice, .frames = m_frames},
+                   CameraDeskUseCases{.link = m_link, .roster = m_roster, .watch = m_watch, .tuning = m_tuning, .setCapture = m_setCapture, .notices = m_notices},
+                   CameraDeskParts{.events = m_events, .cameras = cameras, .list = m_list, .cells = m_cells, .settings = m_settings, .sets = m_sets, .notice = m_notice, .frames = m_frames},
                    m_logFile);
     m_desk->StartUp();
     m_imageTimer.start();
@@ -334,6 +436,16 @@ void CCameraWorkspaceSetup::EnterState(MockupState state)
     else if (state == MockupState::Lost)
     {
         PullCable(GREY);
+    }
+    else if (state == MockupState::Sync)
+    {
+        constexpr int SET_COUNT = 3;
+        for (int iCaptured = 0; iCaptured < SET_COUNT; ++iCaptured)
+        {
+            CaptureSet();
+        }
+        WaitForImages();
+        m_sets.View(SET_COUNT - 1);
     }
 }
 
@@ -447,6 +559,19 @@ QVariantMap CCameraWorkspaceSetup::GetValues(const QString& serial)
     };
 }
 
+void CCameraWorkspaceSetup::CaptureSet()
+{
+    const int iEndedCaptures = m_iEndedCaptures + 1;
+    m_desk->CaptureSet();
+    WaitOnScreen([this, iEndedCaptures] { return m_iEndedCaptures >= iEndedCaptures; }, "the capture of the set is over");
+}
+
+void CCameraWorkspaceSetup::SetImageArrives(const QString& serial, bool bArrives)
+{
+    const std::string sSerialNumber = serial.toStdString();
+    m_network.GetCamera(sSerialNumber).SetSignalAnswer(bArrives ? std::optional{GetSignalAnswer(sSerialNumber)} : std::nullopt);
+}
+
 void CCameraWorkspaceSetup::AddSet(const QString& kind)
 {
     const std::optional<SetKind> wanted = FindSetKind(kind);
@@ -524,15 +649,24 @@ void CCameraWorkspaceSetup::SendImages(steady_clock::time_point until)
         stream.nextAt = std::max(stream.nextAt, steady_clock::now() - CCameraWatch::RATE_WINDOW);
         while (stream.bPlugged && stream.nextAt <= until)
         {
-            SendNext(sSerialNumber, stream);
+            if (!SendNext(sSerialNumber, stream))
+            {
+                // It captures a set. The images that are due follow after that, so that the window soon shows the right number again.
+                break;
+            }
         }
     }
 }
 
-void CCameraWorkspaceSetup::SendNext(const std::string& sSerialNumber, Stream& stream)
+bool CCameraWorkspaceSetup::SendNext(const std::string& sSerialNumber, Stream& stream)
 {
-    m_network.GetCamera(sSerialNumber).SendFrame({.image = stream.image, .receivedAt = stream.nextAt});
+    if (!m_network.GetCamera(sSerialNumber).SendFrame({.image = stream.image, .receivedAt = stream.nextAt}))
+    {
+        return false;
+    }
+
     stream.nextAt += std::chrono::duration_cast<steady_clock::duration>(std::chrono::duration<double>{1.0 / GetFrameRate(sSerialNumber)});
+    return true;
 }
 
 void CCameraWorkspaceSetup::Check(const QStringList& serials)
@@ -588,18 +722,6 @@ double CCameraWorkspaceSetup::GetFrameRate(const std::string& sSerialNumber)
 void CCameraWorkspaceSetup::FinishCapture(const std::vector<FoundCamera>& cameras, SetKind kind)
 {
     const SyncSet set = MakeSet(static_cast<size_t>(m_sets.rowCount()) + 1, cameras, kind);
-    for (size_t index = 0; index < cameras.size(); ++index)
-    {
-        if (!set.shots[index].missing)
-        {
-            m_imageFiles.SetImage(set.shots[index].image, GetSetImage(cameras[index]));
-        }
-    }
-    if (kind == SetKind::Broken)
-    {
-        m_imageFiles.RemoveImage(set.shots.at(2).image);
-    }
-
     m_events.OnCaptureChanged(set.number);
     if (set.number == 1)
     {
@@ -608,15 +730,31 @@ void CCameraWorkspaceSetup::FinishCapture(const std::vector<FoundCamera>& camera
     m_events.OnSetAdded(set);
     m_events.OnCaptureChanged(std::nullopt);
     QCoreApplication::sendPostedEvents(&m_events, QEvent::MetaCall);
+
+    if (kind == SetKind::Broken)
+    {
+        m_imageFiles.RemoveImage(set.shots.at(2).image);
+    }
 }
 
-const cv::Mat& CCameraWorkspaceSetup::GetSetImage(const FoundCamera& found)
+void CCameraWorkspaceSetup::KeepSetImages(const SyncSet& set)
 {
-    const std::string& sSerialNumber = found.camera.sSerialNumber;
+    for (const SetShot& shot : set.shots)
+    {
+        if (!shot.missing)
+        {
+            m_imageFiles.SetImage(shot.image, GetSetImage(shot.camera));
+        }
+    }
+}
+
+const cv::Mat& CCameraWorkspaceSetup::GetSetImage(const CameraDescriptor& camera)
+{
+    const std::string& sSerialNumber = camera.sSerialNumber;
     cv::Mat& image = m_setImages[sSerialNumber];
     if (image.empty())
     {
-        image = DrawView(sSerialNumber, GetSetFormat(found.camera));
+        image = DrawView(sSerialNumber, GetSetFormat(camera));
         cv::add(image, cv::Scalar::all(SET_BRIGHTNESS_STEP * (sSerialNumber.back() - '1')), image);
     }
 

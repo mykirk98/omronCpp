@@ -36,7 +36,6 @@
 #include "ReferenceViewModel.h"
 #include "SelectionViewModel.h"
 
-class CFakeCameraNetwork;
 class CTestProgram;
 struct InspectionItem;
 struct Settings;
@@ -198,6 +197,11 @@ public:
     Q_INVOKABLE void HoldAfterImages(int iImageCount);
 
     /**
+     * @brief Make the next set of the camera workspace wait in the middle of its capture, when its cameras send no video and its first image is about to be saved, until `Continue` or `Fail` is called.
+     */
+    Q_INVOKABLE void HoldSet();
+
+    /**
      * @brief Tell whether the wait has begun that one of the functions above asked for.
      */
     Q_INVOKABLE [[nodiscard]] bool IsWaiting() const noexcept;
@@ -265,7 +269,7 @@ public:
 
     /**
      * @brief Start the whole program without its window as `StartProgram` does, but with a camera workspace over nine cameras, and return when a state of the mockup is reached.
-     * @param state `camera-none`, `camera-found`, `camera-grid`, `camera-single` (which only selects the camera to enlarge), `camera-lost`, `camera-dropped` or `camera-inspecting` (with 4 captured images, waiting for the next one as after `HoldAfterImages`).
+     * @param state `camera-none`, `camera-found`, `camera-grid`, `camera-single` (which only selects the camera to enlarge), `camera-sync` (with 3 captured sets, showing the images of the last one), `camera-lost`, `camera-dropped` or `camera-inspecting` (with 4 captured images, waiting for the next one as after `HoldAfterImages`).
      * @return Objects that the program gives to `Main.qml`, by the names of its properties, with `cameraDesk` among them, or none when the mockup has no such state, which fails the test.
      */
     Q_INVOKABLE [[nodiscard]] QVariantMap StartCameraProgram(const QString& state);
@@ -307,7 +311,8 @@ private:
         Calculation, ///< Before the last calculation of a reference
         Search,      ///< While it searches for cameras
         Connection,  ///< While it connects to a camera
-        Image        ///< While it waits for an image from a camera
+        Image,       ///< While it waits for an image from a camera
+        Set          ///< While it captures a set
     };
 
     /** @brief Show another list and select what the program selects by itself. */
@@ -317,7 +322,7 @@ private:
     void ReplaceProgram(std::unique_ptr<CCameraWorkspaceSetup> pCameraWorkspace, const std::optional<Settings>& settings, const QString& referenceName, const QString& liveReferenceName, bool bCameraSdk);
 
     /** @brief Let the camera workspace wait where a test wants it to, and give the inspection images from its first camera. */
-    void PrepareCameras(CFakeCameraNetwork& network);
+    void PrepareCameras(CCameraWorkspaceSetup& cameraWorkspace);
 
     /** @brief Draw what a camera captures, one nut after another, and keep the images as the files that a program saves in a folder. */
     [[nodiscard]] std::vector<cv::Mat> DrawCaptures(const std::filesystem::path& folder, const std::string& sSerialNumber, int iCount);
