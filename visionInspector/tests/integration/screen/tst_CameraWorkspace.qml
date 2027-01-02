@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls.Basic
 import QtTest
 import VisionInspector
 
@@ -21,6 +22,12 @@ Item {
         id: portMeter
 
         CameraToolBar.PortMeter {}
+    }
+
+    Component {
+        id: statusLine
+
+        CameraStatusLine {}
     }
 
     SignalSpy {
@@ -51,8 +58,14 @@ Item {
         // Start the program in a state of the mockup.
         function start(state) {
             root.window = createTemporaryObject(mainWindow, null, setup.StartCameraProgram(state));
-            root.window.width = 1280;
-            root.window.height = 800;
+            resize(1280, 800);
+        }
+
+        function resize(width, height) {
+            root.window.width = width;
+            root.window.height = height;
+            // The parts of the window hear of it later.
+            tryVerify(() => root.window.contentItem.width === width && root.window.contentItem.height === height);
         }
 
         function getTexts(name) {
@@ -67,12 +80,27 @@ Item {
             return findAll("cameraLine").find(line => line.serial === serial);
         }
 
+        function findTile(number) {
+            return findAll("setTile").find(tile => tile.numberText === number);
+        }
+
         // Press the middle of a cell twice. It is a finger, because a simulated mouse leaves too much time between two presses.
         function enlarge(serial) {
             const cell = findCell(serial);
             for (let count = 0; count < 2; ++count)
                 touchEvent(cell).press(0, cell).commit().release(0, cell).commit();
             compare(findAll("videoCell"), [cell]);
+        }
+
+        // Turn the wheel over the column on the right, as a person does, when a button in it is not in sight.
+        function scrollTo(name) {
+            const button = find(name);
+            if (isInSight(button))
+                return;
+
+            const side = find("side");
+            mouseWheel(side, 100, 100, 0, button.mapToItem(side, 0, 0).y < 0 ? 1200 : -1200);
+            tryVerify(() => !side.moving);
         }
 
         // The pictures are for a person to look at, next to docs/camera/mockup.html.
@@ -86,52 +114,59 @@ Item {
             return [
                 {
                     "tag": "camera-none",
-                    "tools": ["다시 찾기", "연결", "0대", "네트워크", "쓰는 포트 없음"],
+                    "tools": ["다시 찾기", "연결", "0대", "네트워크", "쓰는 포트 없음", "동시 촬영"],
                     "notices": [["오류", "카메라를 찾지 못했습니다. 카메라의 전원과 케이블을 확인해 주세요. macOS의 시스템 설정 > 개인정보 보호 및 보안 > 로컬 네트워크에서 이 프로그램이 허용되어 있는지도 확인해 주세요.", "다시 찾기"]],
                     "cards": [],
-                    "status": "카메라를 찾지 못함"
+                    "status": ["카메라를 찾지 못함", "묶음 0개"]
                 },
                 {
                     "tag": "camera-found",
-                    "tools": ["다시 찾기", "연결", "0대", "네트워크", "쓰는 포트 없음"],
+                    "tools": ["다시 찾기", "연결", "0대", "네트워크", "쓰는 포트 없음", "동시 촬영"],
                     "notices": [],
                     "cards": [],
-                    "status": "카메라 9대를 찾음 · 연결한 카메라 없음"
+                    "status": ["카메라 9대를 찾음 · 연결한 카메라 없음", "묶음 0개"]
                 },
                 {
                     "tag": "camera-grid",
-                    "tools": ["다시 찾기", "연결", "4대", "네트워크", "포트 1 · 488 / 1000 Mbps"],
+                    "tools": ["다시 찾기", "연결", "4대", "네트워크", "포트 1 · 488 / 1000 Mbps", "동시 촬영 (4대)"],
                     "notices": [],
                     "cards": [["1MP_1", "MODEL-1M · 포트 1 · 1440×1080 · 흑백"]],
-                    "status": "카메라 4대의 영상을 보는 중"
+                    "status": ["카메라 4대의 영상을 보는 중", "묶음 0개"]
                 },
                 {
                     "tag": "camera-single",
-                    "tools": ["다시 찾기", "연결", "4대", "네트워크", "포트 1 · 488 / 1000 Mbps"],
+                    "tools": ["다시 찾기", "연결", "4대", "네트워크", "포트 1 · 488 / 1000 Mbps", "동시 촬영 (4대)"],
                     "notices": [],
                     "cards": [["12MP_1", "MODEL-12C · 포트 1 · 4096×3000 · 컬러"]],
-                    "status": "카메라 4대의 영상을 보는 중"
+                    "status": ["카메라 4대의 영상을 보는 중", "묶음 0개"]
+                },
+                {
+                    "tag": "camera-sync",
+                    "tools": ["다시 찾기", "연결", "4대", "네트워크", "포트 1 · 488 / 1000 Mbps", "동시 촬영 (4대)"],
+                    "notices": [],
+                    "cards": [["1MP_1", "MODEL-1M · 포트 1 · 1440×1080 · 흑백"]],
+                    "status": ["카메라 4대의 영상을 보는 중 · 이미지 저장: /captures/2026-12-29_14-03-11", "묶음 3개"]
                 },
                 {
                     "tag": "camera-lost",
-                    "tools": ["다시 찾기", "연결", "3대", "네트워크", "포트 1 · 368 / 1000 Mbps"],
+                    "tools": ["다시 찾기", "연결", "3대", "네트워크", "포트 1 · 368 / 1000 Mbps", "동시 촬영 (3대)"],
                     "notices": [["오류", "카메라 5MP_10의 연결이 끊겼습니다. 케이블을 확인해 주세요. 다시 연결되면 영상이 이어집니다.", "닫기"]],
                     "cards": [["1MP_1", "MODEL-1M · 포트 1 · 1440×1080 · 흑백"]],
-                    "status": "카메라 3대의 영상을 보는 중"
+                    "status": ["카메라 3대의 영상을 보는 중", "묶음 0개"]
                 },
                 {
                     "tag": "camera-dropped",
-                    "tools": ["다시 찾기", "연결", "4대", "네트워크", "포트 1 · 1176 / 1000 Mbps"],
+                    "tools": ["다시 찾기", "연결", "4대", "네트워크", "포트 1 · 1176 / 1000 Mbps", "동시 촬영 (4대)"],
                     "notices": [["알림", "카메라 12MP_1의 이미지 37장을 받지 못했습니다. 초당 장수를 낮춰 주세요.", "초당 장수 반으로 낮추기"]],
                     "cards": [["12MP_1", "MODEL-12C · 포트 1 · 4096×3000 · 컬러"]],
-                    "status": "카메라 4대의 영상을 보는 중"
+                    "status": ["카메라 4대의 영상을 보는 중", "묶음 0개"]
                 },
                 {
                     "tag": "camera-inspecting",
-                    "tools": ["다시 찾기", "연결", "3대", "네트워크", "포트 1 · 339 / 1000 Mbps"],
+                    "tools": ["다시 찾기", "연결", "3대", "네트워크", "포트 1 · 339 / 1000 Mbps", "동시 촬영 (3대)"],
                     "notices": [],
                     "cards": [["1MP_1", "MODEL-1M · 포트 1 · 1440×1080 · 흑백"]],
-                    "status": "카메라 3대의 영상을 보는 중"
+                    "status": ["카메라 3대의 영상을 보는 중", "묶음 0개"]
                 }
             ];
         }
@@ -145,11 +180,112 @@ Item {
             waitFor(() => shows(data.tools[4]));
             compare(getTexts("cameraToolBar"), data.tools);
             compare(findAll("noticeBar").map(bar => setup.GetTexts(bar)), data.notices);
-            compare(getTexts("cameraStatus"), [data.status]);
+            compare(getTexts("cameraStatus"), data.status);
             compare(findAll("cameraCard").map(card => setup.GetTexts(card)), data.cards);
             // The rest is the same as in the files of its parts.
             compare(findAll("cameraLine").length, data.tag === "camera-none" ? 0 : 9);
             save(data.tag);
+        }
+
+        function test_shouldCaptureASet() {
+            start("camera-found");
+            const button = find("captureButton");
+            verify(!button.enabled);
+            verify(button.opacity < 1);
+
+            setup.cameraWorkspace.Connect(["SERIAL1", "SERIAL3", "SERIAL5", "SERIAL6"]);
+            compare(button.text, "동시 촬영 (4대)");
+            compare(button.opacity, 1);
+            click("captureButton");
+
+            waitFor(() => button.enabled && findAll("setTile").length === 1);
+            compare(setup.GetTexts(find("setTile")), ["001", "0.34ms"]);
+            compare(getTexts("cameraStatus"), ["카메라 4대의 영상을 보는 중 · 이미지 저장: /captures/2026-12-29_14-03-11", "묶음 1개"]);
+        }
+
+        function test_shouldKeepTheFiguresDuringACapture() {
+            const controls = ["captureButton", "exposureSlider", "gainSlider", "frameRateSlider", "presetBox", "loadButton", "nameButton"];
+            const getEnabled = () => controls.filter(name => find(name).enabled);
+            const getPort = () => getTexts("cameraToolBar")[4];
+            const getRates = () => findAll("rateTag").map(tag => tag.text);
+            start("camera-grid");
+            compare(getEnabled(), controls);
+
+            setup.HoldSet();
+            click("captureButton");
+            waitFor(() => setup.IsWaiting() && shows("묶음 001 찍는 중"));
+            compare(getTexts("cameraStatus"), ["묶음 001 찍는 중", "묶음 0개"]);
+            compare(getEnabled(), []);
+            const port = getPort();
+            const rates = getRates();
+            verify(/^포트 1 · \d+ \/ 1000 Mbps$/.test(port), port);
+            compare(rates.length, 4);
+
+            // No image arrives now. The program looks every 250 ms at the images of the last 2 seconds. Those of the first second from now on are there already, because `setup` sends them early, so the figures could only fall after that.
+            wait(1500);
+            compare(getPort(), port);
+            compare(getRates(), rates);
+            save("capturing");
+
+            setup.Continue();
+            waitFor(() => findTile("001") !== undefined && find("captureButton").enabled);
+            compare(getEnabled(), controls);
+        }
+
+        function test_shouldShowASetInPlaceOfTheVideos() {
+            const getCaptions = () => findAll("captionTag").map(tag => tag.text);
+            start("camera-sync");
+            compare(findAll("videoCell"), []);
+            compare(getCaptions(), Array(4).fill("묶음 003 · 14:03:26.412"));
+
+            click("liveButton");
+            compare(getCaptions(), []);
+            enlarge("SERIAL3");
+            const cell = findCell("SERIAL3");
+            mouseClick(findTile("001"));
+            compare(findAll("videoCell"), []);
+            compare(getCaptions(), Array(4).fill("묶음 001 · 14:03:12.412"));
+
+            // The camera is still the only one.
+            click("liveButton");
+            compare(findAll("videoCell"), [cell]);
+            compare(getCaptions(), []);
+
+            mouseClick(findTile("002"));
+            click("captureButton");
+            waitFor(() => findTile("004") !== undefined && find("captureButton").enabled);
+            compare(findAll("videoCell"), [cell]);
+            compare(getCaptions(), []);
+        }
+
+        function test_shouldNotTypeIntoTheVideosBehindASet() {
+            start("camera-grid");
+            setup.cameraWorkspace.AddSet("good");
+            enlarge("SERIAL3");
+            typeInWindow();
+            find("gridButton").forceActiveFocus(Qt.TabFocusReason);
+
+            mouseClick(findTile("001"));
+            keyClick(Qt.Key_Space);
+
+            click("liveButton");
+            compare(findAll("videoCell"), [findCell("SERIAL3")]);
+        }
+
+        // The images are on the disk, whatever became of the cameras.
+        function test_shouldShowASetWithoutAnyCamera() {
+            start("camera-none");
+            setup.cameraWorkspace.AddSet("good");
+            compare(findAll("noCamera").length, 1);
+
+            mouseClick(findTile("001"));
+            compare(findAll("noCamera"), []);
+            compare(findAll("setCell").length, 4);
+            save("set-without-cameras");
+
+            click("liveButton");
+            compare(findAll("noCamera").length, 1);
+            compare(findAll("setCell"), []);
         }
 
         function test_shouldShowOnlyTheWorkspaceThatAPersonChose() {
@@ -177,6 +313,37 @@ Item {
 
             click("inspectWorkspaceButton");
             compare(root.window.selection.index, 1);
+        }
+
+        function test_shouldKeepTheSetsWhileTheOtherWorkspaceIsShown() {
+            const isTileInSight = number => {
+                const left = findTile(number)?.mapToItem(null, 0, 0).x ?? -1;
+                return left >= 0 && left + findTile(number).width <= 1280;
+            };
+            start("camera-grid");
+            // More than the window is wide.
+            setup.cameraWorkspace.AddSets(20);
+            tryVerify(() => isTileInSight("020"));
+            mouseClick(findTile("020"));
+            const cells = findAll("setCell");
+            compare(cells.length, 4);
+
+            click("inspectWorkspaceButton");
+            compare(findAll("setTile"), []);
+            compare(findAll("setCell"), []);
+            click("cameraWorkspaceButton");
+            compare(findAll("setCell"), cells);
+            compare(getTexts("cameraStatus")[1], "묶음 20개");
+            verify(isTileInSight("020"));
+
+            // A capture can end while nobody sees its list.
+            mouseWheel(findTile("020"), 40, 30, 100000, 0);
+            tryVerify(() => isTileInSight("001"));
+            click("inspectWorkspaceButton");
+            setup.cameraWorkspace.AddSet("good");
+            click("cameraWorkspaceButton");
+            tryVerify(() => isTileInSight("021"));
+            compare(findAll("videoCell").length, 4);
         }
 
         function test_shouldNotTypeIntoTheWorkspaceThatIsHidden() {
@@ -256,7 +423,7 @@ Item {
             compare(findAll("noCamera"), []);
             verify(shows("연결한 카메라가 없습니다"));
             verify(!find("findButton").enabled);
-            compare(getTexts("cameraStatus"), ["카메라를 찾는 중"]);
+            compare(getTexts("cameraStatus"), ["카메라를 찾는 중", "묶음 0개"]);
 
             setup.Continue();
             waitFor(() => findAll("noCamera").length === 1);
@@ -282,7 +449,7 @@ Item {
             const getLoads = () => findAll("load").map(load => [Math.round(100 * load.width / load.parent.width), load.color.toString()]);
             start("camera-grid");
             setup.cameraWorkspace.Connect(["SERIAL7"]);
-            compare(getTexts("cameraToolBar"), ["다시 찾기", "연결", "5대", "네트워크", "포트 1 · 488 / 1000 Mbps", "포트 2 · 98 / 1000 Mbps"]);
+            compare(getTexts("cameraToolBar"), ["다시 찾기", "연결", "5대", "네트워크", "포트 1 · 488 / 1000 Mbps", "포트 2 · 98 / 1000 Mbps", "동시 촬영 (5대)"]);
             compare(getLoads(), [[49, "#2563eb"], [10, "#2563eb"]]);
 
             setup.cameraWorkspace.SetFrameRate("SERIAL6", 5);
@@ -302,6 +469,40 @@ Item {
 
             compare(setup.GetTexts(meter), ["포트 1 · 373 Mbps"]);
             compare(setup.FindItems(meter, "loadBar"), []);
+        }
+
+        function test_shouldCutOffThePortsThatDoNotFit() {
+            start("camera-grid");
+            setup.cameraWorkspace.Connect(["SERIAL7"]);
+            // As if there were more ports.
+            root.window.minimumWidth = 0;
+            resize(760, 800);
+
+            checkButtons(["findButton", "captureButton"]);
+            const button = find("captureButton");
+            const place = button.mapToItem(null, 0, 0);
+            compare(place.x + button.width, 760 - 12);
+            const shot = grabImage(root.window.contentItem);
+            for (let x = place.x - 10; x < place.x; ++x) {
+                for (let y = place.y; y < place.y + button.height; ++y)
+                    verify(Qt.colorEqual(shot.pixel(x, y), Theme.chrome), `nothing before the button at ${x}, ${y}`);
+            }
+            save("narrow");
+        }
+
+        function test_shouldShortenTheStatusBesideTheNumberOfSets() {
+            start("camera-sync");
+            const line = createTemporaryObject(statusLine, root, {
+                "cameraDesk": root.window.cameraDesk,
+                "width": 300
+            });
+            const status = findChild(line, "status");
+            const setCount = findChild(line, "setCount");
+
+            verify(status.truncated);
+            verify(status.x + status.width + 12 <= setCount.x);
+            compare(setCount.x + setCount.width, 300 - 12);
+            compare(setCount.width, setCount.implicitWidth);
         }
 
         function test_shouldNameTheCameraOfTheSettings() {
@@ -364,6 +565,53 @@ Item {
             waitFor(() => !root.window.visible);
         }
 
+        function test_shouldScrollTheSettingsOnlyWhenTheyAreTooHigh() {
+            start("camera-dropped");
+            // A color camera with settings that cannot be changed has the highest boxes, and the notice leaves them less room.
+            setup.cameraWorkspace.PullCable("SERIAL6");
+            const side = find("side");
+            const bar = side.ScrollBar.vertical;
+            verify(!bar.visible);
+
+            resize(1280, root.window.minimumHeight);
+            tryVerify(() => bar.visible);
+            const handle = bar.contentItem.mapToItem(side, 0, 0);
+            const card = find("cameraCard").mapToItem(side, 0, 0);
+            verify(handle.x >= card.x + find("cameraCard").width, "The bar covers nothing");
+            verify(handle.x + bar.contentItem.width <= side.width);
+            verify(!isInSight(find("nameButton")));
+            mouseWheel(side, 100, 100, 0, -1200);
+            tryVerify(() => side.atYEnd && !side.moving);
+            verify(isInSight(find("nameButton")));
+
+            click("noticeButton");
+            tryVerify(() => !bar.visible);
+            compare(side.contentY, 0);
+        }
+
+        function test_shouldNotMixUpScrollingWithASlider() {
+            start("camera-dropped");
+            resize(1280, root.window.minimumHeight);
+            const side = find("side");
+            verify(side.contentHeight > side.height);
+            const slider = find("gainSlider");
+            const value = slider.value;
+
+            mouseWheel(slider, slider.width / 2, 10, 0, -1200);
+            tryVerify(() => side.atYEnd && !side.moving);
+            compare(slider.value, value);
+
+            // A hand that moves a slider also goes up or down a little.
+            const end = side.contentY;
+            mousePress(slider, 20, 10);
+            for (let step = 1; step <= 10; ++step)
+                mouseMove(slider, 20 + 10 * step, 10 + 3 * step);
+            compare(side.contentY, end);
+            verify(slider.value > value);
+            mouseRelease(slider, 120, 40);
+            compare(side.contentY, end);
+        }
+
         function test_shouldKeepEveryButtonInASmallWindow_data() {
             return [
                 {
@@ -378,18 +626,26 @@ Item {
         }
 
         function test_shouldKeepEveryButtonInASmallWindow(data) {
-            const names = ["cameraWorkspaceButton", "inspectWorkspaceButton", "findButton", "noticeButton", "exposureSlider", "gainSlider", "balanceButton", "frameRateSlider", "presetBox", "loadButton", "nameButton"];
+            const names = ["cameraWorkspaceButton", "inspectWorkspaceButton", "findButton", "captureButton", "noticeButton"];
+            const sideNames = ["exposureSlider", "gainSlider", "balanceButton", "frameRateSlider", "presetBox", "loadButton", "nameButton"];
+            const checkAllButtons = () => {
+                checkButtons(names);
+                for (const name of sideNames) {
+                    scrollTo(name);
+                    checkButtons([name]);
+                }
+            };
             start("camera-dropped");
-            root.window.height = data.height;
+            resize(1280, data.height);
             setup.cameraWorkspace.Connect(["SERIAL7"]);
-            checkButtons(names);
+            checkAllButtons();
             enlarge("SERIAL7");
             checkButtons(["gridButton"]);
 
             // Settings that cannot be changed take the most room, because they tell why.
             setup.cameraWorkspace.PullCable("SERIAL7");
             verify(shows("다시 연결되면 이 값을 다시 보냅니다."));
-            checkButtons(names);
+            checkAllButtons();
             save(`full-${data.tag}`);
         }
     }

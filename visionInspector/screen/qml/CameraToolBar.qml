@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 
-// The button that searches for the cameras, how many of them are connected, and how much each port of the computer carries.
+// The button that searches for the cameras, how many of them are connected, how much each port of the computer carries, and the button that captures a set.
 Rectangle {
     id: root
 
@@ -55,10 +55,9 @@ Rectangle {
 
     RowLayout {
         anchors {
-            bottom: parent.bottom
-            left: parent.left
+            fill: parent
             leftMargin: root.switchWidth
-            top: parent.top
+            rightMargin: 12
         }
         spacing: 14
 
@@ -84,27 +83,44 @@ Rectangle {
             }
         }
 
-        RowLayout {
-            spacing: 8
-
-            Label {
-                text: "네트워크"
-            }
+        // It takes the room that is left and cuts off the ports that do not fit, so that they never push the last button out of the window.
+        Item {
+            Layout.fillHeight: true
+            Layout.fillWidth: true
+            clip: true
 
             RowLayout {
-                spacing: 14
-
-                Repeater {
-                    model: root.cameraDesk.portLoads
-
-                    PortMeter {}
-                }
+                height: parent.height
+                spacing: 8
 
                 Label {
-                    text: "쓰는 포트 없음"
-                    visible: root.cameraDesk.portLoads.length === 0
+                    text: "네트워크"
+                }
+
+                RowLayout {
+                    spacing: 14
+
+                    Repeater {
+                        model: root.cameraDesk.portLoads
+
+                        PortMeter {}
+                    }
+
+                    Label {
+                        text: "쓰는 포트 없음"
+                        visible: root.cameraDesk.portLoads.length === 0
+                    }
                 }
             }
+        }
+
+        ActionButton {
+            enabled: root.cameraDesk.canCaptureSet
+            highlighted: true
+            objectName: "captureButton"
+            text: root.cameraDesk.captureText
+
+            onClicked: root.cameraDesk.CaptureSet()
         }
     }
 

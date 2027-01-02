@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Controls.Basic
 
 // The workspace for watching the cameras and adjusting them: everything a person sees and does there, and the window that opens over it.
 Item {
@@ -10,6 +11,10 @@ Item {
     required property CameraViewModel cameras
     // Room at the beginning of the tool bar for the buttons that change the workspace.
     required property real switchWidth
+    // The middle shows the images of a set, else that there is no camera, else the videos. The images are files, so a person can look at them without any camera.
+    readonly property bool setShown: cameraDesk.sets.viewedIndex >= 0
+    // Nobody knows during a search. Every video is of a camera in the list.
+    readonly property bool noCameraShown: !setShown && cards.count === 0 && cameraDesk.canFind
     // Whether the window is open that belongs to this workspace.
     readonly property bool windowOpen: presetPanel.windowOpen
 
@@ -41,7 +46,7 @@ Item {
         id: cameraList
 
         anchors {
-            bottom: statusLine.top
+            bottom: setStrip.top
             left: parent.left
             top: noticeBar.bottom
         }
@@ -52,13 +57,21 @@ Item {
         id: videoGrid
 
         anchors {
-            bottom: statusLine.top
+            bottom: setStrip.top
             left: cameraList.right
             right: side.left
             top: noticeBar.bottom
         }
         cameraDesk: root.cameraDesk
-        visible: !noCamera.visible
+        // An item that is not visible would keep the focus and get the keys.
+        enabled: visible
+        visible: !root.setShown && !root.noCameraShown
+    }
+
+    SetView {
+        anchors.fill: videoGrid
+        sets: root.cameraDesk.sets
+        visible: root.setShown
     }
 
     Rectangle {
@@ -66,11 +79,9 @@ Item {
 
         anchors.fill: videoGrid
         color: Theme.view
-        // An item that is not visible would keep the focus and get the keys.
         enabled: visible
         objectName: "noCamera"
-        // Nobody knows during a search. Every cell is of a camera in the list.
-        visible: cards.count === 0 && root.cameraDesk.canFind
+        visible: root.noCameraShown
 
         Column {
             anchors.centerIn: parent
@@ -104,21 +115,27 @@ Item {
         }
     }
 
-    Item {
+    // The boxes scroll when they are too high for the window.
+    Flickable {
         id: side
 
+        ScrollBar.vertical: ScrollBar {
+            policy: side.interactive ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+            // In the middle between the boxes and the edge of the window.
+            rightPadding: 1
+        }
+
         anchors {
-            bottom: statusLine.top
+            bottom: setStrip.top
             right: parent.right
             top: noticeBar.bottom
         }
+        boundsBehavior: Flickable.StopAtBounds
+        clip: true
+        contentHeight: boxes.height + 2 * boxes.y
+        interactive: contentHeight > height
+        objectName: "side"
         width: 300
-
-        Rectangle {
-            color: Theme.line
-            height: parent.height
-            width: 1
-        }
 
         Column {
             id: boxes
@@ -197,6 +214,24 @@ Item {
                 width: parent.width
             }
         }
+    }
+
+    Rectangle {
+        anchors {
+            bottom: side.bottom
+            left: side.left
+            top: side.top
+        }
+        color: Theme.line
+        width: 1
+    }
+
+    SetStrip {
+        id: setStrip
+
+        anchors.bottom: statusLine.top
+        sets: root.cameraDesk.sets
+        width: parent.width
     }
 
     CameraStatusLine {
