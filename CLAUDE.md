@@ -55,6 +55,7 @@ cmake --build build --target all_qmllint
 - Changes to the program's code, such as new or changed features, go on a branch and a pull request; everything else (planning documents, README, icon) is done and committed on `master` directly
 - Plan files (`plan/`) are not committed
 - The user pushes and opens pull requests; Claude does neither
+- Claude opens issues on GitHub without asking and reports the links
 
 ## Project Structure
 
