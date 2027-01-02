@@ -64,6 +64,9 @@
 #include "Reinspection.h"
 #include "ResultExport.h"
 #include "SelectionViewModel.h"
+#include "SetCapture.h"
+#include "SetListModel.h"
+#include "SetRecordFile.h"
 #include "SettingsFile.h"
 #include "SettingsKeeper.h"
 #include "SharedCameraGateway.h"
@@ -103,15 +106,17 @@ public:
      * @param network Reaches the cameras; must outlive this object.
      * @param folders Where the program keeps its files.
      * @param logFile Path of the log file, which the workspace names after an unexpected error.
-     * @param clock Tells when a preset is saved; must outlive this object.
+     * @param clock Tells when a preset is saved and when a set is captured; must outlive this object.
      * @param logger Gets the lines of every part; must outlive this object.
      */
     CCameraWorkspace(ICameraNetwork& network, const AppFolders& folders, const std::filesystem::path& logFile, const IClock& clock, ILogger& logger)
         : m_logFile{logFile},
           m_notices{m_events, logger},
           m_presetFile{folders.program},
+          m_captureStore{folders.captures},
           m_link{m_roster, m_notices, network, {.settings = m_events, .frames = m_frames}, logger},
           m_tuning{m_roster, m_presets, m_notices, clock, logger},
+          m_setCapture{m_roster, m_notices, m_events, {.network = network, .store = m_captureStore, .records = m_setRecords, .clock = clock, .logger = logger}},
           m_gateway{network, m_roster, m_notices, logger},
           m_cameraThread{logger},
           m_linkThread{logger},
@@ -137,8 +142,8 @@ public:
     {
         return std::make_unique<CCameraDeskViewModel>(
             m_cameraThread, m_linkThread,
-            CameraDeskUseCases{.link = m_link, .roster = m_roster, .watch = m_watch, .tuning = m_tuning, .notices = m_notices},
-            CameraDeskParts{.events = m_events, .cameras = cameras, .list = m_list, .cells = m_cells, .settings = m_settings, .notice = m_notice, .frames = m_frames},
+            CameraDeskUseCases{.link = m_link, .roster = m_roster, .watch = m_watch, .tuning = m_tuning, .setCapture = m_setCapture, .notices = m_notices},
+            CameraDeskParts{.events = m_events, .cameras = cameras, .list = m_list, .cells = m_cells, .settings = m_settings, .sets = m_sets, .notice = m_notice, .frames = m_frames},
             m_logFile);
     }
 
@@ -166,17 +171,21 @@ private:
     CCameraNoticeBoard m_notices;
     CPresetFile m_presetFile;
     CPresetShelf m_presets{m_presetFile};
+    CCaptureStore m_captureStore;
+    CSetRecordFile m_setRecords;
 
     CCameraLink m_link;
     CCameraTuning m_tuning;
     CCameraWatch m_watch{m_roster, m_notices, m_events};
+    CSetCapture m_setCapture;
     CSharedCameraGateway m_gateway;
 
     CJobThread m_cameraThread; ///< Only for what takes a second at most, so that a person can change a camera while another one is being connected
-    CJobThread m_linkThread;   ///< Only for what connects and disconnects cameras
+    CJobThread m_linkThread;   ///< Only for what connects and disconnects cameras or captures sets with them
     CCameraListModel m_list{m_events};
     CVideoCellModel m_cells{m_events, m_frames};
     CCameraSettingsViewModel m_settings;
+    CSetListModel m_sets{m_events};
     CCameraNoticeViewModel m_notice{m_events};
 };
 

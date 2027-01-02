@@ -658,6 +658,11 @@ void CScreenTestSetup::HoldAfterImages(int iImageCount)
     HoldAt(Place::Image);
 }
 
+void CScreenTestSetup::HoldSet()
+{
+    HoldAt(Place::Set);
+}
+
 bool CScreenTestSetup::IsWaiting() const noexcept
 {
     return m_heldPlace != Place::Nowhere && m_waitingPlace == m_heldPlace;
@@ -735,7 +740,7 @@ QVariantMap CScreenTestSetup::StartCameraProgram(const QString& state)
 
     std::unique_ptr<CCameraWorkspaceSetup> pCameraWorkspace = std::make_unique<CCameraWorkspaceSetup>(m_clock, m_logger, m_reader, LOG_FILE);
     pCameraWorkspace->PrepareState(*wanted);
-    PrepareCameras(pCameraWorkspace->GetNetwork());
+    PrepareCameras(*pCameraWorkspace);
     ReplaceProgram(std::move(pCameraWorkspace), settings, {}, bInspecting ? "금속 너트 (카메라)" : "", true);
     WaitOnScreen([this] { return m_pProgram->HasOpenedCameraWorkspace(); }, "the program has searched for cameras");
     m_pCameraWorkspace->EnterState(*wanted);
@@ -804,8 +809,10 @@ void CScreenTestSetup::ReplaceProgram(std::unique_ptr<CCameraWorkspaceSetup> pCa
     m_pProgram->StartUp();
 }
 
-void CScreenTestSetup::PrepareCameras(CFakeCameraNetwork& network)
+void CScreenTestSetup::PrepareCameras(CCameraWorkspaceSetup& cameraWorkspace)
 {
+    cameraWorkspace.GetCaptureStore().SetOnSave([this](const cv::Mat&) { WaitWhileHeld(Place::Set); });
+    CFakeCameraNetwork& network = cameraWorkspace.GetNetwork();
     network.SetOnFind([this](const std::stop_token&) { WaitWhileHeld(Place::Search); });
     for (const FoundCamera& found : CFakeCameraNetwork::GetSurvey().cameras)
     {

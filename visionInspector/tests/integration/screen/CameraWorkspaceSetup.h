@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -28,10 +29,15 @@
 #include "CameraTuning.h"
 #include "CameraWatch.h"
 #include "FakeCameraNetwork.h"
+#include "FakeCaptureStore.h"
 #include "FakePresetRepository.h"
+#include "FakeSetRecordWriter.h"
 #include "FrameRouter.h"
+#include "ICameraNetwork.h"
+#include "IClock.h"
 #include "JobThread.h"
 #include "PresetShelf.h"
+#include "SetCapture.h"
 #include "SetListModel.h"
 #include "SharedCameraGateway.h"
 #include "VideoCellModel.h"
@@ -39,10 +45,11 @@
 class CCameraViewModel;
 class CFakeImageReader;
 class ICameraGateway;
-class IClock;
 class ILogger;
 enum class SetKind;
+struct CameraDescriptor;
 struct FoundCamera;
+struct SyncSet;
 
 /**
  * @brief Let the window and the jobs behind it go on until something is true, or fail the QML test that runs.
@@ -60,6 +67,7 @@ enum class MockupState
     Found,     ///< `camera-found`: no camera is connected yet
     Grid,      ///< `camera-grid`: four cameras are connected
     Single,    ///< `camera-single`: the same with other values of the camera that is to be enlarged
+    Sync,      ///< `camera-sync`: four cameras are connected and captured three sets, and the images of the last one are shown
     Lost,      ///< `camera-lost`: one of the four is lost
     Dropped,   ///< `camera-dropped`: images of one of the four do not arrive
     Inspecting ///< `camera-inspecting`: the inspection workspace uses one of the four
@@ -74,8 +82,11 @@ enum class MockupState
 
 // The cameras are those of `CFakeCameraNetwork`. The four that stand for the ones of the mockup share port 1: `SERIAL1` (`1MP_1`, grey), `SERIAL3` (`5MP_1`, color),
 // `SERIAL5` (`5MP_10`, grey) and `SERIAL6` (`12MP_1`, color). Another program uses `SERIAL9`. Every model has two presets, except for that of `SERIAL3` and `SERIAL4`, which has none.
-// The sets that `AddSet` and the functions after it add come from no camera. They tell the window what a capture tells it, and the same four cameras are in them unless a function says otherwise,
-// also when those are not connected. An image of a set has the shape that its camera gives it and is brighter than that of the camera before, at the edges by `SET_BRIGHTNESS_STEP`.
+// A set comes from the connected cameras as in the program when a person presses the button for it, a test calls `CaptureSet` or the state is `camera-sync`. `setup.HoldSet` stops it in the middle.
+// The sets of `AddSet` and the functions after it only tell the window what a capture tells it, with the same four cameras unless a function says otherwise, also when those are not connected. The
+// program does not know of them, so a test that adds one captures no more sets after that. Both kinds look the same: set 3 is from 14:03:26.412 and the others are 7 s apart, which is true of
+// captured sets only in the first folder and while every capture gives a set. The spread is 0.34 ms, and an image has the shape that its camera gives it and is brighter than that of the camera
+// before, at the edges by `SET_BRIGHTNESS_STEP`.
 
 /**
  * @brief The camera workspace of a program over nine cameras in memory, put together as `main.cpp` does, whose connected cameras send images all the time. The QML tests know it as `setup.cameraWorkspace` and name the cameras by their serial numbers, and each function that they can call returns when the window can show what came of it.
@@ -103,6 +114,12 @@ public:
     [[nodiscard]] CFakeCameraNetwork& GetNetwork() noexcept;
 
     /**
+     * @brief Get where the sets are saved, to set where a capture has to wait.
+     * @return Disk that only the sets use.
+     */
+    [[nodiscard]] CFakeCaptureStore& GetCaptureStore() noexcept;
+
+    /**
      * @brief Get what the inspection workspace of the same program finds its cameras with.
      * @return Gateway that shares the cameras with this workspace.
      */
@@ -115,7 +132,7 @@ public:
     [[nodiscard]] CCameraDeskViewModel* GetDesk() noexcept;
 
     /**
-     * @brief Get the list of the sets, which the functions below fill.
+     * @brief Get the list of the sets.
      * @return The one list of this workspace.
      */
     [[nodiscard]] CSetListModel* GetSets() noexcept;
@@ -208,8 +225,20 @@ public:
     Q_INVOKABLE [[nodiscard]] QVariantMap GetValues(const QString& serial);
 
     /**
-     * @brief Add the next set to the list and let its capture end, where the third set is from 14:03:26.412 and every other one 7 s after the one before.
-     * @param kind `good` with a spread of 0.34 ms, or the same with a third camera that is different: `missing` without one, `unmeasured` as it followed no clock, `late` with a spread of 1.20 ms, or `broken` with an image that cannot be read; or `split` with the last two cameras on another clock.
+     * @brief Press the button for a set as a person does, and wait until the capture is over, whatever came of it.
+     */
+    Q_INVOKABLE void CaptureSet();
+
+    /**
+     * @brief Choose whether the image of a camera arrives in the sets from now on.
+     * @param serial Serial number of the camera.
+     * @param bArrives Whether it does, as at first; if not, the camera still sends its video, and nobody really waits for the image.
+     */
+    Q_INVOKABLE void SetImageArrives(const QString& serial, bool bArrives);
+
+    /**
+     * @brief Add the next set to the list and let its capture end.
+     * @param kind `good`, or the same with a third camera that is different: `missing` without one, `unmeasured` as it followed no clock, `late` with a spread of 1.20 ms, or `broken` with an image that cannot be read; or `split` with the last two cameras on another clock.
      */
     Q_INVOKABLE void AddSet(const QString& kind);
 
@@ -248,8 +277,8 @@ private:
     /** @brief Let every connected camera send its images up to a time. */
     void SendImages(std::chrono::steady_clock::time_point until);
 
-    /** @brief Let a camera send its next image, whether it is due or not. */
-    void SendNext(const std::string& sSerialNumber, Stream& stream);
+    /** @brief Let a camera send its next image, whether it is due or not, or tell that it does not send its video now. */
+    bool SendNext(const std::string& sSerialNumber, Stream& stream);
 
     /** @brief Check cameras and wait until they are connected, but not for their images. */
     void Check(const QStringList& serials);
@@ -269,8 +298,11 @@ private:
     /** @brief Let the window hear of a capture that saves the next set, from its request to its end. */
     void FinishCapture(const std::vector<FoundCamera>& cameras, SetKind kind);
 
+    /** @brief Let the window read the images of a new set. */
+    void KeepSetImages(const SyncSet& set);
+
     /** @brief Get what a camera captures in every set, which is drawn only once. */
-    [[nodiscard]] const cv::Mat& GetSetImage(const FoundCamera& found);
+    [[nodiscard]] const cv::Mat& GetSetImage(const CameraDescriptor& camera);
 
     CFakeImageReader& m_imageFiles;
     const std::filesystem::path m_logFile;
@@ -278,6 +310,11 @@ private:
     // Each member uses only those above it, which therefore live longer.
     CFakeCameraNetwork m_network;
     CFakePresetRepository m_presetRepository;
+    const std::unique_ptr<ICameraNetwork> m_pSetNetwork; ///< `m_network` for the sets
+    const std::unique_ptr<const IClock> m_pSetClock;     ///< Only for the sets
+    std::vector<std::string> m_storeCalls;               ///< Nobody reads it, but the disk needs it
+    CFakeCaptureStore m_captureStore{m_storeCalls};
+    CFakeSetRecordWriter m_setRecords;
     CCameraEvents m_events;
     CFrameRouter m_frames;
     CCameraRoster m_roster{m_events};
@@ -286,6 +323,7 @@ private:
     CCameraLink m_link;
     CCameraTuning m_tuning;
     CCameraWatch m_watch{m_roster, m_notices, m_events};
+    CSetCapture m_setCapture;
     CSharedCameraGateway m_gateway;
     CJobThread m_cameraThread;
     CJobThread m_linkThread;
@@ -300,6 +338,7 @@ private:
     std::vector<CameraRow> m_rows;    ///< List that the window shows
     std::vector<CameraStats> m_stats; ///< What the window knows about the images of the connected cameras
     int m_iLooks = 0;                 ///< How often it was told that
+    int m_iEndedCaptures = 0;         ///< How often it was told that the capture of a set is over
     std::map<std::string, Stream> m_streams;
     std::map<std::string, cv::Mat> m_setImages; ///< By the serial numbers of the cameras
     QTimer m_imageTimer;
