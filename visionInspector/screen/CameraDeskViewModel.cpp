@@ -40,6 +40,7 @@
 #include "PathText.h"
 #include "SetCapture.h"
 #include "SetListModel.h"
+#include "SetText.h"
 #include "VideoCellModel.h"
 
 using namespace Qt::StringLiterals;
@@ -231,8 +232,7 @@ QString CCameraDeskViewModel::GetStatusText() const
 {
     if (m_capturingSetNumber)
     {
-        // As wide as the numbers in the list of the sets.
-        return u"묶음 %1 찍는 중"_s.arg(*m_capturingSetNumber, 3, 10, u'0');
+        return u"묶음 %1 찍는 중"_s.arg(GetSetNumberText(*m_capturingSetNumber));
     }
 
     if (m_parts.cameras.IsSearching())
