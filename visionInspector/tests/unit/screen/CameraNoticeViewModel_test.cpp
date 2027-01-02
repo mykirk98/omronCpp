@@ -100,9 +100,9 @@ TEST_F(CCameraNoticeViewModelTest, shouldShowEveryErrorAsTheSpecificationSays)
     EXPECT_EQ(ShowAsRow(CameraValueNotChanged{.camera = CAMERA, .setting = CameraSetting::Exposure, .usedValue = 9.5}),
               "오류 | 카메라 12MP_1의 노출 시간을 바꾸지 못했습니다. 카메라가 쓰는 값은 9.5 ms입니다. | 닫기");
     EXPECT_EQ(ShowAsRow(SetImageNotArrived{.setNumber = 3, .cameraNames = {"12MP_1", "12MP_2"}, .savedCount = 2}),
-              "오류 | 묶음 3에서 카메라 12MP_1, 12MP_2의 이미지가 오지 않았습니다. 온 이미지 2장은 저장했습니다. | 닫기");
+              "오류 | 묶음 003에서 카메라 12MP_1, 12MP_2의 이미지가 오지 않았습니다. 온 이미지 2장은 저장했습니다. | 닫기");
     EXPECT_EQ(ShowAsRow(SetNotSaved{.setNumber = 3, .folder = "/captures/금속 너트"}),
-              "오류 | 묶음 3의 이미지를 저장하지 못했습니다. 디스크의 남은 공간과 /captures/금속 너트에 쓸 수 있는지 확인해 주세요. | 닫기");
+              "오류 | 묶음 003의 이미지를 저장하지 못했습니다. 디스크의 남은 공간과 /captures/금속 너트에 쓸 수 있는지 확인해 주세요. | 닫기");
     EXPECT_EQ(ShowAsRow(SetNotCaptured{}),
               "오류 | 카메라에서 이미지가 한 장도 오지 않아 묶음을 만들지 못했습니다. | 닫기");
     EXPECT_EQ(ShowAsRow(DiskSpaceLow{.availableBytes = 42'000'000'000}),

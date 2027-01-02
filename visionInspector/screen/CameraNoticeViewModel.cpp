@@ -18,6 +18,7 @@
 #include "NoticeText.h"
 #include "Overloaded.h"
 #include "PathText.h"
+#include "SetText.h"
 #include "SettingText.h"
 
 using namespace Qt::StringLiterals;
@@ -78,8 +79,8 @@ static NoticeContent MakeContent(const CameraNotice& notice)
             [](const CameraValueNotChanged& value) { return NoticeContent{.text = u"카메라 %1의 %2 바꾸지 못했습니다. 카메라가 쓰는 값은 %3입니다."_s.arg(GetNameText(value.camera), GetNameWithParticle(value.setting, u"을", u"를"), GetSettingText(value.setting, value.usedValue)), .buttonText = CLOSE_BUTTON}; },
             [](const WhiteBalanceNotDone& value) { return NoticeContent{.text = u"카메라 %1의 화이트 밸런스를 2분 안에 맞추지 못했습니다. 초당 장수를 올린 뒤 다시 해 주세요."_s.arg(GetNameText(value.camera)), .buttonText = CLOSE_BUTTON}; },
             [](const PresetValueOutOfRange& value) { return NoticeContent{.text = u"설정 %1의 %2 카메라 %3의 범위를 벗어나 보내지 않았습니다."_s.arg(QString::fromStdString(value.sPresetName), GetNameWithParticle(value.setting, u"은", u"는"), GetNameText(value.camera)), .buttonText = CLOSE_BUTTON}; },
-            [](const SetImageNotArrived& value) { return NoticeContent{.text = u"묶음 %1에서 카메라 %2의 이미지가 오지 않았습니다. 온 이미지 %3장은 저장했습니다."_s.arg(QString::number(value.setNumber), GetNamesText(value.cameraNames), QString::number(value.savedCount)), .buttonText = CLOSE_BUTTON}; },
-            [](const SetNotSaved& value) { return NoticeContent{.text = u"묶음 %1의 이미지를 저장하지 못했습니다. 디스크의 남은 공간과 %2에 쓸 수 있는지 확인해 주세요."_s.arg(QString::number(value.setNumber), GetPathText(value.folder)), .buttonText = CLOSE_BUTTON}; },
+            [](const SetImageNotArrived& value) { return NoticeContent{.text = u"묶음 %1에서 카메라 %2의 이미지가 오지 않았습니다. 온 이미지 %3장은 저장했습니다."_s.arg(GetSetNumberText(value.setNumber), GetNamesText(value.cameraNames), QString::number(value.savedCount)), .buttonText = CLOSE_BUTTON}; },
+            [](const SetNotSaved& value) { return NoticeContent{.text = u"묶음 %1의 이미지를 저장하지 못했습니다. 디스크의 남은 공간과 %2에 쓸 수 있는지 확인해 주세요."_s.arg(GetSetNumberText(value.setNumber), GetPathText(value.folder)), .buttonText = CLOSE_BUTTON}; },
             [](const SetNotCaptured&) { return NoticeContent{.text = u"카메라에서 이미지가 한 장도 오지 않아 묶음을 만들지 못했습니다."_s, .buttonText = CLOSE_BUTTON}; },
             [](const DiskSpaceLow& value) { return NoticeContent{.text = u"디스크의 남은 공간이 100GB보다 적어 촬영할 수 없습니다. 공간을 비운 뒤 다시 눌러 주세요. 지금 남은 공간은 %1GB입니다."_s.arg(GetSpaceText(value.availableBytes)), .buttonText = CLOSE_BUTTON}; },
             [](const PresetsUnreadable&) { return NoticeContent{.text = u"저장한 카메라 설정을 읽지 못했습니다. 설정을 다시 저장해 주세요."_s, .buttonText = CLOSE_BUTTON}; },
