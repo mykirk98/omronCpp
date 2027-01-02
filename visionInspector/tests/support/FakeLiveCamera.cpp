@@ -405,7 +405,7 @@ std::expected<CameraFrame, CameraError> CFakeLiveCamera::CConnection::WaitForIma
 
         if (const std::optional<SignaledImage> signaled = std::exchange(m_camera.m_signaledImage, std::nullopt); signaled && m_camera.m_bResponding)
         {
-            return CameraFrame{.image = Draw(signaled->size), .cameraTimeNs = signaled->cameraTimeNs, .receivedAt = signaled->receivedAt};
+            return signaled->result.transform([&] { return CameraFrame{.image = Draw(signaled->size), .cameraTimeNs = signaled->cameraTimeNs, .receivedAt = signaled->receivedAt}; });
         }
 
         if (!m_camera.m_bResponding || !m_camera.m_bImageRequested)
@@ -626,7 +626,7 @@ void CFakeLiveCamera::ReceiveSignal(std::chrono::steady_clock::time_point sentAt
 
     // A camera writes the time at which its exposure ended.
     const int64_t exposureNs = std::llround(m_values.at(CameraSetting::Exposure).value * NS_PER_MS);
-    m_signaledImage = {.cameraTimeNs = exposureStartNs + m_signalAnswer->lateness.count() + exposureNs, .receivedAt = sentAt + m_signalAnswer->arrivalTime, .size = m_signalAnswer->imageSize};
+    m_signaledImage = {.cameraTimeNs = exposureStartNs + m_signalAnswer->lateness.count() + exposureNs, .receivedAt = sentAt + m_signalAnswer->arrivalTime, .size = m_signalAnswer->imageSize, .result = m_signalAnswer->result};
 }
 
 bool CFakeLiveCamera::SendFrame(const CameraFrame& frame)
